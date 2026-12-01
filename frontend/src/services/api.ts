@@ -973,11 +973,9 @@ export const api = {
   testNotification: async (data: Record<string, any>): Promise<{ discord: boolean; telegram: boolean; errors: string[] }> => {
     const inv = await getTauriInvoke();
     if (inv) {
-      try {
-        return await inv("test_notification", { data });
-      } catch (e) {
-        console.warn("Tauri test_notification fallback:", e);
-      }
+      // No HTTP fallback in the desktop shell: it has no local web server, and
+      // hiding the real error leaves the user with a generic network failure.
+      return await inv("test_notification", { data });
     }
     return request<{ discord: boolean; telegram: boolean; errors: string[] }>("/api/notifications/test", {
       method: "POST",

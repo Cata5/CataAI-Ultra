@@ -1,6 +1,6 @@
 """
 src/infer/serving.py
-High-Throughput Inference Engine & OpenAI-Compatible REST API for CataAI Ultra.
+High-Throughput Inference Engine & OpenAI-Compatible REST API for NeuralFoundry.
 Provides:
 1. /v1/chat/completions with Server-Sent Events (SSE) streaming and continuous generation.
 2. /v1/models registry listing.
@@ -210,7 +210,7 @@ def export_ollama_modelfile(
         )
 
     content = (
-        "# Ollama Modelfile exported from CataAI Ultra (LLM Maker)\n"
+        "# Ollama Modelfile exported from NeuralFoundry\n"
         f"FROM {model_path}\n\n"
         "PARAMETER temperature 0.7\n"
         "PARAMETER top_p 0.9\n"

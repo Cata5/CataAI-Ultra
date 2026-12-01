@@ -1,6 +1,6 @@
 # Data safety
 
-LLM Maker stores training metadata in SQLite and checkpoints on disk. This page
+NeuralFoundry stores training metadata in SQLite and checkpoints on disk. This page
 describes what protects that data, where it lives, and how to recover.
 
 ## Where data lives

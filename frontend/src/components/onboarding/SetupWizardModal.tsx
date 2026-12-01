@@ -97,7 +97,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({ isOpen, onCl
                 <Sparkles className="w-4 h-4 text-[#A3A3A3] shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-xs font-mono font-semibold text-[#F2F2F2]">
-                    Welcome to LLM Maker
+                    Welcome to NeuralFoundry
                   </h3>
                   <p className="text-xs text-[#A3A3A3] mt-1 leading-relaxed">
                     A local-first neural network research and training workstation. Design, train,

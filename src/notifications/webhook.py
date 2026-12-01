@@ -92,7 +92,7 @@ class WebhookNotifier:
             "description": description,
             "color": color,
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "footer": {"text": "CataAI Ultra • Training Cockpit"},
+            "footer": {"text": "NeuralFoundry • Training Cockpit"},
         }
         if fields:
             embed["fields"] = [
@@ -101,8 +101,8 @@ class WebhookNotifier:
             ]
 
         payload = {
-            "username": "CataAI Cockpit",
-            "avatar_url": "https://raw.githubusercontent.com/Cata5/CataAI-Ultra/main/frontend/public/favicon.ico",
+            "username": "NeuralFoundry",
+            "avatar_url": "https://raw.githubusercontent.com/Cata5/CataAI-Ultra/main/assets/branding/neuralfoundry-icon.png",
             "embeds": [embed],
         }
         mention_str = (mention or "").strip()
@@ -115,7 +115,7 @@ class WebhookNotifier:
                 data=json.dumps(payload).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
-                    "User-Agent": "CataAI-Ultra-Notifier/1.0",
+                    "User-Agent": "NeuralFoundry-Notifier/1.0",
                 },
                 method="POST",
             )
@@ -156,7 +156,7 @@ class WebhookNotifier:
             lines.append("")
             for f in fields:
                 lines.append(f"• *{f.get('name', '')}*: `{f.get('value', '')}`")
-        lines.append("\n_CataAI Ultra Cockpit_")
+        lines.append("\n_NeuralFoundry Cockpit_")
 
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
         payload = {
@@ -171,7 +171,7 @@ class WebhookNotifier:
                 data=json.dumps(payload).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
-                    "User-Agent": "CataAI-Ultra-Notifier/1.0",
+                    "User-Agent": "NeuralFoundry-Notifier/1.0",
                 },
                 method="POST",
             )
@@ -497,8 +497,8 @@ class WebhookNotifier:
         if d_url:
             success = self._send_discord_sync(
                 d_url,
-                title="CataAI Ultra - Discord Webhook Connected! 🚀",
-                description="Test notification successfully delivered from CataAI Ultra ML Training Studio.",
+                title="NeuralFoundry - Discord Webhook Connected! 🚀",
+                description="Test notification successfully delivered from NeuralFoundry ML Training Studio.",
                 level="SUCCESS",
                 fields=fields,
                 mention=d_mention,
@@ -511,8 +511,8 @@ class WebhookNotifier:
             success = self._send_telegram_sync(
                 t_token,
                 t_chat,
-                title="CataAI Ultra - Telegram Connected! 🚀",
-                message="Test notification successfully delivered from CataAI Ultra ML Training Studio.",
+                title="NeuralFoundry - Telegram Connected! 🚀",
+                message="Test notification successfully delivered from NeuralFoundry ML Training Studio.",
                 level="SUCCESS",
                 fields=fields,
             )

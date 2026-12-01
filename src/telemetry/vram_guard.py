@@ -1,6 +1,6 @@
 """
 src/telemetry/vram_guard.py
-Dynamic VRAM safety monitoring and protective threshold enforcement for LLM Maker.
+Dynamic VRAM safety monitoring and protective threshold enforcement for NeuralFoundry.
 Adapts dynamically to the detected hardware profile and user-selected safety ceiling.
 """
 

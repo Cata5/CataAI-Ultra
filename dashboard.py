@@ -1,6 +1,6 @@
 """
 dashboard.py
-Launch script for RoCanon-48.5M Training WebUI v2.
+Launch script for the NeuralFoundry training backend.
 Runs the aiohttp WebUI server and coordinates the decoupled training worker,
 hardware telemetry, and SQLite persistence.
 """
@@ -41,7 +41,7 @@ def main():
         import subprocess
         sys.exit(subprocess.call([str(venv_py)] + sys.argv))
 
-    parser = argparse.ArgumentParser(description="RoCanon-48.5M Training WebUI v2")
+    parser = argparse.ArgumentParser(description="NeuralFoundry Training Workstation")
     parser.add_argument("--port", type=int, default=8081, help="Web UI port (default: 8081)")
     parser.add_argument("--host", type=str, default="127.0.0.1", help="Host interface (default: 127.0.0.1)")
     parser.add_argument("--train", action="store_true", help="Auto-start training worker on launch")
@@ -52,7 +52,7 @@ def main():
     gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU Only"
 
     print("=" * 75)
-    print("      RoCanon-48.5M TRAINING STUDIO — ML ENGINE BACKEND")
+    print("      NEURALFOUNDRY — ML ENGINE BACKEND")
     print("=" * 75)
     print(f" ML Backend API: http://{args.host}:{args.port}")
     print(" Workstation UI: http://localhost:8080")

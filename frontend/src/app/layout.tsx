@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { AppShell } from "@/components/layout/AppShell";
@@ -7,14 +7,15 @@ import { AppErrorBoundary } from "@/components/system/AppErrorBoundary";
 import { BootSplash } from "@/components/system/BootSplash";
 
 export const metadata: Metadata = {
-  title: "LLM Maker — Neural Research Workstation",
+  title: "NeuralFoundry — Neural Research Workstation",
+  applicationName: "NeuralFoundry",
   description:
-    "Advanced Local Neural Network & LLM Training Platform, Architecture Studio & Telemetry Console",
-  icons: {
-    icon: "/logo.png",
-    shortcut: "/logo.png",
-    apple: "/logo.png",
-  },
+    "Build. Train. Evolve. A local-first neural network and LLM training workstation with a visual architecture studio and honest telemetry.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0A0A10",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -28,8 +29,8 @@ export default function RootLayout({
         {/* Painted by the exported HTML before React runs, so the window never
             shows a white/black rectangle during startup. */}
         <div id="boot-splash" aria-hidden="true">
-          <img src="/logo.png" alt="" width={56} height={56} />
-          <div className="boot-splash-title">LLM MAKER</div>
+          <img src="/branding/neuralfoundry-128.png" alt="" width={56} height={56} />
+          <div className="boot-splash-title">NEURALFOUNDRY</div>
           <div className="boot-splash-sub">Starting the workstation…</div>
           <div className="boot-splash-bar"><span /></div>
         </div>

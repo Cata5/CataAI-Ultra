@@ -6,7 +6,7 @@ export type Locale = "en" | "ro";
 
 export const DICTIONARIES = {
   en: {
-    app_name: "LLM Maker",
+    app_name: "NeuralFoundry",
     app_subtitle: "Universal Local AI & Neural Network Workstation",
     overview: "Overview",
     network_studio: "Network Studio",
@@ -36,7 +36,7 @@ export const DICTIONARIES = {
     stop_training: "Stop Training",
     save_checkpoint: "Save Checkpoint",
     reset_defaults: "Reset Defaults",
-    welcome_title: "Welcome to LLM Maker",
+    welcome_title: "Welcome to NeuralFoundry",
     welcome_desc: "A general-purpose, hardware-aware, local-first neural network training and experimentation platform.",
     finish_setup: "Complete Setup & Launch",
     language: "Language",
@@ -44,7 +44,7 @@ export const DICTIONARIES = {
     english: "English",
   },
   ro: {
-    app_name: "LLM Maker",
+    app_name: "NeuralFoundry",
     app_subtitle: "Platformă Universală Locală pentru Inteligență Artificială",
     overview: "Prezentare Generală",
     network_studio: "Studio Rețele",
@@ -74,7 +74,7 @@ export const DICTIONARIES = {
     stop_training: "Oprește Antrenarea",
     save_checkpoint: "Salvează Punct de Control",
     reset_defaults: "Restabilește Implicite",
-    welcome_title: "Bun venit în LLM Maker",
+    welcome_title: "Bun venit în NeuralFoundry",
     welcome_desc: "Platformă universală locală pentru proiectarea, antrenarea și evaluarea rețelelor neuronale pe orice hardware.",
     finish_setup: "Finalizează Configurarea",
     language: "Limbă",

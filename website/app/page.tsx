@@ -22,7 +22,7 @@ const phases = [
     name: "Adoptable",
     status: "In progress",
     body: "A clean Windows laptop, an NVIDIA driver, a download, a training run — no terminal.",
-    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer and the published 0.1.1 release.",
+    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer and the published 0.1.2 release.",
     open: "Clean-machine install proof, auto-update with rollback and optional code signing.",
   },
   {
@@ -68,7 +68,7 @@ export default function Home() {
             <p className="kicker">Desktop training workstation</p>
             <h1>Training software you can inspect.</h1>
             <p className="lede">
-              LLM Maker builds small language models on your own hardware — one GPU or a
+              NeuralFoundry builds small language models on your own hardware — one GPU or a
               cluster: a visual architecture editor, a real training loop with validation
               and checkpoints, and telemetry you can trace back to the code.
             </p>
@@ -109,7 +109,7 @@ export default function Home() {
 
         <section id="overview" className="wrap">
           <SectionHead id="overview-title" title="A workstation, not a wrapper.">
-            Most local training UIs hide the loop behind a form. LLM Maker exposes the
+            Most local training UIs hide the loop behind a form. NeuralFoundry exposes the
             parts that matter: architecture, schedule, checkpoint state, and the metrics
             the engine actually emitted.
           </SectionHead>
@@ -185,14 +185,14 @@ export default function Home() {
               the React Compiler skips one logs view (AUD-037). GGUF exports were load- and
               generation-tested in llama.cpp b12723 for Q8_0, F16 and F32 in an earlier pass;
               tokenizer metadata remains approximate, and Ollama is unverified because it is
-              not installed. The published 0.1.1 installer is unsigned, so SmartScreen warns
+              not installed. The published 0.1.2 installer is unsigned, so SmartScreen warns
               until a certificate is configured.
             </div>
             <div className="note">
               <strong>How it was checked</strong>
-              432 Python tests on CPU, 18 Vitest tests, 6 Rust tests through
+              434 Python tests on CPU, 18 Vitest tests, 7 Rust tests through
               <code>scripts/test_rust.ps1</code>, a TypeScript check, a production build of the
-              desktop frontend (14 routes) and an installer payload check. The published
+              desktop frontend (19 routes) and an installer payload check. The published
               installer was downloaded again from GitHub Releases and its SHA-256 matched. The
               GGUF llama.cpp smoke test is from an earlier pass; GPU runs were not repeated in
               the latest pass.
@@ -204,7 +204,7 @@ export default function Home() {
               versioned workspace archives, downgrade refusal, a bootstrap script and CI.
               Portable data paths, real DDP, the setup wizard, GGUF export verified in
               llama.cpp, hyperparameter sweeps, dataset quality audits, the plugin API, the
-              Save Model package exporter, component tests and the unsigned 0.1.1 Windows
+              Save Model package exporter, component tests and the unsigned 0.1.2 Windows
               release landed after the audit was written. The Playwright flow specs exist but
               were not re-run in the latest pass.
             </div>
@@ -252,8 +252,8 @@ export default function Home() {
               <ZoomableScreenshot
                 src={`${basePath}/screenshots/network_studio.png`}
                 alt="Network Studio canvas with transformer blocks, parameter counts and a model inspector"
-                width={1916}
-                height={1005}
+                width={1919}
+                height={1007}
               >
                 Network Studio — architecture canvas with parameter accounting.
               </ZoomableScreenshot>
@@ -272,8 +272,17 @@ export default function Home() {
 
         <footer className="footer wrap">
           <div>
+            <div className="footer-brand">
+              <img
+                src={`${basePath}/branding/neuralfoundry-64.png`}
+                alt=""
+                width={24}
+                height={24}
+              />
+              <span>NeuralFoundry</span>
+            </div>
             <p>
-              LLM Maker is experimental software. It trains real models on consumer hardware
+              NeuralFoundry is experimental software. It trains real models on consumer hardware
               and keeps its failures visible. The repository contains the audit, the known
               issues and the verification evidence.
             </p>
@@ -284,7 +293,7 @@ export default function Home() {
             </p>
           </div>
           <div className="footer-actions">
-            <a className="button" href={RELEASE_URL}>Download 0.1.1</a>
+            <a className="button" href={RELEASE_URL}>Download 0.1.2</a>
             <a className="text-link" href={REPO}>View repository</a>
           </div>
         </footer>

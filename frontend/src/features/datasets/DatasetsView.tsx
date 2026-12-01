@@ -71,7 +71,7 @@ export const DatasetsView: React.FC = () => {
 
   // Tokenizer Inspector State
   const [tokenizerText, setTokenizerText] = useState(
-    "LLM Maker: A general-purpose local neural network training workstation. Proiectare și antrenare eficientă."
+    "NeuralFoundry: A general-purpose local neural network training workstation. Proiectare și antrenare eficientă."
   );
   const [tokenizerResult, setTokenizerResult] = useState<any | null>(null);
   const [tokenizerError, setTokenizerError] = useState<string | null>(null);

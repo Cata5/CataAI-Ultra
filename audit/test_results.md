@@ -3,6 +3,21 @@
 All commands were executed in `D:\proiecte\CataAI Ultra` on Windows with the project's `.venv`.
 "Not executed" items are listed explicitly at the end; nothing below is inferred.
 
+## 0.1.2 release verification (2026-12-01)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Python, full suite | `.venv\Scripts\python.exe -m pytest -q` | **434 passed**, 0 failed (432 + 2 Alpaca/SFT regression tests) |
+| Frontend unit tests | `npm test` (Vitest) | **18 passed** in 7 files |
+| Rust tests | `.\scripts\test_rust.ps1 --quiet` | **7 passed**, 0 failed (5 unit + 2 integration) |
+| Frontend production build | `TAURI_BUILD=true npm run build` | succeeded; 19 static routes, including the web manifest |
+| Windows NSIS installer | `tauri build --bundles nsis` | **NeuralFoundry_0.1.2_x64-setup.exe** (38,402,216 bytes); SHA-256 `f0fa422b11ddfaeea0410e5b945201a8bec7e792ae0ceda7e939d50d4a6c2622` |
+| Installed-app smoke test | silent NSIS install to `%TEMP%`, launch with CDP | process stayed alive; page title `NeuralFoundry — Neural Research Workstation`; data resolved under `<install>\data`; staged `custom_loader.py` hash matched the workspace |
+| Notification path | Tauri `test_notification` against the packaged runtime layout | Discord test returned `true` with an empty error list; helper used the supervisor-resolved Python, `PYTHONPATH`, data and checkpoint roots |
+| Dataset regression | `pytest tests/unit/test_remediation_m2.py -q` | **6 passed**, covering upload-vs-preset precedence and top-level Alpaca JSON array masking |
+
+**Not executed for 0.1.2:** a clean-VM install and a full training run on the packaged runtime. The installer was smoke-tested on the development machine.
+
 ## 1. Python unit suite
 
 ```

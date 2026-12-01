@@ -5,9 +5,9 @@ import { experimentalChanges, releaseChanges } from "@/lib/changelog";
 import { RELEASE_TAG, RELEASE_URL, REPO } from "@/lib/release";
 
 export const metadata: Metadata = {
-  title: "Changelog — LLM Maker",
+  title: "Changelog — NeuralFoundry",
   description:
-    "Release and experimental change history for LLM Maker, sourced from the public GitHub repository.",
+    "Release and experimental change history for NeuralFoundry, sourced from the public GitHub repository.",
 };
 
 export default function ChangelogPage() {

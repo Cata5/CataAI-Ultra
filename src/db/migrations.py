@@ -109,7 +109,7 @@ def apply_migrations(conn: sqlite3.Connection, db_path: Optional[Path] = None) -
         # write against a schema it does not understand; refuse instead.
         raise RuntimeError(
             f"Database schema version {version} is newer than this build supports ({latest}). "
-            "Update LLM Maker or restore a backup made by this version."
+            "Update NeuralFoundry or restore a backup made by this version."
         )
     if version == latest:
         return []

@@ -209,7 +209,11 @@ fn find_python_with_py_launcher() -> Option<PathBuf> {
 /// release build only accepted a venv/manifest, so a working system Python was
 /// reported as missing on first launch.
 pub fn discover_python(data_dir: &Path, project_root: &Path, manifest_python: Option<&Path>) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "python.exe" } else { "bin/python3" };
+    // A venv puts the interpreter in Scripts/ on Windows and bin/ on Unix;
+    // a standalone runtime keeps it at the root. These were previously the
+    // same path, so setup venvs were invisible until runtime.json existed.
+    let venv_exe = if cfg!(windows) { "Scripts/python.exe" } else { "bin/python3" };
+    let runtime_exe = if cfg!(windows) { "python.exe" } else { "bin/python3" };
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Ok(explicit) = std::env::var("LLMMAKER_PYTHON") {
@@ -222,15 +226,15 @@ pub fn discover_python(data_dir: &Path, project_root: &Path, manifest_python: Op
     }
 
     let root = crate::install_root();
-    candidates.push(data_dir.join("runtime/venv").join(exe));
-    candidates.push(data_dir.join("runtime/python").join(exe));
-    candidates.push(root.join("runtime/venv").join(exe));
-    candidates.push(root.join("runtime/python").join(exe));
-    candidates.push(root.join("python").join(exe));
+    candidates.push(data_dir.join("runtime/venv").join(venv_exe));
+    candidates.push(data_dir.join("runtime/python").join(runtime_exe));
+    candidates.push(root.join("runtime/venv").join(venv_exe));
+    candidates.push(root.join("runtime/python").join(runtime_exe));
+    candidates.push(root.join("python").join(runtime_exe));
     // Tauri stages bundled resources next to the executable.
-    candidates.push(root.join("resources/python").join(exe));
-    candidates.push(root.join("resources/runtime/venv").join(exe));
-    candidates.push(project_root.join("resources/python").join(exe));
+    candidates.push(root.join("resources/python").join(runtime_exe));
+    candidates.push(root.join("resources/runtime/venv").join(venv_exe));
+    candidates.push(project_root.join("resources/python").join(runtime_exe));
 
     if cfg!(target_os = "windows") {
         candidates.push(project_root.join(".venv/Scripts/python.exe"));
@@ -383,6 +387,13 @@ impl WorkerSupervisor {
 
     pub fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
+    }
+
+    /// Root that contains the importable src package (the staged app folder
+    /// in packaged builds). Commands that run one-off Python helpers must use
+    /// this as their working directory and on PYTHONPATH.
+    pub fn project_root(&self) -> PathBuf {
+        self.project_root.clone()
     }
 
     /// Overrides the checkpoint folder for the next worker start.

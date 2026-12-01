@@ -1,4 +1,4 @@
-"""First-run installation helpers for LLM Maker.
+"""First-run installation helpers for NeuralFoundry.
 
 The package is deliberately standard-library only: it runs before the training
 environment exists, detects the machine, and chooses the PyTorch wheel that

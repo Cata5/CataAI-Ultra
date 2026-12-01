@@ -1,6 +1,6 @@
-# Installing LLM Maker
+# Installing NeuralFoundry
 
-LLM Maker is a Windows-first desktop application (Tauri shell + Python training
+NeuralFoundry is a Windows-first desktop application (Tauri shell + Python training
 engine + Next.js UI). This page describes the supported portable install and the
 unsigned per-user installer. No Authenticode-signed installer is published; see
 "Current limits".
@@ -141,7 +141,7 @@ npm ci --prefix frontend
 It writes to
 `%LOCALAPPDATA%\LLMMaker\cargo-target\release\bundle\nsis`, writes a
 `.sha256` beside it, and installs per-user into
-`%LOCALAPPDATA%\LLM Maker`, with `uninstall.exe` beside the app.
+`%LOCALAPPDATA%\NeuralFoundry`, with `uninstall.exe` beside the app.
 The installer is unsigned, so SmartScreen warns on a downloaded copy; verify the
 artifact SHA-256 before running it. PyTorch is still installed by the first-run
 wizard, not by NSIS.

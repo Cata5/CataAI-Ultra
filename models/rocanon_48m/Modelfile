@@ -1,4 +1,4 @@
-# Ollama Modelfile exported from CataAI Ultra (LLM Maker)
+# Ollama Modelfile exported from NeuralFoundry
 FROM models/rocanon_48m/rocanon_48m_stripped.pt
 
 PARAMETER temperature 0.7

@@ -1,6 +1,6 @@
 """
 src/training/tasks/base.py
-Base Task Adapter interface for LLM Maker.
+Base Task Adapter interface for NeuralFoundry.
 Standardizes input formatting, forward execution, loss computation, and task-specific metrics.
 """
 
@@ -38,7 +38,7 @@ class TaskMetrics:
 
 
 class TaskAdapter(abc.ABC):
-    """Abstract base class for all training tasks in LLM Maker."""
+    """Abstract base class for all training tasks in NeuralFoundry."""
 
     task_id: str
     task_name: str

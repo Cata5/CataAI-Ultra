@@ -1,6 +1,6 @@
 """
 src/networks/foundation_loader.py
-Open-Weights Foundation Model Importer & Loader for CataAI Ultra.
+Open-Weights Foundation Model Importer & Loader for NeuralFoundry.
 Integrates Hugging Face Hub foundation models (Llama 3.x, Qwen 2.5, DeepSeek-R1 distillations,
 Mistral, Gemma 2) directly into the Network Registry and Training Engine.
 """

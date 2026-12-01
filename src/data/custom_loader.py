@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from ..tokenizer.tokenizer import RoCanonTokenizer
-from ..utils.paths import cache_dir as app_cache_dir, data_dir, workspaces_dir
+from ..utils.paths import cache_dir as app_cache_dir, data_dir, uploads_dir, workspaces_dir
 from .text_repair import normalize_training_text
 
 logger = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ _SFT_CACHE_VERSION = "v2"
 
 class CustomDatasetEngine:
     """
-    Loads and tokenizes custom user datasets (.txt, .jsonl):
+    Loads and tokenizes custom user datasets (.txt, .json, .jsonl):
     - Causal language modeling for Pretraining (e.g. phase1_pretrain_tech_history_v2.txt).
     - Assistant-masked instruction tuning for Chat/Persona (e.g. phase2_chat_ro.txt, alpaca_ro.txt).
     Provides automatic 95/5 train/validation split for real-time held-out generalization tracking.
@@ -79,6 +79,7 @@ class CustomDatasetEngine:
         if env_dir:
             candidates.append(Path(env_dir) / filename)
         candidates.append(data_dir() / "data" / filename)
+        candidates.append(uploads_dir() / filename)
         candidates.append(project_root / "data" / filename)
         candidates.append(Path.cwd() / "data" / filename)
         return candidates
@@ -130,19 +131,11 @@ class CustomDatasetEngine:
 
         file_path: Optional[Path] = None
 
-        # 1. Check known presets
-        if dataset_source in self.KNOWN_DATASET_FILES:
-            cand = self.resolve_dataset_path(dataset_source)
-            if cand is not None:
-                file_path = cand
-            else:
-                searched = ", ".join(str(p) for p in self.preset_candidates(dataset_source))
-                raise FileNotFoundError(
-                    f"Preset dataset '{dataset_source}' was not found. Looked in: {searched}"
-                )
-
-        # 2. Check SQLite database for uploaded/registered dataset ID
-        elif self.db is not None:
+        # 1. Uploaded/registered datasets win over preset names. A file uploaded
+        # as "alpaca_ro.jsonl" is a real user file even though "alpaca_ro" is a
+        # built-in preset id; checking the preset first made the loader ignore
+        # that upload and search only the legacy project/data folders.
+        if self.db is not None:
             try:
                 ds_record = self.db.get_dataset(dataset_source)
                 if ds_record and ds_record.get("file_path") and ds_record["file_path"].strip():
@@ -154,19 +147,18 @@ class CustomDatasetEngine:
             except Exception as dbe:
                 logger.warning("Error checking DB for dataset '%s': %s", dataset_source, dbe)
 
-        # 3. Direct filesystem path check
+        # 2. Direct filesystem path check
         if file_path is None:
             cand = Path(dataset_source)
             if cand.exists() and cand.is_file():
                 file_path = cand
 
-        # 4. Search in workspaces, data/uploads, and data directories
+        # 3. Search in workspaces, data/uploads, and data directories
         if file_path is None:
             search_dirs = [
                 workspaces_dir() / "cataai" / "datasets",
-                data_dir() / "data" / "uploads",
+                uploads_dir(),
                 data_dir() / "data",
-                Path("."),
             ]
             for ws_dir in workspaces_dir().glob("*/datasets"):
                 if ws_dir.is_dir() and ws_dir not in search_dirs:
@@ -179,7 +171,7 @@ class CustomDatasetEngine:
                 if cand.exists() and cand.is_file():
                     file_path = cand
                     break
-                for ext in (".txt", ".jsonl", ".parquet", ".arrow", ".csv"):
+                for ext in (".txt", ".jsonl", ".json", ".parquet", ".arrow", ".csv"):
                     cand = d / f"{dataset_source}{ext}"
                     if cand.exists() and cand.is_file():
                         file_path = cand
@@ -195,6 +187,19 @@ class CustomDatasetEngine:
                     pass
                 if file_path:
                     break
+
+        # 4. Fall back to the built-in preset file when no uploaded file exists.
+        if file_path is None and dataset_source in self.KNOWN_DATASET_FILES:
+            cand = self.resolve_dataset_path(dataset_source)
+            if cand is not None:
+                file_path = cand
+            else:
+                searched = ", ".join(str(p) for p in self.preset_candidates(dataset_source))
+                raise FileNotFoundError(
+                    f"Preset dataset '{dataset_source}' was not found. Looked in: {searched}. "
+                    "If you uploaded this data under another name, select that uploaded dataset "
+                    "in the Training tab instead of the preset id."
+                )
 
         # 5. Strict error handling: Never silently fall back to synthetic data
         if file_path is None or not file_path.exists():
@@ -526,6 +531,37 @@ class CustomDatasetEngine:
             except Exception as e:
                 logger.warning("Error reading parquet/arrow chat: %s", e)
 
+        def append_record(obj: Any) -> None:
+            """Extracts one user/assistant pair from a supported record shape."""
+            if not isinstance(obj, dict):
+                return
+            if "messages" in obj and isinstance(obj["messages"], list):
+                u_parts: List[str] = []
+                a_parts: List[str] = []
+                for msg in obj["messages"]:
+                    if not isinstance(msg, dict):
+                        continue
+                    r = msg.get("role", "")
+                    c = str(msg.get("content", "")).strip()
+                    if r == "user":
+                        u_parts.append(c)
+                    elif r == "assistant":
+                        a_parts.append(c)
+                if u_parts and a_parts:
+                    dialog_pairs.append(("\n".join(u_parts), "\n".join(a_parts)))
+            elif "prompt" in obj and "chosen" in obj:
+                p = str(obj["prompt"]).strip()
+                c = str(obj["chosen"]).strip()
+                if p and c:
+                    dialog_pairs.append((p, c))
+            elif "instruction" in obj or "output" in obj:
+                prompt = str(obj.get("instruction", "")).strip()
+                if obj.get("input"):
+                    prompt += f"\n{str(obj.get('input')).strip()}"
+                resp = str(obj.get("output", "")).strip()
+                if prompt and resp:
+                    dialog_pairs.append((prompt, resp))
+
         # If no regex tags found, parse JSONL lines for chat messages or instruction/output
         if not dialog_pairs and (file_path.suffix.lower() == ".jsonl" or "{" in content[:300]):
             for line in content.splitlines():
@@ -533,33 +569,34 @@ class CustomDatasetEngine:
                 if not line:
                     continue
                 try:
-                    obj = json.loads(line)
-                    if "messages" in obj and isinstance(obj["messages"], list):
-                        u_parts: List[str] = []
-                        a_parts: List[str] = []
-                        for msg in obj["messages"]:
-                            r = msg.get("role", "")
-                            c = str(msg.get("content", "")).strip()
-                            if r == "user":
-                                u_parts.append(c)
-                            elif r == "assistant":
-                                a_parts.append(c)
-                        if u_parts and a_parts:
-                            dialog_pairs.append(("\n".join(u_parts), "\n".join(a_parts)))
-                    elif "prompt" in obj and "chosen" in obj:
-                        p = str(obj["prompt"]).strip()
-                        c = str(obj["chosen"]).strip()
-                        if p and c:
-                            dialog_pairs.append((p, c))
-                    elif "instruction" in obj or "output" in obj:
-                        prompt = str(obj.get("instruction", "")).strip()
-                        if obj.get("input"):
-                            prompt += f"\n{str(obj.get('input')).strip()}"
-                        resp = str(obj.get("output", "")).strip()
-                        if prompt and resp:
-                            dialog_pairs.append((prompt, resp))
+                    append_record(json.loads(line))
                 except Exception:
                     pass
+
+        # Alpaca and ShareGPT exports are commonly one top-level JSON array. The
+        # line-oriented pass above cannot read those, which previously sent the
+        # raw JSON to the pretraining tokenizer and skipped assistant masking.
+        if not dialog_pairs and file_path.suffix.lower() in (".json", ".jsonl"):
+            stripped = content.lstrip("\ufeff \t\r\n")
+            if stripped.startswith("[") or stripped.startswith("{"):
+                try:
+                    payload = json.loads(stripped)
+                except Exception:
+                    payload = None
+                if isinstance(payload, list):
+                    records = payload
+                elif isinstance(payload, dict):
+                    records = []
+                    for key in ("data", "records", "examples", "rows"):
+                        if isinstance(payload.get(key), list):
+                            records = payload[key]
+                            break
+                    if not records and any(k in payload for k in ("messages", "conversations", "instruction", "prompt")):
+                        records = [payload]
+                else:
+                    records = []
+                for obj in records:
+                    append_record(obj)
 
         # Apply the same repair to every accepted pair, including pairs that
         # came from JSONL/Parquet rather than the raw ChatML regex.

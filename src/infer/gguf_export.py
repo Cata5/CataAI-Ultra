@@ -367,7 +367,7 @@ def export_gguf(
         missing = required - set(tensors)
         if missing:
             raise GGUFUnsupportedError(f"Llama export missing required tensors: {sorted(missing)}")
-        meta = _build_llama_metadata(state, config, quant, name=str((metadata or {}).get("general.name", "LLM Maker Llama")), tokenizer_dir=tokenizer_dir)
+        meta = _build_llama_metadata(state, config, quant, name=str((metadata or {}).get("general.name", "NeuralFoundry Llama")), tokenizer_dir=tokenizer_dir)
         if metadata:
             for key, value in metadata.items():
                 if key not in meta:

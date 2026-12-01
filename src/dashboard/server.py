@@ -178,7 +178,7 @@ async def handle_index(request: web.Request) -> web.Response:
     if "text/html" in accept:
         raise web.HTTPFound(location="http://localhost:8080/")
     return web.json_response({
-        "service": "CataAI Ultra ML Engine Backend",
+        "service": "NeuralFoundry ML Engine Backend",
         "status": "online",
         "port": 8081,
         "workstation_ui": "http://localhost:8080",

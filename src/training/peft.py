@@ -1,6 +1,6 @@
 """
 src/training/peft.py
-Parameter-Efficient Fine-Tuning (PEFT / LoRA / QLoRA) for CataAI Ultra.
+Parameter-Efficient Fine-Tuning (PEFT / LoRA / QLoRA) for NeuralFoundry.
 Implements low-rank adapter injection into attention and feedforward projections,
 freezing base model parameters and reducing VRAM usage by over 80%.
 Reference: Hu et al., "LoRA: Low-Rank Adaptation of Large Language Models" (ICLR 2022).

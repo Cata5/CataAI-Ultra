@@ -1,6 +1,6 @@
 """
 src/training/tasks/registry.py
-Central registry for Training Tasks in LLM Maker.
+Central registry for Training Tasks in NeuralFoundry.
 Handles task discovery, validation against architecture families, and adapter instantiation.
 """
 

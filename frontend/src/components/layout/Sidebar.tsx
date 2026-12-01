@@ -97,14 +97,14 @@ export const Sidebar: React.FC = () => {
       >
         <Link href="/" className="flex items-center gap-2.5 overflow-hidden group">
           <img
-            src="/logo.png"
-            alt="LLM Maker"
+            src="/branding/neuralfoundry-128.png"
+            alt="NeuralFoundry"
             className="w-6 h-6 rounded object-contain shrink-0"
           />
           {!collapsed && (
             <div className="flex flex-col min-w-0">
               <span className="font-sans text-xs font-semibold text-[#F2F2F2] tracking-tight truncate">
-                LLM Maker
+                NeuralFoundry
               </span>
             </div>
           )}

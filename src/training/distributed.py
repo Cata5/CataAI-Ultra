@@ -1,6 +1,6 @@
 """
 src/training/distributed.py
-Distributed Multi-GPU Training Topology for CataAI Ultra.
+Distributed Multi-GPU Training Topology for NeuralFoundry.
 Provides multi-GPU discovery, device selection, and DataParallel / DDP execution
 for scaling model training across multiple local or remote CUDA devices.
 """

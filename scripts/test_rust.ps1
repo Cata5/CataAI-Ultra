@@ -27,7 +27,7 @@ $object = Join-Path $manifestDir "tests.manifest.o"
 $xml = @'
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="LLM Maker Tests" version="0.1.0.0"/>
+  <assemblyIdentity type="win32" name="NeuralFoundry Tests" version="0.1.0.0"/>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"

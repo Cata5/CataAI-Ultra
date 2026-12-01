@@ -1,5 +1,5 @@
 import { ThemeToggle } from "./ThemeToggle";
-import { RELEASE_URL } from "@/lib/release";
+import { RELEASE_URL, RELEASE_VERSION } from "@/lib/release";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
@@ -10,9 +10,15 @@ export function SiteRail({ page }: { page: Page }) {
 
   return (
     <aside className="rail">
-      <a className="brand" href={page === "home" ? "#top" : `${basePath}/`} aria-label="LLM Maker home">
-        <span className="brand-mark" aria-hidden="true">LM</span>
-        <span>LLM Maker</span>
+      <a className="brand" href={page === "home" ? "#top" : `${basePath}/`} aria-label="NeuralFoundry home">
+        <img
+          className="brand-mark"
+          src={`${basePath}/branding/neuralfoundry-64.png`}
+          alt=""
+          width={26}
+          height={26}
+        />
+        <span>NeuralFoundry</span>
       </a>
 
       <nav aria-label="Sections">
@@ -32,7 +38,7 @@ export function SiteRail({ page }: { page: Page }) {
         <ThemeToggle />
         <div className="live">
           <span className="dot" aria-hidden="true" />
-          <a href={RELEASE_URL}>v0.1.1 · unsigned</a>
+          <a href={RELEASE_URL}>v{RELEASE_VERSION} · unsigned</a>
         </div>
         <div>Windows 10/11 · x64</div>
         <div>Local-first. No telemetry.</div>

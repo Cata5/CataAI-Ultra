@@ -1,5 +1,5 @@
 //! src-tauri/src/database.rs
-//! Native SQLite Database Manager for LLM Maker in Rust.
+//! Native SQLite Database Manager for NeuralFoundry in Rust.
 //! Provides instant (<1ms) workspace, run, and metric queries without launching Python.
 
 use crate::secrets::{is_secret_key, SecretStore, REDACTED, SECRET_KEYS};

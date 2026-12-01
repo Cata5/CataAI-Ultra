@@ -1,6 +1,6 @@
 """
 src/plugins/manager.py
-Trusted Local Plugin Manager for LLM Maker.
+Trusted Local Plugin Manager for NeuralFoundry.
 Discovers local plugins from 'plugins/' directory, validates manifests,
 and manages enable/disable state safely without executing untrusted remote code.
 """
@@ -61,7 +61,7 @@ class PluginManager:
                 "version": "1.0.0",
                 "description": "Enables image-based classification and CNN backbone training pipelines.",
                 "category": "task",
-                "author": "LLM Maker Core",
+                "author": "NeuralFoundry Core",
                 "min_llm_maker_version": "2.0.0",
                 "supported_features": ["image_folder", "resnet_backbone", "accuracy_metrics"],
                 "config_schema": {
@@ -80,7 +80,7 @@ class PluginManager:
                 "version": "1.0.0",
                 "description": "Memory-efficient sign momentum optimizer discovered via program search.",
                 "category": "optimizer",
-                "author": "LLM Maker Core",
+                "author": "NeuralFoundry Core",
                 "min_llm_maker_version": "2.0.0",
                 "supported_features": ["fp32_master", "sign_momentum"],
                 "config_schema": {

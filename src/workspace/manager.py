@@ -1,6 +1,6 @@
 """
 src/workspace/manager.py
-Workspace and Project Isolation Manager for LLM Maker.
+Workspace and Project Isolation Manager for NeuralFoundry.
 Provides isolated directory structures for models, checkpoints, datasets, and run artifacts,
 while preserving full backward compatibility for the 'default' workspace.
 """

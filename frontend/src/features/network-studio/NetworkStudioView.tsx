@@ -2092,7 +2092,7 @@ export const NetworkStudioView: React.FC = () => {
             </div>
             <p className="text-[11px] text-[#D4D4D4] leading-relaxed">
               <span className="font-mono text-[#F2F2F2]">{remoteCodePrompt.repoId}</span> ships custom Python
-              that will run with LLM Maker&apos;s privileges. Only continue if you trust the publisher and
+              that will run with NeuralFoundry&apos;s privileges. Only continue if you trust the publisher and
               have reviewed the code.
             </p>
             <div className="flex justify-end gap-2">

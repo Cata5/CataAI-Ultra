@@ -1,5 +1,5 @@
 /**
- * Type definitions for RoCanon-48.5M WebUI v2 Sci-Fi Workstation.
+ * Type definitions for the NeuralFoundry workstation UI.
  * Matches backend contracts in src/dashboard/server.py and worker protocols.
  */
 

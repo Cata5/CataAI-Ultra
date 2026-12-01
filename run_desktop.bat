@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 echo ===========================================================================
-echo       LLM MAKER — NATIVE TAURI 2 RUST DESKTOP WORKSTATION
+echo       NEURALFOUNDRY — NATIVE TAURI 2 RUST DESKTOP WORKSTATION
 echo ===========================================================================
 echo  * Fast Cold Startup (No eager PyTorch loading)
 echo  * Zero Idle Python/CUDA Memory Overhead (~13 MB Idle RAM)
@@ -64,6 +64,6 @@ copy /Y "%BUILT%" "%~dp0llm-maker.exe" >nul
 copy /Y "%BUILT%" "%~dp0src-tauri\target\release\llm-maker.exe" >nul
 
 :launch
-echo [4/4] Launching LLM Maker Native Desktop...
+echo [4/4] Launching NeuralFoundry Native Desktop...
 start "" "%~dp0llm-maker.exe"
-echo LLM Maker launched successfully.
+echo NeuralFoundry launched successfully.

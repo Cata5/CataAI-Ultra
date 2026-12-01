@@ -21,7 +21,7 @@ class TestStudioAPI(AioHTTPTestCase):
         resp = await self.client.request("GET", "/")
         assert resp.status == 200
         data = await resp.json()
-        assert data["service"] == "CataAI Ultra ML Engine Backend"
+        assert data["service"] == "NeuralFoundry ML Engine Backend"
         assert data["status"] == "online"
         assert data["workstation_ui"] == "http://localhost:8080"
 

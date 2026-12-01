@@ -223,9 +223,17 @@ const mergedExperimentalChanges: ChangeEntry[] = [
   },
 ];
 
-// Both branches point at the same tree after the 0.1.1 release, so nothing is
+// Both branches point at the same tree after the 0.1.2 release, so nothing is
 // left in the experimental channel. Move entries back here when it diverges.
 export const releaseChanges: ChangeEntry[] = [
+  {
+    date: "2026-12-01",
+    title: "0.1.2 fixes setup notifications and Alpaca SFT loading",
+    summary:
+      "The notification test now runs through the same bundled interpreter and import root as training, so a fresh PC no longer fails with 'No module named src'. Windows setup finds the venv interpreter under Scripts/python.exe. Uploaded datasets take precedence over built-in ids, which fixes Alpaca SFT runs that were mistaken for the missing alpaca_ro preset. Top-level Alpaca .json arrays are parsed as instruction data with prompt masking instead of raw pretraining text, and dataset scans stay inside the managed data root so pre-0.1.1 folders no longer appear in the picker.",
+    kind: "Fix",
+    sha: "0.1.2",
+  },
   {
     date: "2026-12-01",
     title: "0.1.1 fixes first-launch detection and portable storage",

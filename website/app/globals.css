@@ -1,4 +1,4 @@
-/* LLM Maker dossier — paper, ink, rust. No cards, no gradients, no template chrome. */
+/* NeuralFoundry dossier — paper, ink, rust. No cards, no gradients, no template chrome. */
 :root {
   color-scheme: light;
   --paper: #ecece4;
@@ -94,12 +94,9 @@ a:focus-visible, button:focus-visible {
 .brand-mark {
   width: 26px;
   height: 26px;
-  border: 1.5px solid var(--ink);
-  display: grid;
-  place-items: center;
-  font-family: var(--mono);
-  font-size: 9px;
-  line-height: 1;
+  display: block;
+  object-fit: contain;
+  flex: none;
 }
 
 .rail nav {
@@ -534,6 +531,19 @@ figure.shot figcaption {
   align-items: end;
   flex-wrap: wrap;
 }
+
+.footer-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.footer-brand img { width: 24px; height: 24px; object-fit: contain; }
 
 .footer p { margin: 0; font-size: 15px; color: var(--muted); max-width: 52ch; }
 

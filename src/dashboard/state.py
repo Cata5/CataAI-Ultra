@@ -282,7 +282,7 @@ class TrainingStateManager:
                     val = updates["max_samples"]
                     self.dataset_max_samples = int(val) if val else None
                 if self.current_phase == "chat_sft":
-                    self.current_stage = "Stage 3: SFT Chat & Creator Persona (CataAI)"
+                    self.current_stage = "Stage 3: SFT Chat & Creator Persona (NeuralFoundry)"
                 elif self.current_phase == "midtrain":
                     self.current_stage = "Stage 2: Mid-Training (Reasoning & Alpaca)"
                 else:

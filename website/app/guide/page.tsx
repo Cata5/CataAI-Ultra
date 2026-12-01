@@ -13,7 +13,7 @@ import {
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export const metadata: Metadata = {
-  title: "How to use LLM Maker — from dataset to trained model",
+  title: "How to use NeuralFoundry — from dataset to trained model",
   description:
     "A step-by-step path from a clean dataset to a pretrained base, chat fine-tuning, evaluation and checkpoint resume.",
 };
@@ -94,8 +94,10 @@ export default function GuidePage() {
             <p>
               Download the current build from <a href={RELEASE_URL}>GitHub Releases</a>:{" "}
               <code>{RELEASE_NAME}</code> ({RELEASE_SIZE_LABEL}). It installs per-user into{" "}
-              <code>%LOCALAPPDATA%\LLM Maker</code>, needs no admin rights and bundles its own
-              CPython runtime, so a clean machine does not need Python or Node.
+              <code>%LOCALAPPDATA%\NeuralFoundry</code> (0.1.1 and older installed under
+              <code>%LOCALAPPDATA%\LLM Maker</code>), needs no admin
+              rights and bundles its own CPython runtime, so a clean machine does not need Python
+              or Node.
             </p>
             <p>
               Writable state stays beside the app: the database, models, datasets and logs
@@ -142,7 +144,7 @@ export default function GuidePage() {
 
           <GuideStep id="data" number="03" label="Data" title="Import data you would be willing to read.">
             <p>Open <b>Datasets</b>, then choose <b>Upload Training Dataset</b>. Leave <b>Clean on import</b> selected.</p>
-            <p>The importer accepts <code>.txt</code>, <code>.jsonl</code>, <code>.csv</code>, <code>.parquet</code> and <code>.arrow</code>. It keeps the original under <code>raw/</code> and makes the cleaned copy the visible dataset.</p>
+            <p>The importer accepts <code>.txt</code>, <code>.json</code>, <code>.jsonl</code>, <code>.csv</code>, <code>.parquet</code> and <code>.arrow</code>. It keeps the original under <code>raw/</code> and makes the cleaned copy the visible dataset.</p>
             <p>Cleaning repairs mojibake, removes standalone <code>nan</code> lines and missing or <code>NaN</code> fields, masks PII, filters quality and language, and drops exact and near duplicates.</p>
             <p>If a dataset was imported earlier, use its <b>Clean</b> action now. Do not train on the raw copy and hope the problem disappears.</p>
             <div className="guide-note"><b>A <code>nan</code> is a missing value, not a token.</b> In enough targets, the model learns to emit it. Cleaning is cheaper than unlearning it.</div>
@@ -178,7 +180,7 @@ export default function GuidePage() {
           </GuideStep>
 
           <GuideStep id="sft" number="06" label="SFT" title="Fine-tune the base to hold a conversation.">
-            <p>When the pretrain run completes, stay in <b>Training</b>. Choose the instruction dataset, press <b>⚡ SFT Preset</b>, then set <b>Resume From Checkpoint</b> to the newest pretrain checkpoint.</p>
+            <p>When the pretrain run completes, stay in <b>Training</b>. Choose the instruction dataset by the name shown for your upload (not a built-in preset id), press <b>⚡ SFT Preset</b>, then set <b>Resume From Checkpoint</b> to the newest pretrain checkpoint.</p>
             <p>Press <b>Start Training</b>. The run continues from those weights as a new phase, with its own warmup, stable and decay window and its own epoch budget.</p>
             <p>SFT masks the prompt and scores the assistant tokens. The model learns the reply format and the instruction-following behavior; it does not relearn the base language from scratch.</p>
             <div className="guide-note"><b>Use a checkpoint saved by this build.</b> Older checkpoints have no phase metadata, so the app falls back to the global counters. That is the case where SFT can open at the end of the learning-rate curve.</div>

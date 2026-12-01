@@ -103,7 +103,7 @@ which the wizard uses to create the venv.
    the working directory (or `PYTHONPATH`), so `-m installer` resolves:
 
    ```text
-   cd %LOCALAPPDATA%\LLM Maker\resources\app
+   cd %LOCALAPPDATA%\NeuralFoundry\resources\app
    ..\python\python.exe -m installer plan --json
    ```
 
@@ -222,7 +222,7 @@ fallback, CSV parsing and manifest round-trips. Before shipping:
 - Interrupted download, disk full, proxy failure, and cancel mid-install.
 - Re-run setup with an existing valid runtime and with a corrupted venv.
 - Confirm the installed app starts with no system Python on `PATH`.
-- Confirm uninstall removes `%LOCALAPPDATA%\LLM Maker` but keeps
+- Confirm uninstall removes `%LOCALAPPDATA%\NeuralFoundry` but keeps
   `%LOCALAPPDATA%\LLMMaker` (models, runs, runtime, logs).
 
 ## Implemented vs. release blockers

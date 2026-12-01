@@ -66,7 +66,7 @@ export const RuntimeSetupGate: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const copyDiagnostics = async () => {
     const text = [
-      "LLM Maker startup diagnostics",
+      "NeuralFoundry startup diagnostics",
       `Status: ${status ? JSON.stringify(status, null, 2) : "no response"}`,
       `Error: ${error || "none"}`,
       `User agent: ${typeof navigator !== "undefined" ? navigator.userAgent : "unknown"}`,

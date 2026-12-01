@@ -1,6 +1,6 @@
 {
   "id": "CataAI_5M",
-  "name": "CataAI 5M",
+  "name": "NeuralFoundry 5M",
   "task_type": "causal_lm",
   "architecture_type": "decoder_only",
   "vocab_size": 12288,

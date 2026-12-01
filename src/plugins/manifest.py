@@ -1,6 +1,6 @@
 """
 src/plugins/manifest.py
-Plugin manifest specification and validator for LLM Maker.
+Plugin manifest specification and validator for NeuralFoundry.
 """
 
 from __future__ import annotations

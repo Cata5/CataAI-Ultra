@@ -1,5 +1,5 @@
 //! src-tauri/src/lib.rs
-//! LLM Maker Tauri 2 Application Entrypoint
+//! NeuralFoundry Tauri 2 Application Entrypoint
 
 pub mod commands;
 pub mod database;

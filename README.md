@@ -1,4 +1,6 @@
-# LLM Maker
+![NeuralFoundry — Build. Train. Evolve.](assets/branding/neuralfoundry-banner.png)
+
+# NeuralFoundry
 
 > **High-Performance Local Neural Architecture Studio & Distributed LLM Training Platform**
 
@@ -11,7 +13,7 @@
 [![Tests](<https://img.shields.io/badge/Tests-412%20Passed-brightgreen.svg>)]()
 [![Website](https://img.shields.io/badge/Website-cata5.github.io%2FCataAI--Ultra-0f766e.svg)](https://cata5.github.io/CataAI-Ultra/)
 
-**LLM Maker** is an end-to-end, local-first research platform designed to democratize pretraining, post-training alignment, and architectural experimentation for Large Language Models. Built for consumer hardware (from 6GB VRAM laptop GPUs up to multi-node distributed clusters), it combines a **native desktop workstation** (Rust + Tauri 2.0), **visual node-based neural architecture studio**, **WDDM-aware zero-paging VRAM protection**, **hybrid Muon + AdamW optimizers**, **percentage-based WSD scheduling**, and **Hugging Face Hub foundation imports**.
+**NeuralFoundry** is an end-to-end, local-first research platform designed to democratize pretraining, post-training alignment, and architectural experimentation for Large Language Models. Built for consumer hardware (from 6GB VRAM laptop GPUs up to multi-node distributed clusters), it combines a **native desktop workstation** (Rust + Tauri 2.0), **visual node-based neural architecture studio**, **WDDM-aware zero-paging VRAM protection**, **hybrid Muon + AdamW optimizers**, **percentage-based WSD scheduling**, and **Hugging Face Hub foundation imports**.
 
 ---
 
@@ -60,7 +62,7 @@ Inspect, clean, and tokenize datasets into high-speed binary memmaps (`.bin` + `
 
 ### 2. Flexible Compute Targets: Single GPU, CPU, Multi-GPU & Cluster DDP
 
-LLM Maker dynamically inspects your hardware topology via NVML and provides 1-click execution target selection:
+NeuralFoundry dynamically inspects your hardware topology via NVML and provides 1-click execution target selection:
 
 - **Single GPU (`cuda:0` / `cuda:1`)**: Hardware-accelerated training with active WDDM paging cliff protection (restricting peak allocations beneath Windows OS limits to prevent throughput collapse).
 - **CPU Fallback (`cpu`)**: Pure CPU execution utilizing host RAM for smoke testing and debugging without a dedicated GPU.
@@ -73,7 +75,7 @@ LLM Maker dynamically inspects your hardware topology via NVML and provides 1-cl
 
 ### 3. Task-Specific Optimal Hyperparameter Presets
 
-Different LLM training tasks require fundamentally different learning dynamics. Selecting any task in LLM Maker immediately applies verified AdamW, Muon, learning rate floor, warmup, and stable percentages:
+Different LLM training tasks require fundamentally different learning dynamics. Selecting any task in NeuralFoundry immediately applies verified AdamW, Muon, learning rate floor, warmup, and stable percentages:
 
 | Task Preset                           | Optimizer        | AdamW Peak LR      | Muon Peak LR       | Min LR Floor        | Warmup % | Stable % | Decay % | Rationale                                                                        |
 | :------------------------------------ | :--------------- | :----------------- | :----------------- | :------------------ | :------- | :------- | :------ | :------------------------------------------------------------------------------- |
@@ -87,7 +89,7 @@ Different LLM training tasks require fundamentally different learning dynamics. 
 
 ### 4. Percentage-Based WSD (Warmup-Stable-Decay) Scheduling
 
-Unlike rigid step-count schedulers, LLM Maker schedules training by percentage ratios (`warmup_steps_pct` and `stable_steps_pct`). When your planned steps or epoch target changes, warmup, plateau, and decay automatically scale proportionally:
+Unlike rigid step-count schedulers, NeuralFoundry schedules training by percentage ratios (`warmup_steps_pct` and `stable_steps_pct`). When your planned steps or epoch target changes, warmup, plateau, and decay automatically scale proportionally:
 
 - **Warmup Phase ($0 \to \text{Warmup}$)**: Linear increase from min LR floor to peak LR.
 - **Stable Plateau ($\text{Warmup} \to \text{Stable}$)**: Constant maximum learning rate where the bulk of token representations are learned.
@@ -99,7 +101,7 @@ Resuming a checkpoint continues the original `run_id`; the LR schedule is evalua
 
 - Load pretrained foundation models directly from the Hugging Face Hub (e.g. `meta-llama/Llama-3.2-1B`, `Qwen/Qwen2.5-0.5B`, `mistralai/Mistral-7B`, `gpt2`).
 - 1-click import pulls model configuration, tokenizer vocabularies, and safetensors weights.
-- Converts Hub models into native LLM Maker JSON architecture configs (`networks/registry/`) ready for SFT, PEFT/LoRA, or architecture surgery in the visual builder.
+- Converts Hub models into native NeuralFoundry JSON architecture configs (`networks/registry/`) ready for SFT, PEFT/LoRA, or architecture surgery in the visual builder.
 
 ### 6. Zero-Copy Binary Memmap Tokenization
 
@@ -167,9 +169,9 @@ Windows SmartScreen will warn on a downloaded copy; verify the SHA-256 published
 next to the artifact before running it.
 
 The current build is published at
-[Releases: desktop-v0.1.1](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.1)
-(`LLM Maker_0.1.1_x64-setup.exe`, 37,875,655 bytes, SHA-256
-`b4a76088eb3164dbf229f0b309bc58f444fc479993fe83ac8c0265b0dea82ab2`).
+[Releases: desktop-v0.1.2](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.2)
+(`NeuralFoundry_0.1.2_x64-setup.exe`, 38,402,216 bytes, SHA-256
+`f0fa422b11ddfaeea0410e5b945201a8bec7e792ae0ceda7e939d50d4a6c2622`).
 
 By default the shell keeps writable state beside the installation:
 `<install>\data` holds the SQLite database, models, datasets, uploads, caches
@@ -193,7 +195,8 @@ The script stages the private Python runtime and app sources, builds the static
 frontend, and writes the installer under
 `%LOCALAPPDATA%\LLMMaker\cargo-target\release\bundle\nsis` and writes a
 `.sha256` beside it. It installs
-per-user into `%LOCALAPPDATA%\LLM Maker`; `uninstall.exe` is written there. Run
+per-user into `%LOCALAPPDATA%\NeuralFoundry` (0.1.1 and older installed under
+`%LOCALAPPDATA%\LLM Maker`); `uninstall.exe` is written there. Run
 `scripts\verify_installer.ps1` first if you only want to check the staged
 payload. The release workflow uses the same build and publishes an explicitly
 unsigned installer when signing secrets are absent.
@@ -221,14 +224,14 @@ unsigned installer when signing secrets are absent.
 > rejected rather than silently downgraded.
 >
 > **Tokenizer limit:** GGUF reports `tokenizer_exact` per checkpoint. When it
-> is false, LLM Maker's custom normalizer/pre-tokenizer cannot be expressed
+> is false, NeuralFoundry's custom normalizer/pre-tokenizer cannot be expressed
 > exactly in GGUF, so llama.cpp may split prompts differently. The tensor
 > container and generation are still valid; do not claim tokenizer parity from
 > an approximate export.
 
 ## Running the Test Suite
 
-LLM Maker includes 427 automated Python tests, 14 frontend tests and 6 Rust tests, verifying neural layer arithmetic, tokenizer parity, dataset pipelines, VRAM estimators, checkpoint resumption, GGUF export, the Save Model dialog, and IPC commands:
+NeuralFoundry includes 434 automated Python tests, 18 frontend tests and 7 Rust tests, verifying neural layer arithmetic, tokenizer parity, dataset pipelines, VRAM estimators, checkpoint resumption, GGUF export, the Save Model dialog, and IPC commands:
 
 ```bash
 # Run the complete test suite
@@ -319,7 +322,7 @@ llm-maker/
 │
 ├── networks/registry/         # Exported model architecture configs (JSON)
 ├── datasets/                  # Datasets & pre-tokenized memmap binaries (.bin/.meta.json)
-└── tests/                     # 427 unit and end-to-end tests
+└── tests/                     # 434 unit and end-to-end tests
 ```
 
 ---

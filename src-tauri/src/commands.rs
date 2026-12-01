@@ -1,5 +1,5 @@
 //! src-tauri/src/commands.rs
-//! Tauri IPC Commands for LLM Maker desktop application.
+//! Tauri IPC Commands for NeuralFoundry desktop application.
 
 use crate::database::{DatabaseManager, RunSummary, WorkspaceItem};
 use crate::hardware::{HardwareMonitor, HardwareTelemetry};
@@ -276,10 +276,14 @@ pub async fn list_datasets(
         let mut datasets = Vec::new();
         let mut seen_stems = std::collections::HashSet::new();
 
+        let data_root = crate::data_dir();
         let mut check_dirs = vec![target_dir];
-        check_dirs.push(PathBuf::from("workspaces/cataai/datasets"));
-        check_dirs.push(PathBuf::from("data/uploads"));
-        check_dirs.push(PathBuf::from("data"));
+        // Resolve every scan root against the managed data directory. The old
+        // process-CWD-relative entries could list files from an unrelated or
+        // pre-0.1.1 folder that the worker would then fail to load.
+        check_dirs.push(data_root.join("workspaces").join("cataai").join("datasets"));
+        check_dirs.push(data_root.join("data").join("uploads"));
+        check_dirs.push(data_root.join("data"));
 
         let db = DatabaseManager::new(&db_path).map_err(|e| e.to_string())?;
         let cache_dir = crate::data_dir().join("data").join("cache");
@@ -293,7 +297,7 @@ pub async fn list_datasets(
                     let path = entry.path();
                     if path.is_file() {
                         if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-                            if matches!(ext, "txt" | "jsonl" | "parquet" | "arrow" | "csv") {
+                            if matches!(ext, "txt" | "json" | "jsonl" | "parquet" | "arrow" | "csv") {
                                 let stem = path.file_stem().unwrap().to_string_lossy().to_string();
                                 if seen_stems.contains(&stem) {
                                     continue;
@@ -2450,25 +2454,31 @@ pub async fn test_notification(
     let _ = state.db.save_settings(&data);
 
     let db_path = state.db.get_db_path().to_string();
+    let supervisor = state.supervisor.clone();
     tokio::task::spawn_blocking(move || {
-        let venv_py = if cfg!(target_os = "windows") {
-            PathBuf::from(".venv/Scripts/python.exe")
-        } else {
-            PathBuf::from(".venv/bin/python")
-        };
-        let python_path = if venv_py.exists() {
-            venv_py
-        } else {
-            PathBuf::from("python")
-        };
+        // Use the same interpreter and import root as the training worker.
+        // The old code assumed a .venv next to the process CWD, which does not
+        // exist in a packaged install and produced "No module named src".
+        let python = supervisor.resolve_python();
+        let project_root = supervisor.project_root();
+        let data_dir = supervisor.data_dir();
+        let checkpoints_dir = supervisor.checkpoints_dir();
+        if !python.is_file() {
+            return Err(format!(
+                "Python runtime not found at {}. Run the runtime setup, then retry the notification test.",
+                python.display()
+            ));
+        }
 
-        #[cfg(target_os = "windows")]
-        let mut cmd = crate::new_command(&python_path);
-        #[cfg(target_os = "windows")]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
-        #[cfg(not(target_os = "windows"))]
-        let mut cmd = crate::new_command(&python_path);
+        let mut cmd = crate::new_command(&python);
+        cmd.current_dir(&project_root)
+            .env("PYTHONPATH", &project_root)
+            .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONNOUSERSITE", "1")
+            .env("LLMMAKER_DATA_DIR", &data_dir)
+            .env("LLMMAKER_DB_PATH", &db_path)
+            .env("LLMMAKER_INSTALL_DIR", crate::install_root())
+            .env("LLMMAKER_CHECKPOINTS_DIR", &checkpoints_dir);
 
         let script = r#"
 import sys, json
@@ -2478,11 +2488,6 @@ from src.notifications.webhook import get_notifier
 data = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
 db_path = sys.argv[2] if len(sys.argv) > 2 else "studio.db"
 db = StudioDatabase(db_path)
-if data:
-    try:
-        db.save_settings(data)
-    except Exception:
-        pass
 
 notifier = get_notifier(db=db)
 res = notifier.test_notification(
@@ -2496,9 +2501,13 @@ print(json.dumps(res))
         let payload_str = data.to_string();
         cmd.arg("-c").arg(script).arg(&payload_str).arg(&db_path);
 
-        let output = cmd
-            .output()
-            .map_err(|e| format!("Failed to dispatch notification: {}", e))?;
+        let output = cmd.output().map_err(|e| {
+            format!(
+                "Failed to start {} for the notification test: {}",
+                python.display(),
+                e
+            )
+        })?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let trimmed = stdout.trim();
         for line in trimmed.lines().rev() {
@@ -2508,10 +2517,19 @@ print(json.dumps(res))
                 }
             }
         }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if stderr.trim().is_empty() {
+            format!(
+                "Notification helper exited with code {:?} and no output.",
+                output.status.code()
+            )
+        } else {
+            stderr.trim().to_string()
+        };
         Ok(serde_json::json!({
             "discord": false,
             "telegram": false,
-            "errors": [String::from_utf8_lossy(&output.stderr).to_string()]
+            "errors": [detail]
         }))
     })
     .await

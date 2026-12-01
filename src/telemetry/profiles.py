@@ -1,6 +1,6 @@
 """
 src/telemetry/profiles.py
-Hardware capability profiles, memory allocation policies, and dynamic resource budgeting for LLM Maker.
+Hardware capability profiles, memory allocation policies, and dynamic resource budgeting for NeuralFoundry.
 Replaces hardcoded GPU/VRAM assumptions with dynamic, hardware-aware safety policies.
 """
 

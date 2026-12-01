@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-command development/portable setup for LLM Maker.
+  One-command development/portable setup for NeuralFoundry.
 .DESCRIPTION
   Creates .venv, installs Python dependencies, builds the frontend, and compiles
   the desktop shell. Safe to re-run; nothing outside the repository is modified.

@@ -36,20 +36,17 @@ def _dataset_search_dirs(workspace_id: str | None = None) -> list[Path]:
     dirs.append(data_dir() / "data")
     dirs.append(data_dir())
 
-    # Source checkouts keep workspaces beside the project; packaged builds keep
-    # them under LLMMAKER_DATA_DIR. Check both roots, plus the process cwd that
-    # the Tauri listing code scans.
-    for root in (workspaces_dir(), Path.cwd() / "workspaces"):
-        try:
-            entries = sorted(root.iterdir(), key=lambda item: item.name)
-        except OSError:
-            continue
-        for entry in entries:
-            if entry.is_dir():
-                dirs.append(entry / "datasets")
-        dirs.append(root)
-
-    dirs.append(Path.cwd())
+    # Every workspace can contain a dataset shown by the desktop list. Resolve
+    # them under the managed data root only; scanning the process cwd used to
+    # pick up pre-0.1.1 files that the worker could not later load.
+    try:
+        entries = sorted(workspaces_dir().iterdir(), key=lambda item: item.name)
+    except OSError:
+        entries = []
+    for entry in entries:
+        if entry.is_dir():
+            dirs.append(entry / "datasets")
+    dirs.append(workspaces_dir())
 
     unique: list[Path] = []
     seen: set[Path] = set()

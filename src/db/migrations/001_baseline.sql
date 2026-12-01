@@ -1,4 +1,4 @@
--- LLM Maker schema, version 1 (baseline).
+-- NeuralFoundry schema, version 1 (baseline).
 -- Shared by the Python control plane and the Rust desktop shell; both runners
 -- execute this file and record the version in schema_migrations.
 -- Every statement must be safe to re-run on an existing database.

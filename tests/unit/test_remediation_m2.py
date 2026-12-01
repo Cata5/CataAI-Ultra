@@ -5,6 +5,7 @@ Automated acceptance tests for Milestone 2:
 - BUG-06: CNN normalization shape fix (SequenceBatchNorm1d forward/backward)
 """
 
+import json
 from pathlib import Path
 import pytest
 import torch
@@ -91,3 +92,66 @@ class TestMilestone2Remediation:
         engine = CustomDatasetEngine(cache_dir=str(tmp_path / "cache"))
         train_in, _, val_in, _ = engine.load_dataset(dataset_source="synthetic", phase="pretrain")
         assert len(train_in) > 0
+    def test_uploaded_file_named_like_a_preset_wins(self, tmp_path):
+        """A user upload named alpaca_ro.jsonl must not be treated as the missing preset."""
+        db = StudioDatabase(tmp_path / "studio.db")
+        source = tmp_path / "alpaca_ro.jsonl"
+        records = [
+            {"instruction": "Aduna 1 si 2.", "input": "", "output": "3."},
+            {"instruction": "Scrie un salut.", "input": "", "output": "Salut!"},
+            {"instruction": "Numește capitala Franței.", "input": "", "output": "Paris."},
+            {"instruction": "Tradu 'cat'.", "input": "", "output": "pisica."},
+            {"instruction": "Spune o culoare.", "input": "", "output": "albastru."},
+        ]
+        source.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records), encoding="utf-8")
+        db.save_dataset(
+            dataset_id="alpaca_ro",
+            name="alpaca_ro.jsonl",
+            file_path=str(source),
+            file_size_bytes=source.stat().st_size,
+            format_type="alpaca",
+            revision="test",
+            token_count=50,
+            sample_count=len(records),
+        )
+
+        engine = CustomDatasetEngine(
+            tokenizer=RoCanonTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
+        )
+        train_in, train_lbl, _, _ = engine.load_dataset(
+            dataset_source="alpaca_ro", phase="chat_sft", device=torch.device("cpu")
+        )
+        assert len(train_in) > 0
+        assert train_lbl is not None
+    def test_top_level_alpaca_json_array_is_parsed_as_sft(self, tmp_path):
+        """Alpaca's usual .json array must keep assistant masking, not become raw text."""
+        db = StudioDatabase(tmp_path / "studio.db")
+        source = tmp_path / "alpaca_data.json"
+        records = [
+            {"instruction": "Aduna 2 si 3.", "input": "", "output": "5."},
+            {"instruction": "Scrie un salut.", "input": "", "output": "Salut!"},
+            {"instruction": "Numește capitala Italiei.", "input": "", "output": "Roma."},
+            {"instruction": "Tradu 'dog'.", "input": "", "output": "caine."},
+            {"instruction": "Spune o culoare.", "input": "", "output": "verde."},
+        ]
+        source.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+        db.save_dataset(
+            dataset_id="alpaca_data",
+            name="alpaca_data.json",
+            file_path=str(source),
+            file_size_bytes=source.stat().st_size,
+            format_type="alpaca",
+            revision="test",
+            token_count=50,
+            sample_count=len(records),
+        )
+
+        engine = CustomDatasetEngine(
+            tokenizer=RoCanonTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
+        )
+        train_in, train_lbl, _, _ = engine.load_dataset(
+            dataset_source="alpaca_data", phase="chat_sft", device=torch.device("cpu")
+        )
+        assert len(train_in) == len(train_lbl)
+        assert (train_lbl == -100).any(), "prompt tokens must stay masked"
+        assert (train_lbl >= 0).any(), "assistant tokens must be trainable"

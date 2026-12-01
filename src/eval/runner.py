@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.ERROR, stream=sys.stderr)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="LLM Maker Evaluation & Benchmark Runner")
+    parser = argparse.ArgumentParser(description="NeuralFoundry Evaluation & Benchmark Runner")
     subparsers = parser.add_subparsers(dest="action", required=True)
 
     # Generate
