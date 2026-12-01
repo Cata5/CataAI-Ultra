@@ -99,8 +99,10 @@ storage, frontend test coverage), not in the training engine.
 | AUD-033 | Medium | Plaintext secrets | Fixed |
 | AUD-034 | Low | `PATH` interpreter fallback | Fixed |
 
-Totals: 33 fixed, 1 open, 0 accepted. The remaining open item (AUD-027, frontend tests) is
-documented with evidence and a recommended fix in `known_issues.md`.
+Totals: 36 fixed, 3 open, 0 accepted across AUD-001–AUD-039 (the two `—` rows below are
+unnamed cleanups, not findings). The open items — AUD-027 (frontend E2E), AUD-036 (alert
+count) and AUD-037 (React Compiler skip) — are documented with evidence and a recommended fix
+in `known_issues.md`.
 
 ## 4. Critical findings (all fixed)
 

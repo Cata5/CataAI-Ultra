@@ -1,9 +1,16 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { SiteRail } from "@/components/SiteRail";
+import {
+  RELEASE_ASSET_NAME,
+  RELEASE_NAME,
+  RELEASE_SHA256,
+  RELEASE_SIZE_LABEL,
+  RELEASE_URL,
+  REPO,
+} from "@/lib/release";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-const REPO = "https://github.com/Cata5/CataAI-Ultra";
 
 export const metadata: Metadata = {
   title: "How to use LLM Maker — from dataset to trained model",
@@ -61,7 +68,7 @@ export default function GuidePage() {
           <aside className="guide-brief" aria-label="Before you start">
             <p className="guide-brief-title">Before you start</p>
             <ul>
-              <li><b>Windows 10/11 x64</b> for the packaged desktop build. The browser studio also runs on Linux and macOS.</li>
+              <li><b>Windows 10/11 x64</b> for the packaged desktop build, published on <a href={RELEASE_URL}>GitHub Releases</a>. The browser studio also runs on Linux and macOS.</li>
               <li><b>One dataset</b> in text, JSONL, CSV, Parquet or Arrow format.</li>
               <li><b>A GPU if you have one.</b> CPU training works, but keep the model and sequence length small.</li>
               <li><b>Disk space</b> for the dataset, token cache and checkpoints. Checkpoints are the large files.</li>
@@ -84,12 +91,29 @@ export default function GuidePage() {
 
         <div className="wrap guide-steps">
           <GuideStep id="install" number="01" label="Install" title="Install once, then stay local.">
-            <p>The desktop app is the intended path. From a repository checkout, run the setup once, then launch the desktop shell:</p>
+            <p>
+              Download the current build from <a href={RELEASE_URL}>GitHub Releases</a>:{" "}
+              <code>{RELEASE_NAME}</code> ({RELEASE_SIZE_LABEL}). It installs per-user into{" "}
+              <code>%LOCALAPPDATA%\LLM Maker</code>, needs no admin rights and bundles its own
+              CPython runtime, so a clean machine does not need Python or Node.
+            </p>
+            <p>Verify the download before you run it:</p>
+            <pre className="guide-code">
+              <code>{`Get-FileHash ".\\${RELEASE_ASSET_NAME}" -Algorithm SHA256\n# expected: ${RELEASE_SHA256}`}</code>
+            </pre>
+            <div className="guide-note">
+              <b>Unsigned Windows build.</b> SmartScreen will warn, and the publisher shows as
+              unknown until a certificate is configured. The SHA-256 above is the integrity
+              check; compare it with the value on the release page before running the installer.
+            </div>
+            <p>
+              To run from a repository checkout instead, run the setup once, then launch the
+              desktop shell:
+            </p>
             <pre className="guide-code"><code>{"setup.bat\nrun_desktop.bat"}</code></pre>
-            <p>If you already have the packaged build, launch <code>llm-maker.exe</code>. For the browser studio, run:</p>
+            <p>For the browser studio, run:</p>
             <pre className="guide-code"><code>{"run_studio.bat"}</code></pre>
             <p>Then open <a href="http://localhost:8080">http://localhost:8080</a>. On Linux or macOS, use <code>run_studio.sh</code> for the same browser studio. The desktop shell is the same interface, with the worker and database managed for you.</p>
-            <div className="guide-note"><b>Unsigned Windows build.</b> SmartScreen may warn on a downloaded installer. Verify the published SHA-256 before you run it.</div>
             <ul className="guide-check">
               <li><b>The app opens.</b> The Overview should show the detected device and its memory.</li>
               <li><b>No setup errors.</b> If the launcher reports a failure, fix that before importing data.</li>

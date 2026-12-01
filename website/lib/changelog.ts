@@ -1,4 +1,4 @@
-export const REPO = "https://github.com/Cata5/CataAI-Ultra";
+export { REPO } from "@/lib/release";
 
 export type ChangeKind = "Feature" | "Fix" | "Docs" | "Chore";
 
@@ -12,7 +12,7 @@ export type ChangeEntry = {
 
 // Source: the public GitHub history. Release is the current main branch; the
 // experimental list contains only commits that are not already on main.
-export const releaseChanges: ChangeEntry[] = [
+const previousReleaseChanges: ChangeEntry[] = [
   {
     date: "2026-11-22",
     title: "Minimalist grayscale workstation",
@@ -140,7 +140,7 @@ export const releaseChanges: ChangeEntry[] = [
   },
 ];
 
-export const experimentalChanges: ChangeEntry[] = [
+const mergedExperimentalChanges: ChangeEntry[] = [
   {
     date: "2026-11-25",
     title: "Runtime-verified GGUF and unsigned Windows installer",
@@ -222,6 +222,31 @@ export const experimentalChanges: ChangeEntry[] = [
     sha: "b6ee185",
   },
 ];
+
+// Both branches point at the same tree after the 0.1.0 release, so nothing is
+// left in the experimental channel. Move entries back here when it diverges.
+export const releaseChanges: ChangeEntry[] = [
+  {
+    date: "2026-12-01",
+    title: "0.1.0 unsigned Windows installer published",
+    summary:
+      "Published the per-user NSIS installer on GitHub Releases with a SHA-256 and installation notes. The build bundles CPython, targets Windows 10/11 x64 and remains unsigned until a certificate is configured.",
+    kind: "Feature",
+    sha: "579a3aa",
+  },
+  {
+    date: "2026-12-01",
+    title: "Save Model packages real checkpoints; Rust tests run",
+    summary:
+      "The Save Model dialog now names the newest checkpoint on disk instead of implying live training state, and Vitest drives both modes plus the failure path. Rust test binaries link the Common-Controls manifest through scripts/test_rust.ps1, so the 6 Rust tests run; the audit ledger closes AUD-022 and AUD-039.",
+    kind: "Fix",
+    sha: "f56140c",
+  },
+  ...mergedExperimentalChanges,
+  ...previousReleaseChanges,
+];
+
+export const experimentalChanges: ChangeEntry[] = [];
 
 export function formatChangeDate(value: string): string {
   const [year, month, day] = value.split("-");

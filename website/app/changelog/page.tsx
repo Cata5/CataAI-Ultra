@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ChangelogTabs } from "@/components/ChangelogTabs";
 import { SiteRail } from "@/components/SiteRail";
 import { experimentalChanges, releaseChanges } from "@/lib/changelog";
+import { RELEASE_TAG, RELEASE_URL, REPO } from "@/lib/release";
 
 export const metadata: Metadata = {
   title: "Changelog — LLM Maker",
@@ -24,10 +25,11 @@ export default function ChangelogPage() {
             the same change.
           </p>
           <p className="changelog-note">
-            {releaseChanges.length} release commits · {experimentalChanges.length} newer
-            experimental commits · sourced from{" "}
-            <a href="https://github.com/Cata5/CataAI-Ultra">GitHub</a>. No tagged releases
-            exist yet.
+            {releaseChanges.length} commits on <code>main</code> · tagged{" "}
+            <a href={RELEASE_URL}>
+              <code>{RELEASE_TAG}</code>
+            </a>{" "}
+            · {experimentalChanges.length} unreleased · sourced from <a href={REPO}>GitHub</a>.
           </p>
           <ChangelogTabs />
         </section>

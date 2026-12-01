@@ -2,7 +2,7 @@
 
 Static marketing/dossier site for LLM Maker, built with Next.js and exported for
 GitHub Pages. Content reflects the repository audit and the professional-grade
-roadmap (status as of the audit follow-up).
+roadmap (status as of the 0.1.0 release).
 
 ## Local development
 
@@ -51,6 +51,10 @@ Every app-facing change updates this site in the same change set:
 
 - Re-count `page.tsx` facts from source: `#[tauri::command]`, `app.router.add_*`,
   `frontend/src/app/**/page.tsx`, API methods in `services/api.ts`.
+- Keep the installer facts in one place: `lib/release.ts` feeds the landing hero,
+  the guide, the rail and the changelog. Update it (URL, tag, size, SHA-256) when
+  a new build is published, then re-check the audit ledger in `page.tsx` against
+  `audit/FULL_AUDIT_REPORT.md`.
 - Move roadmap items between `shipped` and `open`; do not leave a landed feature
   advertised as future work.
 - Update `components/SiteRail.tsx` platform scope when packaging changes.

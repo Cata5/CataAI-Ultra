@@ -9,6 +9,8 @@ Each entry states the evidence, the impact, a workaround, and the recommended fi
 | ID | Severity | Component | Title |
 | --- | --- | --- | --- |
 | AUD-027 | Medium | Frontend | No end-to-end frontend tests (component coverage exists) |
+| AUD-036 | Low | Desktop | `alerts_count` is always 0 |
+| AUD-037 | Low | Frontend | React Compiler skips `LogsView.tsx` |
 
 **Resolved since this list was written:** AUD-020, AUD-021, AUD-022, AUD-023, AUD-029, AUD-030,
 AUD-032, AUD-033, AUD-034. Details below; see `audit/pillar_1_2_status.md` for the tests that cover them.
@@ -53,6 +55,22 @@ dialog. The Playwright suite in `frontend/e2e` is still not wired into CI.
   network save → start) in CI. Component-level coverage is in place.
 
 ---
+
+## AUD-036 — Desktop status always reports zero alerts
+
+* **Evidence:** the desktop status payload sets `alerts_count: 0` unconditionally, and no
+  frontend view reads the field.
+* **Impact:** none today; a future alert badge or notification counter would always show zero.
+* **Workaround:** read the `alerts` table through `get_alerts`, which is implemented.
+* **Fix:** count unacknowledged rows in the status query, or remove the field until a consumer
+  exists.
+
+## AUD-037 — React Compiler skips `LogsView.tsx`
+
+* **Evidence:** the React Compiler bails out on `frontend/src/components/LogsView.tsx`
+  (recorded during the audit; the view still renders and behaves correctly).
+* **Impact:** performance only — the view is not auto-memoized; behavior and output are unchanged.
+* **Fix:** split the effect or rename the component so the compiler can optimize it.
 
 ## Verification gaps (not product defects)
 

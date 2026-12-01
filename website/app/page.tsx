@@ -1,15 +1,20 @@
 import type { ReactNode } from "react";
 import { SiteRail } from "@/components/SiteRail";
 import ZoomableScreenshot from "@/components/ZoomableScreenshot";
+import {
+  RELEASE_SIZE_LABEL,
+  RELEASE_URL,
+  RELEASE_VERSION,
+  REPO,
+} from "@/lib/release";
 
-const REPO = "https://github.com/Cata5/CataAI-Ultra";
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 const ledger = [
   { severity: "Critical", found: 4, fixed: 4, open: 0, accepted: 0 },
-  { severity: "High", found: 13, fixed: 13, open: 0, accepted: 0 },
-  { severity: "Medium", found: 11, fixed: 9, open: 2, accepted: 0 },
-  { severity: "Low", found: 9, fixed: 7, open: 2, accepted: 0 },
+  { severity: "High", found: 14, fixed: 14, open: 0, accepted: 0 },
+  { severity: "Medium", found: 11, fixed: 10, open: 1, accepted: 0 },
+  { severity: "Low", found: 10, fixed: 8, open: 2, accepted: 0 },
 ];
 
 const phases = [
@@ -17,8 +22,8 @@ const phases = [
     name: "Adoptable",
     status: "In progress",
     body: "A clean Windows laptop, an NVIDIA driver, a download, a training run — no terminal.",
-    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging and an unsigned NSIS installer build.",
-    open: "Public unsigned installer artifact, auto-update with rollback, clean-machine install proof and optional signing.",
+    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer and the published 0.1.0 release.",
+    open: "Clean-machine install proof, auto-update with rollback and optional code signing.",
   },
   {
     name: "Trustworthy",
@@ -68,14 +73,20 @@ export default function Home() {
               and checkpoints, and telemetry you can trace back to the code.
             </p>
             <div className="actions">
-              <a className="button" href={`${basePath}/guide/`}>Read the user guide</a>
+              <a className="button" href={RELEASE_URL}>Download {RELEASE_VERSION} for Windows</a>
+              <a className="text-link" href={`${basePath}/guide/`}>Read the user guide</a>
               <a className="text-link" href={REPO}>View repository</a>
               <a className="text-link" href="#audit">Read the audit</a>
             </div>
+            <p className="release-line">
+              Windows 10/11 x64 · unsigned · {RELEASE_SIZE_LABEL} · per-user install, no admin
+              rights
+            </p>
             <dl className="hero-facts">
-              <div><b>63</b>desktop commands</div>
+              <div><b>70</b>desktop commands</div>
               <div><b>96</b>HTTP routes</div>
-              <div><b>427</b>Python tests</div>
+              <div><b>77</b>typed API methods</div>
+              <div><b>447</b>automated tests</div>
             </dl>
           </div>
 
@@ -107,12 +118,12 @@ export default function Home() {
             <li>
               <span className="step">01</span>
               <h3>Interface</h3>
-              <p>Next.js 16 and React 19. 13 pages, 78 typed API methods, Tauri webview or browser.</p>
+              <p>Next.js 16 and React 19. 13 pages, 77 typed API methods, Tauri webview or browser.</p>
             </li>
             <li>
               <span className="step">02</span>
               <h3>Shell</h3>
-              <p>Rust and Tauri 2 supervise the worker: 63 commands, JSON-lines IPC, process-tree kill.</p>
+              <p>Rust and Tauri 2 supervise the worker: 70 commands, JSON-lines IPC, process-tree kill.</p>
             </li>
             <li>
               <span className="step">03</span>
@@ -140,7 +151,7 @@ export default function Home() {
           </div>
 
           <table className="ledger">
-            <caption>37 findings across four severity classes: 33 fixed, 4 open.</caption>
+            <caption>39 findings across four severity classes: 36 fixed, 3 open.</caption>
             <thead>
               <tr><th scope="col">Severity</th><th scope="col">Found</th><th scope="col">Fixed</th><th scope="col">Open</th><th scope="col">Accepted</th></tr>
             </thead>
@@ -156,7 +167,7 @@ export default function Home() {
               ))}
             </tbody>
             <tfoot>
-              <tr><td>Total</td><td className="num">37</td><td className="num">33</td><td className="num">4</td><td className="num">0</td></tr>
+              <tr><td>Total</td><td className="num">39</td><td className="num">36</td><td className="num">3</td><td className="num">0</td></tr>
             </tfoot>
           </table>
 
@@ -168,22 +179,23 @@ export default function Home() {
             </div>
             <div className="note">
               <strong>What stays open</strong>
-              Open: the Cargo target pin is machine-specific (AUD-022), and the frontend has
-              11 Vitest component tests but no Playwright run in the latest pass (AUD-027).
-              Open, low: the desktop status reports no alert count (AUD-036), and the React
-              Compiler skips one logs view (AUD-037). The Rust unit-test binary does not start
-              on the audit machine, so Rust tests are unverified (ENV-001). GGUF exports were
-              load- and generation-tested in llama.cpp b12723 for Q8_0, F16 and F32 in an
-              earlier pass; tokenizer metadata remains approximate, and Ollama is unverified
-              because it is not installed. The NSIS build is unsigned, so SmartScreen warns
-              until a certificate is available.
+              Open: the Playwright flows for the three core journeys (AUD-027); 14 Vitest
+              component and view tests now cover the Save Model dialog, the runs view and the
+              shared UI. Open, low: the desktop status reports no alert count (AUD-036), and
+              the React Compiler skips one logs view (AUD-037). GGUF exports were load- and
+              generation-tested in llama.cpp b12723 for Q8_0, F16 and F32 in an earlier pass;
+              tokenizer metadata remains approximate, and Ollama is unverified because it is
+              not installed. The published 0.1.0 installer is unsigned, so SmartScreen warns
+              until a certificate is configured.
             </div>
             <div className="note">
               <strong>How it was checked</strong>
-              427 Python tests on CPU, 11 Vitest tests, a TypeScript check, a production build
-              of the desktop frontend (13 routes, 15 HTML files), and Rust <code>cargo check</code>.
-              The GGUF llama.cpp smoke test is from an earlier pass. Rust unit tests and GPU
-              runs were not executed in the latest pass.
+              427 Python tests on CPU, 14 Vitest tests, 6 Rust tests through
+              <code>scripts/test_rust.ps1</code>, a TypeScript check, a production build of the
+              desktop frontend (13 routes) and an installer payload check. The published
+              installer was downloaded again from GitHub Releases and its SHA-256 matched. The
+              GGUF llama.cpp smoke test is from an earlier pass; GPU runs were not repeated in
+              the latest pass.
             </div>
             <div className="note">
               <strong>Since the audit</strong>
@@ -191,10 +203,10 @@ export default function Home() {
               retention, safe mode, encrypted notification secrets, startup integrity checks,
               versioned workspace archives, downgrade refusal, a bootstrap script and CI.
               Portable data paths, real DDP, the setup wizard, GGUF export verified in
-              llama.cpp, hyperparameter sweeps, dataset quality audits, the plugin API and an
-              unsigned NSIS installer build landed after the audit was written. Frontend
-              component tests (Vitest, 11) run; the Playwright flow specs exist but were not
-              re-run in the latest pass.
+              llama.cpp, hyperparameter sweeps, dataset quality audits, the plugin API, the
+              Save Model package exporter, component tests and the unsigned 0.1.0 Windows
+              release landed after the audit was written. The Playwright flow specs exist but
+              were not re-run in the latest pass.
             </div>
           </div>
         </section>
@@ -271,7 +283,10 @@ export default function Home() {
               <span>audit/pillar_1_2_status.md</span>
             </p>
           </div>
-          <a className="button" href={REPO}>View repository</a>
+          <div className="footer-actions">
+            <a className="button" href={RELEASE_URL}>Download 0.1.0</a>
+            <a className="text-link" href={REPO}>View repository</a>
+          </div>
         </footer>
       </main>
     </div>

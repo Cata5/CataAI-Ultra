@@ -93,11 +93,18 @@ export function ChangelogTabs() {
         className="changelog-panel"
       >
         <p className="channel-note">{active.note}</p>
-        <ol className="timeline">
-          {active.entries.map((entry) => (
-            <ChangeRow key={`${channel}-${entry.sha}`} entry={entry} />
-          ))}
-        </ol>
+        {active.entries.length === 0 ? (
+          <p className="channel-empty">
+            Every commit on <code>experimental</code> is already on <code>main</code>. New
+            work appears here when the branch diverges.
+          </p>
+        ) : (
+          <ol className="timeline">
+            {active.entries.map((entry) => (
+              <ChangeRow key={`${channel}-${entry.sha}`} entry={entry} />
+            ))}
+          </ol>
+        )}
       </div>
     </div>
   );
