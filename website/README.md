@@ -2,7 +2,7 @@
 
 Static marketing/dossier site for LLM Maker, built with Next.js and exported for
 GitHub Pages. Content reflects the repository audit and the professional-grade
-roadmap (status as of the 0.1.0 release).
+roadmap (status as of the 0.1.1 release).
 
 ## Local development
 
