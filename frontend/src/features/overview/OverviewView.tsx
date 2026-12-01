@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SaveModelModal } from "@/components/ui/SaveModelModal";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { InlineAlert, AlertTone } from "@/components/ui/InlineAlert";
-import { formatCompactNumber, formatNumber, formatDuration, formatStepLatency, formatTime } from "@/lib/utils";
+import { downsampleSeries, formatCompactNumber, formatNumber, formatDuration, formatStepLatency, formatTime } from "@/lib/utils";
 import {
   Activity,
   Play,
@@ -148,18 +148,35 @@ export const OverviewView: React.FC = () => {
   const schedFactor = (activeMetrics as any)?.sched_factor ?? 1.0;
   const nextValStep = (activeMetrics as any)?.next_val_step ?? (currentStep > 0 ? currentStep + (evalInterval - (currentStep % evalInterval)) : evalInterval);
 
-  // Chart telemetry series
-  const chartSteps = metricsHistory.map((m) => m.step);
-  const lossSeries = metricsHistory.map((m) => (m.loss !== undefined ? m.loss : (m as any).train_loss ?? 0));
-  const valLossSeries = metricsHistory.map((m) =>
-    m.val_loss !== null && m.val_loss !== undefined ? Number(m.val_loss) : null
-  );
-  const hasValLoss = metricsHistory.some((m) => m.val_loss !== null && m.val_loss !== undefined);
-  const lrSeries = metricsHistory.map((m) => (m.learning_rate !== undefined ? m.learning_rate : (m as any).lr ?? (m as any).muon_lr ?? 0));
-  const stepDurationSeries = metricsHistory.map((m) => (m.step_time_ms !== undefined ? m.step_time_ms : 0));
-  const gradNormSeries = metricsHistory.map((m) =>
-    m.grad_norm !== null && m.grad_norm !== undefined ? Number(m.grad_norm) : null
-  );
+  // Chart telemetry series. A long run can hold tens of thousands of points;
+  // rendering all of them on every update is what froze the Overview tab.
+  const chartData = React.useMemo(() => {
+    const source = downsampleSeries(metricsHistory, 600);
+    return {
+      chartSteps: source.map((m) => m.step),
+      lossSeries: source.map((m) => (m.loss !== undefined ? m.loss : (m as any).train_loss ?? 0)),
+      valLossSeries: source.map((m) =>
+        m.val_loss !== null && m.val_loss !== undefined ? Number(m.val_loss) : null
+      ),
+      hasValLoss: metricsHistory.some((m) => m.val_loss !== null && m.val_loss !== undefined),
+      lrSeries: source.map((m) =>
+        m.learning_rate !== undefined ? m.learning_rate : (m as any).lr ?? (m as any).muon_lr ?? 0
+      ),
+      stepDurationSeries: source.map((m) => (m.step_time_ms !== undefined ? m.step_time_ms : 0)),
+      gradNormSeries: source.map((m) =>
+        m.grad_norm !== null && m.grad_norm !== undefined ? Number(m.grad_norm) : null
+      ),
+    };
+  }, [metricsHistory]);
+  const {
+    chartSteps,
+    lossSeries,
+    valLossSeries,
+    hasValLoss,
+    lrSeries,
+    stepDurationSeries,
+    gradNormSeries,
+  } = chartData;
 
   const chartsLoading = statusLoading && metricsHistory.length === 0;
   const anyPending = pendingAction !== null;

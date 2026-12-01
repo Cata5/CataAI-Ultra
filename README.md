@@ -93,7 +93,7 @@ Unlike rigid step-count schedulers, LLM Maker schedules training by percentage r
 - **Stable Plateau ($\text{Warmup} \to \text{Stable}$)**: Constant maximum learning rate where the bulk of token representations are learned.
 - **Decay Phase ($\text{Stable} \to \text{Total}$)**: Cosine annealing condensing representations down to the minimum learning rate floor.
 
-Resuming a checkpoint continues the original `run_id`; the LR schedule is evaluated relative to the current phase start (stored in the checkpoint), so resuming inside a phase stays continuous without restarting warmup, while a new phase such as SFT gets its own full warmup/stable/decay window instead of inheriting the pretraining decay tail. Epoch and token counters continue from the checkpoint, and the full SQLite metric history for loss, learning rate, gradient norm, throughput and progress stays attached to the same run. Resuming from an older checkpoint truncates metric points after that step, keeping the chart consistent with the restored branch. Epoch targets are measured from the start of the current phase, so starting SFT from a pretrained checkpoint gets its full SFT epoch budget instead of inheriting millions of pretraining tokens. The **Resume** action starts training immediately, the checkpoint manager keeps exactly one `best_model.pt`, and Settings controls how many rolling step checkpoints are retained. Each completed phase also keeps its latest checkpoint as a protected anchor, so starting SFT can no longer prune the last pretrain checkpoint.
+Resuming a checkpoint continues the original `run_id`; the LR schedule is evaluated relative to the current phase start (stored in the checkpoint), so resuming inside a phase stays continuous without restarting warmup, while a new phase such as SFT gets its own full warmup/stable/decay window instead of inheriting the pretraining decay tail. Epoch and token counters continue from the checkpoint, and the full SQLite metric history for loss, learning rate, gradient norm, throughput and progress stays attached to the same run. Resuming from an older checkpoint truncates metric points after that step, keeping the chart consistent with the restored branch. Epoch targets are measured from the start of the current phase, so starting SFT from a pretrained checkpoint gets its full SFT epoch budget instead of inheriting millions of pretraining tokens. The **Resume** action starts training immediately, the checkpoint manager keeps one `best_<phase>.pt` and one `final_<phase>.pt` per phase (plus a `best_model.pt` alias for older callers), and Settings controls how many rolling step checkpoints are retained. Each completed phase keeps both anchors, so starting SFT can no longer prune the last pretrain checkpoint or its best weights.
 
 ### 5. Hugging Face Pretrained Model Import
 
@@ -167,9 +167,17 @@ Windows SmartScreen will warn on a downloaded copy; verify the SHA-256 published
 next to the artifact before running it.
 
 The current build is published at
-[Releases: desktop-v0.1.0](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.0)
-(`LLM Maker_0.1.0_x64-setup.exe`, 37,849,536 bytes, SHA-256
-`ad2ce787a3bc7b8b2e426cef281c00151f2938e28f2f362b9d8c0f5893de33c5`).
+[Releases: desktop-v0.1.1](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.1)
+(`LLM Maker_0.1.1_x64-setup.exe`, 37,875,655 bytes, SHA-256
+`b4a76088eb3164dbf229f0b309bc58f444fc479993fe83ac8c0265b0dea82ab2`).
+
+By default the shell keeps writable state beside the installation:
+`<install>\data` holds the SQLite database, models, datasets, uploads, caches
+and logs, and `<install>\checkpoints` holds training checkpoints. Settings can
+point checkpoints at another drive; `LLMMAKER_DATA_DIR` and
+`LLMMAKER_CHECKPOINTS_DIR` override both roots for advanced setups. If the
+install folder is not writable, the shell falls back to
+`%LOCALAPPDATA%\LLMMaker` and shows a warning in Settings.
 
 Build it with a pinned `python-build-standalone` archive (the archive must
 contain `python.exe`, `venv` and `pip`):

@@ -14,6 +14,7 @@ use hardware::HardwareMonitor;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use sweeps::SweepManager;
 use worker::WorkerSupervisor;
@@ -22,7 +23,83 @@ use tauri::Manager;
 
 const ICON_RGBA_128: &[u8] = include_bytes!("../icons/icon_128.rgba");
 
-/// Writable per-user data root. Packaged builds never write into Program Files.
+/// Creates a child process without a console window.
+///
+/// A GUI-subsystem parent still gets a flash of cmd.exe for every console
+/// child unless CREATE_NO_WINDOW is set, which is what users saw when a
+/// training run started.
+pub fn new_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Directory that contains the executable (or the source checkout).
+pub fn install_root() -> PathBuf {
+    if cfg!(debug_assertions) {
+        return worker::project_root();
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|parent| parent.to_path_buf()))
+        .unwrap_or_else(worker::project_root)
+}
+
+/// Legacy per-user application-data location used by 0.1.0 builds.
+fn platform_data_root() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(base) = std::env::var("LOCALAPPDATA") {
+            if !base.trim().is_empty() {
+                return Some(PathBuf::from(base).join("LLMMaker"));
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Some(PathBuf::from(home).join("Library/Application Support/LLMMaker"));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(base) = std::env::var_os("XDG_DATA_HOME") {
+            return Some(PathBuf::from(base).join("llm-maker"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return Some(PathBuf::from(home).join(".local/share/llm-maker"));
+        }
+    }
+    None
+}
+
+/// True when the directory can be created and written to.
+pub(crate) fn dir_writable(path: &Path) -> bool {
+    if std::fs::create_dir_all(path).is_err() {
+        return false;
+    }
+    let probe = path.join(".llmmaker-write-probe");
+    match std::fs::write(&probe, b"ok") {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Writable data root.
+///
+/// Priority: LLMMAKER_DATA_DIR override -> portable `<install>/data` when that
+/// folder is writable -> legacy per-user folder. Models, checkpoints, datasets,
+/// logs and the SQLite database therefore stay beside the installation instead
+/// of filling the system drive.
 pub fn data_dir() -> PathBuf {
     if let Ok(explicit) = std::env::var("LLMMAKER_DATA_DIR") {
         if !explicit.trim().is_empty() {
@@ -31,33 +108,34 @@ pub fn data_dir() -> PathBuf {
             return path;
         }
     }
-    if cfg!(debug_assertions) {
-        return worker::project_root();
+
+    let portable = install_root().join("data");
+    if dir_writable(&portable) {
+        return portable;
     }
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(base) = std::env::var("LOCALAPPDATA") {
-            if !base.trim().is_empty() {
-                let path = PathBuf::from(base).join("LLMMaker");
-                let _ = std::fs::create_dir_all(&path);
-                return path;
-            }
-        }
+    log_trace(&format!(
+        "Portable data directory {:?} is not writable; falling back to the per-user folder",
+        portable
+    ));
+    if let Some(path) = platform_data_root() {
+        let _ = std::fs::create_dir_all(&path);
+        return path;
     }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            let path = PathBuf::from(home).join("Library/Application Support/LLMMaker");
+    let path = std::env::temp_dir().join("LLMMaker");
+    let _ = std::fs::create_dir_all(&path);
+    path
+}
+
+/// Default checkpoint folder: `<install>/checkpoints`.
+pub fn checkpoints_dir() -> PathBuf {
+    if let Ok(explicit) = std::env::var("LLMMAKER_CHECKPOINTS_DIR") {
+        if !explicit.trim().is_empty() {
+            let path = PathBuf::from(explicit);
             let _ = std::fs::create_dir_all(&path);
             return path;
         }
     }
-    let path = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
-        })
-        .join("llm-maker");
+    let path = install_root().join("checkpoints");
     let _ = std::fs::create_dir_all(&path);
     path
 }
@@ -76,10 +154,14 @@ fn migrate_legacy_database(target: &Path) {
         return;
     }
     let root = worker::project_root();
-    for candidate in [
+    let mut candidates = vec![
         root.join("studio.db"),
         root.join("data").join("rocanon_studio.db"),
-    ] {
+    ];
+    if let Some(legacy_root) = platform_data_root() {
+        candidates.insert(0, legacy_root.join("studio.db"));
+    }
+    for candidate in candidates {
         if candidate.exists() && candidate != target {
             if let Some(parent) = target.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -196,6 +278,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_hardware_telemetry,
             get_runtime_status,
+            get_storage_info,
+            open_directory,
             verify_runtime,
             run_setup,
             cancel_setup,

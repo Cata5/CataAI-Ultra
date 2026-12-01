@@ -56,6 +56,8 @@ export const DatasetsView: React.FC = () => {
       (operation.status === "running" || operation.status === "queued")
   );
   const [cleanOnImport, setCleanOnImport] = useState(true);
+  const [tokenizeOnImport, setTokenizeOnImport] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
   const [uploadFeedback, setUploadFeedback] = useState<string | null>(null);
   const [selectedDataset, setSelectedDataset] = useState<any | null>(null);
   const [datasetToDelete, setDatasetToDelete] = useState<DatasetItem | null>(null);
@@ -146,9 +148,19 @@ export const DatasetsView: React.FC = () => {
     handleInspectTokenizer();
   }, []);
 
-  const handleFilesUpload = async (files: FileList | File[]) => {
+  const handleFilesUpload = (files: FileList | File[]) => {
     const fileArray = Array.from(files);
     if (fileArray.length === 0 || isUploading) return;
+    // Stage the batch first: cleaning and tokenization are explicit choices.
+    setPendingFiles(fileArray);
+  };
+
+  const beginImport = async (
+    fileArray: File[],
+    options: { clean: boolean; tokenize: boolean }
+  ) => {
+    if (fileArray.length === 0 || isUploading) return;
+    setPendingFiles(null);
     const batchName =
       fileArray.length === 1 ? fileArray[0].name : `${fileArray.length} files`;
     void startOperation({
@@ -157,6 +169,8 @@ export const DatasetsView: React.FC = () => {
       datasetName: batchName,
       run: async (jobId, update) => {
         let successCount = 0;
+        let tokenizedCount = 0;
+        const tokenizeErrors: string[] = [];
         const cleanings: any[] = [];
         for (let i = 0; i < fileArray.length; i++) {
           const file = fileArray[i];
@@ -168,12 +182,24 @@ export const DatasetsView: React.FC = () => {
             message: `Uploading ${i + 1} of ${fileArray.length}: ${file.name}`,
           });
           const res = await api.uploadDataset(file, {
-            clean: cleanOnImport,
+            clean: options.clean,
             jobId: fileArray.length === 1 ? jobId : undefined,
           });
           successCount++;
           if (res?.cleaning && typeof res.cleaning === "object") {
             cleanings.push(res.cleaning);
+          }
+          if (options.tokenize && res?.id) {
+            update({
+              stage: "tokenizing",
+              message: `Tokenizing ${file.name}`,
+            });
+            try {
+              await api.tokenizeDataset(res.id, fileArray.length === 1 ? jobId : undefined);
+              tokenizedCount++;
+            } catch (err: any) {
+              tokenizeErrors.push(`${file.name}: ${err?.message || "tokenization failed"}`);
+            }
           }
         }
         update({
@@ -208,6 +234,8 @@ export const DatasetsView: React.FC = () => {
         return {
           success: true,
           uploaded: successCount,
+          tokenized: tokenizedCount,
+          tokenize_errors: tokenizeErrors,
           cleaning,
         };
       },
@@ -921,6 +949,109 @@ export const DatasetsView: React.FC = () => {
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Staged import options */}
+      {pendingFiles && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Import options"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setPendingFiles(null);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-lg border border-[#333333] bg-[#202020] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#262626] px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <UploadCloud className="w-4 h-4 text-[#A3A3A3]" />
+                <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-[#F2F2F2]">
+                  Import {pendingFiles.length} file{pendingFiles.length > 1 ? "s" : ""}
+                </h3>
+              </div>
+              <button
+                onClick={() => setPendingFiles(null)}
+                className="text-[#737373] hover:text-[#F2F2F2]"
+                aria-label="Cancel import"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="space-y-3 p-4">
+              <div className="max-h-32 overflow-y-auto rounded border border-[#262626] bg-[#1B1B1B] p-2 text-[10px] font-mono text-[#A3A3A3]">
+                {pendingFiles.slice(0, 20).map((file) => (
+                  <div key={file.name + file.size} className="flex justify-between gap-3">
+                    <span className="truncate">{file.name}</span>
+                    <span className="shrink-0 text-[#525252]">{formatDatasetSize({ file_size_bytes: file.size } as DatasetItem)}</span>
+                  </div>
+                ))}
+                {pendingFiles.length > 20 && (
+                  <div className="text-[#525252]">…and {pendingFiles.length - 20} more</div>
+                )}
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2 rounded border border-[#333333] bg-[#1B1B1B] p-2.5">
+                <input
+                  type="checkbox"
+                  checked={cleanOnImport}
+                  onChange={(e) => setCleanOnImport(e.target.checked)}
+                  className="mt-0.5 accent-[#A3A3A3]"
+                />
+                <span className="text-[11px]">
+                  <span className="block text-[#F2F2F2]">Clean before storing</span>
+                  <span className="block text-[10px] text-[#737373]">
+                    Quality filter, language ID, deduplication and PII masking. Recommended.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2 rounded border border-[#333333] bg-[#1B1B1B] p-2.5">
+                <input
+                  type="checkbox"
+                  checked={tokenizeOnImport}
+                  onChange={(e) => setTokenizeOnImport(e.target.checked)}
+                  className="mt-0.5 accent-[#A3A3A3]"
+                />
+                <span className="text-[11px]">
+                  <span className="block text-[#F2F2F2]">Tokenize now</span>
+                  <span className="block text-[10px] text-[#737373]">
+                    Builds the training cache immediately. Leave off to inspect the dataset first;
+                    tokenization runs automatically at training start.
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  onClick={() => beginImport(pendingFiles, { clean: true, tokenize: true })}
+                  className="text-[10px] font-mono text-[#A3A3A3] hover:text-[#F2F2F2]"
+                >
+                  Import and process everything
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPendingFiles(null)}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() =>
+                      beginImport(pendingFiles, {
+                        clean: cleanOnImport,
+                        tokenize: tokenizeOnImport,
+                      })
+                    }
+                    className="btn btn-primary btn-sm flex items-center gap-1.5"
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" /> Import
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

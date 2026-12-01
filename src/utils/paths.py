@@ -1,8 +1,9 @@
 """Portable application paths.
 
 Source checkouts keep their historical project-root layout. Packaged builds set
-LLMMAKER_DATA_DIR (Tauri does this automatically) so SQLite, checkpoints and
-logs live under the per-user application-data directory instead of Program Files.
+LLMMAKER_DATA_DIR (Tauri does this automatically) so SQLite, datasets, logs and
+models live under <install>/data (or the per-user folder if the install is
+read-only) instead of the system drive.
 """
 
 from __future__ import annotations
@@ -18,6 +19,16 @@ APP_DIR_NAME = "LLMMaker"
 def project_root() -> Path:
     """Directory containing src/; used for bundled read-only resources."""
     return Path(__file__).resolve().parents[2]
+
+
+def install_root() -> Path:
+    """Folder the desktop app is installed in, when the shell tells us."""
+    explicit = os.environ.get("LLMMAKER_INSTALL_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return project_root()
 
 
 def _platform_data_root() -> Path:
@@ -49,9 +60,19 @@ def data_dir() -> Path:
 
     # Running from a source checkout keeps the historical project-root layout,
     # which makes development predictable and keeps generated files out of the
-    # user profile. Frozen/packaged builds never write next to the executable.
+    # user profile. Frozen builds prefer the portable <install>/data folder.
     if not getattr(sys, "frozen", False):
         return project_root()
+
+    portable = install_root() / "data"
+    try:
+        portable.mkdir(parents=True, exist_ok=True)
+        probe = portable / ".llmmaker-write-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return portable
+    except OSError:
+        pass
 
     path = _platform_data_root()
     path.mkdir(parents=True, exist_ok=True)
@@ -104,7 +125,21 @@ def cache_dir() -> Path:
 
 
 def checkpoints_dir() -> Path:
-    path = data_dir() / "checkpoints"
+    """Checkpoint storage, defaulting to <install>/checkpoints.
+
+    The desktop shell sets LLMMAKER_CHECKPOINTS_DIR from Settings or from the
+    install folder, so packaged builds no longer put multi-GB checkpoints in
+    the user profile on C:.
+    """
+    explicit = os.environ.get("LLMMAKER_CHECKPOINTS_DIR", "").strip()
+    if explicit:
+        path = Path(explicit).expanduser()
+    elif os.environ.get("LLMMAKER_DATA_DIR", "").strip():
+        # Tests and custom data roots keep checkpoints inside their own folder;
+        # the desktop shell always passes LLMMAKER_CHECKPOINTS_DIR explicitly.
+        path = data_dir() / "checkpoints"
+    else:
+        path = install_root() / "checkpoints"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

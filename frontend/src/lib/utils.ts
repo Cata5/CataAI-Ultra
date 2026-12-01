@@ -99,3 +99,14 @@ export function formatTime(val: string | number | undefined | null): string {
   const d = new Date(val);
   return isNaN(d.getTime()) ? "--:--:--" : d.toLocaleTimeString();
 }
+
+/** Uniformly thins long telemetry series while always keeping the newest point. */
+export function downsampleSeries<T>(points: T[], limit: number = 600): T[] {
+  if (points.length <= limit) return points;
+  const stride = Math.ceil(points.length / limit);
+  const sampled: T[] = [];
+  for (let i = 0; i < points.length; i += stride) sampled.push(points[i]);
+  const last = points[points.length - 1];
+  if (sampled[sampled.length - 1] !== last) sampled.push(last);
+  return sampled;
+}

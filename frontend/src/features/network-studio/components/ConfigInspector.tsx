@@ -3,6 +3,7 @@
 import React from "react";
 import { Sliders, Trash2, Save, Copy, Info, Plus } from "lucide-react";
 import { cn, formatParamCount } from "@/lib/utils";
+import { NumberField } from "@/components/ui/NumberField";
 
 interface ConfigInspectorProps {
   selectedNode: any | null;
@@ -144,23 +145,25 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
                       className="accent-[#D4D4D4]"
                     />
                   ) : (
-                    <input
-                      type={isNum ? "number" : "text"}
-                      value={val ?? ""}
-                      onChange={(e) => {
-                        if (isNum) {
-                          const v = e.target.value;
-                          if (v === "") handleChange(key, 0);
-                          else {
-                            const p = parseFloat(v);
-                            handleChange(key, isNaN(p) ? 0 : Math.min(65536, p));
-                          }
-                        } else {
-                          handleChange(key, e.target.value);
-                        }
-                      }}
-                      className="input"
-                    />
+                    isNum ? (
+                      <NumberField
+                        aria-label={key}
+                        value={Number(val)}
+                        min={0}
+                        max={65536}
+                        integer={Number.isInteger(val)}
+                        fallback={0}
+                        onValueChange={(next) => handleChange(key, next)}
+                        className="input"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={val ?? ""}
+                        onChange={(e) => handleChange(key, e.target.value)}
+                        className="input"
+                      />
+                    )
                   )}
                 </div>
               );
@@ -269,23 +272,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               Hidden Dim (d)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.d_model ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ d_model: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ d_model: Math.min(16384, Math.max(16, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.d_model || isNaN(Number(globalConfig.d_model))) {
-                  onUpdateGlobalConfig({ d_model: 512 });
-                }
-              }}
+            <NumberField
+              aria-label="Hidden dimension"
+              value={Number(globalConfig.d_model) || 512}
+              min={16}
+              max={16384}
+              fallback={512}
+              onValueChange={(d_model) => onUpdateGlobalConfig({ d_model })}
               className="input"
             />
           </div>
@@ -294,23 +287,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               Layers (N)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.n_layers ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ n_layers: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ n_layers: Math.min(128, Math.max(1, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.n_layers || isNaN(Number(globalConfig.n_layers))) {
-                  onUpdateGlobalConfig({ n_layers: 12 });
-                }
-              }}
+            <NumberField
+              aria-label="Layers"
+              value={Number(globalConfig.n_layers) || 12}
+              min={1}
+              max={128}
+              fallback={12}
+              onValueChange={(n_layers) => onUpdateGlobalConfig({ n_layers })}
               className="input"
             />
           </div>
@@ -321,23 +304,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               Query Heads (n_q)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.n_q ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ n_q: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ n_q: Math.min(128, Math.max(1, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.n_q || isNaN(Number(globalConfig.n_q))) {
-                  onUpdateGlobalConfig({ n_q: 8 });
-                }
-              }}
+            <NumberField
+              aria-label="Query heads"
+              value={Number(globalConfig.n_q) || 8}
+              min={1}
+              max={128}
+              fallback={8}
+              onValueChange={(n_q) => onUpdateGlobalConfig({ n_q })}
               className="input"
             />
           </div>
@@ -346,23 +319,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               KV Heads (n_kv)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.n_kv ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ n_kv: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ n_kv: Math.min(128, Math.max(1, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.n_kv || isNaN(Number(globalConfig.n_kv))) {
-                  onUpdateGlobalConfig({ n_kv: 2 });
-                }
-              }}
+            <NumberField
+              aria-label="KV heads"
+              value={Number(globalConfig.n_kv) || 2}
+              min={1}
+              max={128}
+              fallback={2}
+              onValueChange={(n_kv) => onUpdateGlobalConfig({ n_kv })}
               className="input"
             />
           </div>
@@ -373,23 +336,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               FFN Dim (d_ff)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.d_ff ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ d_ff: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ d_ff: Math.min(65536, Math.max(16, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.d_ff || isNaN(Number(globalConfig.d_ff))) {
-                  onUpdateGlobalConfig({ d_ff: 1280 });
-                }
-              }}
+            <NumberField
+              aria-label="FFN dimension"
+              value={Number(globalConfig.d_ff) || 1280}
+              min={16}
+              max={65536}
+              fallback={1280}
+              onValueChange={(d_ff) => onUpdateGlobalConfig({ d_ff })}
               className="input"
             />
           </div>
@@ -398,23 +351,13 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
             <label className="text-[10px] text-[#737373] uppercase font-medium block mb-0.5">
               Vocab Size
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={globalConfig.vocab_size ?? ""}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "") onUpdateGlobalConfig({ vocab_size: "" as any });
-                else {
-                  const p = parseInt(v, 10);
-                  if (!isNaN(p)) onUpdateGlobalConfig({ vocab_size: Math.min(300000, Math.max(128, p)) });
-                }
-              }}
-              onBlur={() => {
-                if (!globalConfig.vocab_size || isNaN(Number(globalConfig.vocab_size))) {
-                  onUpdateGlobalConfig({ vocab_size: 12288 });
-                }
-              }}
+            <NumberField
+              aria-label="Vocabulary size"
+              value={Number(globalConfig.vocab_size) || 12288}
+              min={128}
+              max={300000}
+              fallback={12288}
+              onValueChange={(vocab_size) => onUpdateGlobalConfig({ vocab_size })}
               className="input"
             />
           </div>

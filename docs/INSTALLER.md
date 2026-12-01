@@ -33,26 +33,25 @@ the CUDA install resumable/retryable without reinstalling the application.
 Per-user install (`currentUser`, no UAC):
 
 ```text
-%LOCALAPPDATA%\LLM Maker\
+<install>\
   llm-maker.exe
   resources\
     app\src\...                Python worker sources
     app\installer\...          this package
     app\requirements.txt
-    python\python.exe          pinned standalone CPython 3.11/3.12
+    python\python.exe          pinned standalone CPython 3.11
 
-%LOCALAPPDATA%\LLMMaker\
-  runtime\
-    venv\                      virtual environment
-    runtime.json               hardware + wheel + verification
-    cache\pip\                 wheel cache (optional)
-  data\                        studio.db, checkpoints, secrets
-  logs\
+  data\                        studio.db, models, datasets, uploads, caches
+  checkpoints\                 training checkpoints (Settings can move this)
+  logs\                        worker and Tauri startup logs
 ```
 
-Never write the database into `Program Files`. The Tauri shell resolves the
-per-user root from `LLMMAKER_DATA_DIR` or `%LOCALAPPDATA%\LLMMaker` and passes
-it to the Python worker. Packaged builds never write into the install folder.
+The shell prefers the installation folder so the app, models and checkpoints
+stay together on the drive the user chose. If that folder is not writable
+(for example a read-only `Program Files` install), it falls back to
+`%LOCALAPPDATA%\LLMMaker` and surfaces a warning in Settings. Use
+`LLMMAKER_DATA_DIR` and `LLMMAKER_CHECKPOINTS_DIR` to override the two roots
+explicitly. WebView2 itself still uses its normal per-user cache on C:.
 
 ## Tauri configuration
 
@@ -178,18 +177,24 @@ until a Linux test target exists.
 
 1. `LLMMAKER_PYTHON` (explicit override / tests).
 2. `runtime.json` in the app data directory.
-3. `.venv` in the repository (development mode).
-4. Clear error: "Run the setup wizard" rather than `<python-not-found>`.
+3. `<data>/runtime/venv`, then `<data>/runtime/python`.
+4. `<install>/runtime/venv`, `<install>/runtime/python`, `<install>/python`
+   and the bundled `<install>/resources/python`.
+5. A repository `.venv`/`venv` in development mode.
+6. `python.exe` on `PATH`, then the Windows `py -3.11`/`py -3` launcher.
 
-Pass the app data directory to the worker as an environment variable or CLI
-argument so SQLite, checkpoints and logs stay out of the install directory.
+The runtime probe launches the interpreter and checks for PyTorch, so the UI
+distinguishes "Python not found" from "Python found, PyTorch missing" instead
+of reporting a false first-launch failure. Pass the data and checkpoint roots
+to the worker as environment variables so SQLite, checkpoints and logs follow
+the user's chosen drive.
 
 ## Uninstall policy
 
 The NSIS uninstaller removes the program files only. User data stays in
-`%LOCALAPPDATA%\LLMMaker` (SQLite DB, checkpoints, datasets, venv, logs) so a
-reinstall keeps runs and models. Removing that directory is an explicit manual
-reset; the app never deletes it on uninstall.
+`<install>\data` and `<install>\checkpoints` (or the paths chosen in Settings),
+so a reinstall keeps runs, datasets and models. Removing those directories is
+an explicit manual reset; the app never deletes them on uninstall.
 
 ## Security and operations
 

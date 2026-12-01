@@ -1,6 +1,6 @@
 [package]
 name = "llm-maker"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lightweight Native ML Workstation"
 authors = ["CataAI Ultra"]
 edition = "2021"

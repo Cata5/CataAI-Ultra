@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -75,7 +75,7 @@ function sanitizeGrayscaleColor(color: string, index: number): string {
   return color.startsWith("#") ? color : palette[index % palette.length];
 }
 
-export const ChartPanel: React.FC<ChartPanelProps> = ({
+const ChartPanelBase: React.FC<ChartPanelProps> = ({
   title,
   labels,
   datasets,
@@ -102,7 +102,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
 
   const isEmpty = labels.length === 0 || datasets.length === 0;
 
-  const chartData = {
+  const chartData = useMemo(() => ({
     labels: labels.map(String),
     datasets: datasets.map((ds, idx) => ({
       label: ds.label,
@@ -116,9 +116,9 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       tension: 0.1,
       spanGaps: ds.spanGaps ?? true,
     })),
-  };
+  }), [labels, datasets]);
 
-  const chartOptions: ChartOptions<"line"> = {
+  const chartOptions: ChartOptions<"line"> = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
     animation: {
@@ -189,7 +189,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
         cornerRadius: 4,
       },
     },
-  };
+  }), [isLogScale, xAxisLabel, yAxisLabel]);
 
   return (
     <section
@@ -259,3 +259,6 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     </section>
   );
 };
+
+// Charts re-render on every metric tick; memo keeps hidden/idle panels cheap.
+export const ChartPanel = React.memo(ChartPanelBase);

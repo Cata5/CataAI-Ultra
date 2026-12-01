@@ -22,11 +22,11 @@ import torch
 import torch.nn as nn
 
 from ..db.database import StudioDatabase
-from ..utils.paths import data_dir, models_dir, workspaces_dir
+from ..utils.paths import checkpoints_dir, data_dir, models_dir, workspaces_dir
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CHECKPOINT_DIR = data_dir() / "checkpoints"
+DEFAULT_CHECKPOINT_DIR = checkpoints_dir()
 
 
 def is_main_process() -> bool:
@@ -129,6 +129,7 @@ class CheckpointManager:
         run_id: Optional[str] = None,
         filename_prefix: str = "checkpoint",
         is_best: bool = False,
+        is_final: bool = False,
         workspace_id: str = "default",
         phase_start_tokens: Optional[int] = None,
         phase_start_step: Optional[int] = None,
@@ -147,7 +148,13 @@ class CheckpointManager:
                 except TypeError:
                     training_config = None
         timestamp = time.time()
-        chk_id = f"{filename_prefix}_step_{step}" if not is_best else "best_model"
+        phase_slug = re.sub(r"[^a-z0-9]+", "_", str(phase or "phase").lower()).strip("_") or "phase"
+        if is_best:
+            chk_id = f"best_{phase_slug}"
+        elif is_final:
+            chk_id = f"final_{phase_slug}"
+        else:
+            chk_id = f"{filename_prefix}_step_{step}"
         target_name = f"{chk_id}.pt"
         target_path = self.checkpoint_dir / target_name
         temp_path = self.checkpoint_dir / f".tmp_{uuid.uuid4().hex}_{target_name}"
@@ -251,6 +258,8 @@ class CheckpointManager:
                 "train_loss": train_loss,
                 "timestamp": timestamp,
                 "is_best": is_best,
+                "is_final": is_final,
+                "phase_slug": phase_slug,
                 "file_size_bytes": file_size,
                 "sha256": digest,
                 "total_params": sum(p.numel() for p in model.parameters()),
@@ -286,6 +295,12 @@ class CheckpointManager:
                     },
                 )
 
+            # Keep a best_model.pt alias for older callers and saved-model
+            # packages. A hard link shares the bytes on NTFS; a copy is the
+            # fallback for filesystems without links.
+            if is_best:
+                self._link_or_copy(target_path, self.checkpoint_dir / "best_model.pt")
+
             # Enforce rolling retention on every save, including best-model
             # updates, so lowering the Settings limit takes effect immediately.
             try:
@@ -300,6 +315,24 @@ class CheckpointManager:
                     temp_path.unlink()
                 except OSError:
                     pass
+
+    @staticmethod
+    def _link_or_copy(source: Path, target: Path) -> None:
+        """Makes target point at source without duplicating large weights."""
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            os.link(source, target)
+            return
+        except OSError:
+            pass
+        try:
+            import shutil
+            shutil.copy2(source, target)
+        except OSError as err:
+            logger.warning("Could not update %s alias: %s", target.name, err)
 
     def resolve_checkpoint_path(self, checkpoint_path: Union[str, Path]) -> Path:
         """
@@ -965,6 +998,9 @@ class CheckpointManager:
         step_files: List[Tuple[int, float, Path, Optional[str]]] = []
         for p in self.checkpoint_dir.glob("*.pt"):
             if p.name.startswith(".tmp") or p.name == "best_model.pt":
+                continue
+            # Per-phase best and final checkpoints are permanent anchors.
+            if p.name.startswith("best_") or p.name.startswith("final_"):
                 continue
 
             # Extract step number if available from filename or fallback to mtime

@@ -22,6 +22,7 @@ import { ConfigInspector } from "./components/ConfigInspector";
 import { LayerInfoModal } from "./components/LayerInfoModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { api } from "@/services/api";
+import { useHardwareTelemetry } from "@/hooks/useHardwareTelemetry";
 import { formatParamCount, cn } from "@/lib/utils";
 import {
   HardDrive,
@@ -508,6 +509,10 @@ const PRESET_GRAPHS: Record<string, { config: any; nodes: Node[]; edges: Edge[] 
 };
 
 export const NetworkStudioView: React.FC = () => {
+  const { telemetry } = useHardwareTelemetry(10000);
+  const hardwareVramGb = telemetry?.total_vram_mb && telemetry.total_vram_mb > 0
+    ? Math.round((telemetry.total_vram_mb / 1024) * 10) / 10
+    : undefined;
   const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_NODES);
   const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_EDGES);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -661,6 +666,7 @@ export const NetworkStudioView: React.FC = () => {
         seq_len: 256,
         dtype: "bfloat16",
         optimizer: "muon_adamw",
+        hardware_total_vram_gb: hardwareVramGb,
       })
       .then((res) => {
         if (active && res) setEstimation(res);
@@ -687,7 +693,7 @@ export const NetworkStudioView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [globalConfig]);
+  }, [globalConfig, hardwareVramGb]);
 
   const onConnect = useCallback(
     (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
@@ -1861,9 +1867,13 @@ export const NetworkStudioView: React.FC = () => {
               Hardware
             </span>
             <div>
-              {estimation?.memory?.safety_status === "SAFE" || estimation?.memory?.fits_6gb_gpu !== false ? (
+              {estimation?.memory?.safety_status === "SAFE" ? (
                 <span className="px-1.5 py-0.2 rounded bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] text-[10px] font-medium">
-                  Fits Budget ({estimation?.memory?.hardware_target || "SAFE"})
+                  Fits Budget ({estimation?.memory?.hardware_target || "detected GPU"})
+                </span>
+              ) : estimation?.memory?.safety_status === "UNKNOWN" ? (
+                <span className="px-1.5 py-0.2 rounded bg-[rgba(163,163,163,0.08)] border border-[rgba(163,163,163,0.25)] text-[#A3A3A3] text-[10px] font-medium">
+                  VRAM budget unknown
                 </span>
               ) : estimation?.memory?.safety_status === "TIGHT" ? (
                 <span className="px-1.5 py-0.2 rounded bg-[rgba(250,204,21,0.08)] border border-[rgba(250,204,21,0.25)] text-[#facc15] text-[10px] font-medium">
@@ -1877,6 +1887,7 @@ export const NetworkStudioView: React.FC = () => {
             </div>
             <span className="text-[10px] text-[#525252]">
               Batch 4 | Seq 256 | BF16
+              {estimation?.memory?.budget_gb ? ` | Budget ${estimation.memory.budget_gb} GB` : ""}
             </span>
           </div>
         </div>

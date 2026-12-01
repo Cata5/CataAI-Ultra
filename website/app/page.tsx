@@ -22,7 +22,7 @@ const phases = [
     name: "Adoptable",
     status: "In progress",
     body: "A clean Windows laptop, an NVIDIA driver, a download, a training run — no terminal.",
-    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer and the published 0.1.0 release.",
+    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer and the published 0.1.1 release.",
     open: "Clean-machine install proof, auto-update with rollback and optional code signing.",
   },
   {
@@ -179,20 +179,20 @@ export default function Home() {
             </div>
             <div className="note">
               <strong>What stays open</strong>
-              Open: the Playwright flows for the three core journeys (AUD-027); 14 Vitest
+              Open: the Playwright flows for the three core journeys (AUD-027); 18 Vitest
               component and view tests now cover the Save Model dialog, the runs view and the
               shared UI. Open, low: the desktop status reports no alert count (AUD-036), and
               the React Compiler skips one logs view (AUD-037). GGUF exports were load- and
               generation-tested in llama.cpp b12723 for Q8_0, F16 and F32 in an earlier pass;
               tokenizer metadata remains approximate, and Ollama is unverified because it is
-              not installed. The published 0.1.0 installer is unsigned, so SmartScreen warns
+              not installed. The published 0.1.1 installer is unsigned, so SmartScreen warns
               until a certificate is configured.
             </div>
             <div className="note">
               <strong>How it was checked</strong>
-              427 Python tests on CPU, 14 Vitest tests, 6 Rust tests through
+              432 Python tests on CPU, 18 Vitest tests, 6 Rust tests through
               <code>scripts/test_rust.ps1</code>, a TypeScript check, a production build of the
-              desktop frontend (13 routes) and an installer payload check. The published
+              desktop frontend (14 routes) and an installer payload check. The published
               installer was downloaded again from GitHub Releases and its SHA-256 matched. The
               GGUF llama.cpp smoke test is from an earlier pass; GPU runs were not repeated in
               the latest pass.
@@ -204,7 +204,7 @@ export default function Home() {
               versioned workspace archives, downgrade refusal, a bootstrap script and CI.
               Portable data paths, real DDP, the setup wizard, GGUF export verified in
               llama.cpp, hyperparameter sweeps, dataset quality audits, the plugin API, the
-              Save Model package exporter, component tests and the unsigned 0.1.0 Windows
+              Save Model package exporter, component tests and the unsigned 0.1.1 Windows
               release landed after the audit was written. The Playwright flow specs exist but
               were not re-run in the latest pass.
             </div>
@@ -284,7 +284,7 @@ export default function Home() {
             </p>
           </div>
           <div className="footer-actions">
-            <a className="button" href={RELEASE_URL}>Download 0.1.0</a>
+            <a className="button" href={RELEASE_URL}>Download 0.1.1</a>
             <a className="text-link" href={REPO}>View repository</a>
           </div>
         </footer>

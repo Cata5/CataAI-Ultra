@@ -106,12 +106,23 @@ def _pick_checkpoint(mode: str, dirs: list[Path]) -> Path:
     """Resolves the checkpoint requested by save mode ('best' or 'current')."""
     existing = [directory for directory in dirs if directory.is_dir()]
     if mode == "best":
+        # Prefer the best checkpoint of the most recently updated phase, so
+        # saving after SFT does not package the pretrain weights.
+        best: list[Path] = []
+        for directory in existing:
+            for candidate in directory.glob("best_*.pt"):
+                if candidate.name == "best_model.pt":
+                    continue
+                if candidate.is_file() and candidate.stat().st_size > 0:
+                    best.append(candidate)
+        if best:
+            return max(best, key=lambda path: (path.stat().st_mtime, path.name))
         for directory in existing:
             candidate = directory / "best_model.pt"
             if candidate.is_file() and candidate.stat().st_size > 0:
                 return candidate
         raise FileNotFoundError(
-            "No best checkpoint found yet. Run a training session so best_model.pt is written."
+            "No best checkpoint found yet. Run a training session so a best_<phase>.pt checkpoint is written."
         )
 
     current: list[Path] = []

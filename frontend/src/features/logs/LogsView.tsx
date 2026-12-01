@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { api, isTauri } from "@/services/api";
-import { SystemLogEntry } from "@/types/api";
+import { Alert, SystemLogEntry } from "@/types/api";
 import {
   Terminal,
   Search,
@@ -23,8 +23,10 @@ import {
   ChevronDown,
   ChevronRight,
   X,
+  Bell,
+  RefreshCw,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 
 type LogLevelFilter = "ALL" | "ERROR" | "WARN" | "INFO" | "DEBUG";
 type LogSourceFilter = "ALL" | "WORKER" | "BACKEND" | "TAURI" | "SYSTEM" | "DATABASE";
@@ -39,6 +41,11 @@ export const LogsView: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [isCopied, setIsCopied] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<"logs" | "alerts">("logs");
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertQuery, setAlertQuery] = useState("");
+  const [alertLevel, setAlertLevel] = useState<"ALL" | "WARNING" | "CRITICAL" | "ERROR" | "INFO">("ALL");
 
   const terminalEndRef = useRef<HTMLDivElement>(null);
   const terminalContainerRef = useRef<HTMLDivElement>(null);
@@ -133,6 +140,179 @@ export const LogsView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const fetchAlerts = useCallback(async () => {
+    setAlertsLoading(true);
+    try {
+      setAlerts(await api.getAlerts(undefined, 200));
+    } catch (err) {
+      console.error("Failed to fetch alerts:", err);
+    } finally {
+      setAlertsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "alerts") return;
+    fetchAlerts();
+    const interval = setInterval(fetchAlerts, 5000);
+    return () => clearInterval(interval);
+  }, [activeTab, fetchAlerts]);
+
+  const filteredAlerts = useMemo(() => {
+    const query = alertQuery.toLowerCase().trim();
+    return alerts.filter((alert) => {
+      if (alertLevel !== "ALL" && alert.level !== alertLevel) return false;
+      if (!query) return true;
+      return (
+        alert.message.toLowerCase().includes(query) ||
+        alert.category.toLowerCase().includes(query) ||
+        String(alert.step ?? "").includes(query)
+      );
+    });
+  }, [alerts, alertLevel, alertQuery]);
+
+  const warningCount = useMemo(
+    () => alerts.filter((a) => a.level === "WARNING" || a.level === "CRITICAL").length,
+    [alerts],
+  );
+
+  const tabs = (
+    <div className="flex items-center gap-1 rounded border border-[#333333] bg-[#141414] p-0.5">
+      <button
+        onClick={() => setActiveTab("logs")}
+        className={cn(
+          "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
+          activeTab === "logs" ? "bg-[#2A2A2A] text-[#F2F2F2]" : "text-[#737373] hover:text-[#A3A3A3]",
+        )}
+      >
+        <Terminal className="w-3.5 h-3.5" /> Logs
+      </button>
+      <button
+        onClick={() => setActiveTab("alerts")}
+        className={cn(
+          "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
+          activeTab === "alerts" ? "bg-[#2A2A2A] text-[#F2F2F2]" : "text-[#737373] hover:text-[#A3A3A3]",
+        )}
+      >
+        <Bell className="w-3.5 h-3.5" /> Alerts
+        {warningCount > 0 && (
+          <span className="px-1 rounded bg-[#facc15]/15 text-[#facc15] border border-[#facc15]/30 text-[9px] font-mono-num">
+            {warningCount}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+
+  const alertsView = (
+      <div className="space-y-3 font-mono text-xs max-w-[1600px] mx-auto">
+        <div className="panel p-3.5 bg-[#202020] border-[#333333] flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded bg-[#1A1A1A] border border-[#333333] flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4 text-[#A3A3A3]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-xs font-semibold text-[#F2F2F2] uppercase tracking-wide">
+                  System alerts & event log
+                </h2>
+                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#141414] border border-[#333333] text-[#A3A3A3] font-mono-num">
+                  {filteredAlerts.length} of {alerts.length}
+                </span>
+              </div>
+              <p className="text-[10px] text-[#737373]">
+                Training warnings, hardware guardrails, and supervisor events. Warning and critical entries also raise an in-app toast with a chime.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {tabs}
+            <button
+              onClick={fetchAlerts}
+              disabled={alertsLoading}
+              className="px-2.5 py-1.5 rounded bg-[#1A1A1A] border border-[#333333] hover:border-[#525252] text-[#A3A3A3] hover:text-[#F2F2F2] text-[11px] flex items-center gap-1.5"
+            >
+              <RefreshCw className={cn("w-3.5 h-3.5", alertsLoading && "animate-spin")} /> Refresh
+            </button>
+          </div>
+        </div>
+
+        <div className="panel p-2.5 bg-[#202020] border-[#333333] flex flex-col md:flex-row items-stretch md:items-center gap-2">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-3.5 h-3.5 text-[#737373] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={alertQuery}
+              onChange={(e) => setAlertQuery(e.target.value)}
+              placeholder="Search alerts by message, category, or step…"
+              className="w-full bg-[#141414] border border-[#333333] rounded pl-8 pr-3 py-1.5 text-[11px] text-[#F2F2F2] placeholder-[#525252] focus:outline-none focus:border-[#525252]"
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            {(["ALL", "INFO", "WARNING", "CRITICAL", "ERROR"] as const).map((level) => (
+              <button
+                key={level}
+                onClick={() => setAlertLevel(level)}
+                className={cn(
+                  "px-2 py-1 rounded text-[10px] border",
+                  alertLevel === level
+                    ? "bg-[#2A2A2A] border-[#525252] text-[#F2F2F2]"
+                    : "bg-[#141414] border-[#333333] text-[#737373] hover:text-[#A3A3A3]",
+                )}
+              >
+                {level}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="panel bg-[#202020] border-[#333333] overflow-hidden">
+          <div className="max-h-[calc(100vh-260px)] overflow-y-auto" style={{ scrollbarGutter: "stable" }}>
+            {filteredAlerts.length === 0 ? (
+              <p className="p-6 text-center text-[11px] text-[#525252]">
+                No alerts match this filter. Training warnings and guardrail events will appear here.
+              </p>
+            ) : (
+              filteredAlerts.map((alert) => {
+                const isDanger = alert.level === "CRITICAL" || alert.level === "ERROR";
+                const isWarn = alert.level === "WARNING";
+                return (
+                  <div
+                    key={alert.id}
+                    className={cn(
+                      "px-3 py-2 border-b border-[#262626] last:border-b-0 flex items-start gap-3",
+                      isDanger ? "bg-rose-950/15" : isWarn ? "bg-amber-950/10" : "",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider shrink-0 border",
+                        isDanger
+                          ? "bg-rose-500/20 text-rose-400 border-rose-500/30"
+                          : isWarn
+                          ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                          : "bg-sky-500/15 text-sky-300 border-sky-500/25",
+                      )}
+                    >
+                      {alert.level}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[10px] text-[#737373]">
+                        <span className="text-[#A3A3A3] font-semibold">{alert.category}</span>
+                        {alert.step !== undefined && <span>step {alert.step}</span>}
+                        <span className="ml-auto shrink-0">{formatDateTime(alert.timestamp ?? alert.created_at)}</span>
+                      </div>
+                      <p className="text-[11px] text-[#E5E5E5] mt-0.5 break-words">{alert.message}</p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+  );
+
   // Filtered entries
   const filteredLogs = useMemo(() => {
     const query = filterText.toLowerCase().trim();
@@ -157,7 +337,7 @@ export const LogsView: React.FC = () => {
   const infoCount = useMemo(() => logs.filter((l) => l.level === "INFO").length, [logs]);
   const debugCount = useMemo(() => logs.filter((l) => l.level === "DEBUG").length, [logs]);
 
-  return (
+  return activeTab === "alerts" ? alertsView : (
     <div className="space-y-3 font-mono text-xs max-w-[1600px] mx-auto animate-in fade-in duration-150">
       {/* Top Header Card */}
       <div className="panel p-3.5 bg-[#202020] border-[#333333] flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
@@ -182,6 +362,7 @@ export const LogsView: React.FC = () => {
 
         {/* Global Action Toolbar */}
         <div className="flex items-center gap-2 flex-wrap">
+          {tabs}
           <button
             onClick={() => setAutoScroll(!autoScroll)}
             className={cn(

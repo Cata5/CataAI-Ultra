@@ -13,6 +13,7 @@ import {
   RunItem,
   RunState,
   RuntimeStatus,
+  StorageInfo,
   SFTFormatResult,
   SystemStatus,
 } from "@/types/api";
@@ -397,11 +398,33 @@ export const api = {
     if (!res.ok) throw new Error(data.error || data.message || "Failed to toggle plugin");
     return data;
   },
+  // Storage locations (desktop only)
+  getStorageInfo: async (): Promise<StorageInfo | null> => {
+    const inv = await getTauriInvoke();
+    if (!inv) return null;
+    try {
+      return await inv("get_storage_info");
+    } catch {
+      return null;
+    }
+  },
+  openDirectory: async (path: string): Promise<void> => {
+    const inv = await getTauriInvoke();
+    if (inv) await inv("open_directory", { path });
+  },
   // Runtime setup
   getRuntimeStatus: async (): Promise<RuntimeStatus> => {
     const inv = await getTauriInvoke();
     if (!inv) {
-      return { ready: true, python: "", manifest: null, data_dir: "", message: "Browser mode" };
+      return {
+        ready: true,
+        python_found: true,
+        torch_ready: true,
+        python: "",
+        manifest: null,
+        data_dir: "",
+        message: "Browser mode",
+      };
     }
     return await inv("get_runtime_status");
   },
@@ -858,6 +881,7 @@ export const api = {
     dtype?: string;
     optimizer?: string;
     gradient_checkpointing?: boolean;
+    hardware_total_vram_gb?: number;
   }): Promise<any> => {
     const inv = await getTauriInvoke();
     if (inv) {

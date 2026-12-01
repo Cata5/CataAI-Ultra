@@ -7,13 +7,19 @@ describes what protects that data, where it lives, and how to recover.
 
 | Path | Contents |
 | --- | --- |
-| `studio.db` (desktop project root) | Desktop runs, metrics, alerts, settings, checkpoints, datasets, workspaces |
+| `<data>/studio.db` | Desktop runs, metrics, alerts, settings, checkpoints, datasets, workspaces |
 | `data/rocanon_studio.db` | Database used by the browser/server workflow (kept separate by design) |
 | `.secrets.key` next to the database | Encrypted data key for notification secrets; never commit or share it |
-| `checkpoints_v2/`, `workspaces/`, `data/uploads/` | Model checkpoints, workspace files, uploaded datasets |
-| `data/exports/` | Temporary workspace archives; deleted after the download finishes |
-| `backups/` | Automatic pre-migration database snapshots |
-| `tauri_debug.log` | Desktop startup/worker log (rotated) |
+| `<install>/checkpoints/` | Model checkpoints; Settings can point this at another drive |
+| `<data>/workspaces/`, `<data>/data/uploads/` | Workspace files and uploaded datasets |
+| `<data>/exports/` | Temporary workspace archives; deleted after the download finishes |
+| `<data>/backups/` | Automatic pre-migration database snapshots |
+| `<data>/logs/` | Desktop startup and worker logs (rotated) |
+
+The desktop shell resolves `<data>` as `<install>/data` when that folder is
+writable, otherwise `%LOCALAPPDATA%\LLMMaker`. `LLMMAKER_DATA_DIR` overrides
+it. Checkpoints use `LLMMAKER_CHECKPOINTS_DIR`, then `<install>/checkpoints`.
+Keep these folders with the app when moving an installation to another drive.
 
 SQLite runs in WAL mode. Do not copy a database while the app is running unless
 you use the backup mechanism below; copy the `-wal` and `-shm` files too.

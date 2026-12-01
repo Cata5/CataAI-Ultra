@@ -10,6 +10,7 @@ import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SaveModelModal } from "@/components/ui/SaveModelModal";
 import { SweepsPanel } from "@/features/training/SweepsPanel";
+import { NumberField } from "@/components/ui/NumberField";
 import { DatasetItem, NetworkConfig, CheckpointItem } from "@/types/api";
 import {
   Play,
@@ -30,9 +31,11 @@ import {
   Calculator,
   HardDrive,
   Terminal,
+  FlaskConical,
 } from "lucide-react";
 import {
   cn,
+  downsampleSeries,
   formatCompactNumber,
   formatNumber,
   formatDuration,
@@ -719,12 +722,18 @@ export const TrainingView: React.FC = () => {
     }
   };
 
-  const chartSteps = metricsHistory.map((m) => m.step);
-  const lossSeries = metricsHistory.map((m) => (m.loss !== undefined ? m.loss : (m as any).train_loss ?? 0));
-  const valLossSeries = metricsHistory.map((m) =>
-    m.val_loss !== null && m.val_loss !== undefined ? Number(m.val_loss) : null
-  );
-  const hasValLoss = metricsHistory.some((m) => m.val_loss !== null && m.val_loss !== undefined);
+  const trainingChart = React.useMemo(() => {
+    const source = downsampleSeries(metricsHistory, 600);
+    return {
+      chartSteps: source.map((m) => m.step),
+      lossSeries: source.map((m) => (m.loss !== undefined ? m.loss : (m as any).train_loss ?? 0)),
+      valLossSeries: source.map((m) =>
+        m.val_loss !== null && m.val_loss !== undefined ? Number(m.val_loss) : null
+      ),
+      hasValLoss: metricsHistory.some((m) => m.val_loss !== null && m.val_loss !== undefined),
+    };
+  }, [metricsHistory]);
+  const { chartSteps, lossSeries, valLossSeries, hasValLoss } = trainingChart;
 
   const currentStep = latestMetric?.step ?? status?.latest_metrics?.step ?? 0;
   const currentLoss = latestMetric?.loss ?? (latestMetric as any)?.train_loss ?? status?.latest_metrics?.loss ?? 0;
@@ -911,8 +920,6 @@ export const TrainingView: React.FC = () => {
           {feedback}
         </div>
       )}
-
-      <SweepsPanel />
 
       {/* Live Telemetry & Progress Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 select-none font-mono">
@@ -1283,15 +1290,15 @@ export const TrainingView: React.FC = () => {
                       <label className="text-[10px] text-[#D4D4D4] font-semibold uppercase">
                         Epochs:
                       </label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
+                      <NumberField
                         aria-label="Epochs"
-                    value={form.targetEpochs}
-                        onChange={(e) => updateForm("targetEpochs", Math.max(1, parseInt(e.target.value) || 1))}
+                        value={form.targetEpochs}
+                        min={1}
+                        max={100}
+                        fallback={1}
+                        onValueChange={(targetEpochs) => updateForm("targetEpochs", targetEpochs)}
                         disabled={isRunning || isPaused}
-                        className="input w-16 text-center font-mono-num font-semibold"
+                        className="w-16 text-center font-mono-num font-semibold"
                       />
                       <div className="flex items-center gap-1">
                         {[1, 2, 3, 5].map((preset) => (
@@ -1335,15 +1342,15 @@ export const TrainingView: React.FC = () => {
                       <label className="text-[10px] text-[#D4D4D4] font-semibold uppercase">
                         Total Steps:
                       </label>
-                      <input
-                        type="number"
-                        min="100"
-                        step="500"
+                      <NumberField
                         aria-label="Total steps"
-                    value={form.totalSteps}
-                        onChange={(e) => updateForm("totalSteps", Math.max(10, parseInt(e.target.value) || 1000))}
+                        value={form.totalSteps}
+                        min={10}
+                        step={500}
+                        fallback={1000}
+                        onValueChange={(totalSteps) => updateForm("totalSteps", totalSteps)}
                         disabled={isRunning || isPaused}
-                        className="input w-24 text-center font-mono-num font-semibold"
+                        className="w-24 text-center font-mono-num font-semibold"
                       />
                       <div className="flex items-center gap-1">
                         {[2000, 5000, 10000, 25000].map((preset) => (
@@ -1413,14 +1420,17 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   AdamW LR
                 </label>
-                <input
-                  type="number"
-                  step="any"
+                <NumberField
                   aria-label="AdamW learning rate"
-                    value={form.peakLr}
-                  onChange={(e) => updateForm("peakLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
+                  value={form.peakLr}
+                  min={0}
+                  max={1}
+                  step={0.00001}
+                  integer={false}
+                  fallback={0}
+                  onValueChange={(peakLr) => updateForm("peakLr", peakLr)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -1428,14 +1438,17 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Muon LR
                 </label>
-                <input
-                  type="number"
-                  step="any"
+                <NumberField
                   aria-label="Muon learning rate"
-                    value={form.muonLr}
-                  onChange={(e) => updateForm("muonLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
+                  value={form.muonLr}
+                  min={0}
+                  max={1}
+                  step={0.00001}
+                  integer={false}
+                  fallback={0}
+                  onValueChange={(muonLr) => updateForm("muonLr", muonLr)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
             </div>
@@ -1453,16 +1466,15 @@ export const TrainingView: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min="0"
-                    max="30"
-                    step="1"
+                  <NumberField
                     aria-label="Warmup ratio percent"
                     value={form.warmupPct}
-                    onChange={(e) => updateForm("warmupPct", Math.max(0, Math.min(30, parseInt(e.target.value) || 0)))}
+                    min={0}
+                    max={30}
+                    fallback={0}
+                    onValueChange={(warmupPct) => updateForm("warmupPct", warmupPct)}
                     disabled={isRunning || isPaused}
-                    className="input w-20 text-center font-mono-num font-semibold"
+                    className="w-20 text-center font-mono-num font-semibold"
                   />
                   <span className="text-xs text-[#A3A3A3] font-medium">%</span>
                   <div className="flex items-center gap-1 ml-auto">
@@ -1500,16 +1512,15 @@ export const TrainingView: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min="10"
-                    max="95"
-                    step="1"
+                  <NumberField
                     aria-label="Stable ratio percent"
                     value={form.stablePct}
-                    onChange={(e) => updateForm("stablePct", Math.max(10, Math.min(95, parseInt(e.target.value) || 10)))}
+                    min={10}
+                    max={95}
+                    fallback={10}
+                    onValueChange={(stablePct) => updateForm("stablePct", stablePct)}
                     disabled={isRunning || isPaused}
-                    className="input w-20 text-center font-mono-num font-semibold"
+                    className="w-20 text-center font-mono-num font-semibold"
                   />
                   <span className="text-xs text-[#A3A3A3] font-medium">%</span>
                   <div className="flex items-center gap-1 ml-auto">
@@ -1551,14 +1562,17 @@ export const TrainingView: React.FC = () => {
                     <label className="text-[9px] text-[#737373] uppercase block mb-0.5">
                       Min LR Floor
                     </label>
-                    <input
-                      type="number"
-                      step="any"
+                    <NumberField
                       aria-label="Minimum learning rate"
-                    value={form.minLr}
-                      onChange={(e) => updateForm("minLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
+                      value={form.minLr}
+                      min={0}
+                      max={1}
+                      step={0.000001}
+                      integer={false}
+                      fallback={0}
+                      onValueChange={(minLr) => updateForm("minLr", minLr)}
                       disabled={isRunning || isPaused}
-                      className="input text-xs font-mono-num font-semibold"
+                      className="text-xs font-mono-num font-semibold"
                     />
                   </div>
                   <div className="text-right">
@@ -1715,13 +1729,15 @@ export const TrainingView: React.FC = () => {
                       <label className="text-[10px] text-[#A3A3A3] uppercase block mb-1">
                         Master Port
                       </label>
-                      <input
-                        type="number"
+                      <NumberField
                         aria-label="Cluster master port"
-                    value={form.clusterMasterPort}
-                        onChange={(e) => updateForm("clusterMasterPort", parseInt(e.target.value) || 29500)}
+                        value={form.clusterMasterPort}
+                        min={1}
+                        max={65535}
+                        fallback={29500}
+                        onValueChange={(clusterMasterPort) => updateForm("clusterMasterPort", clusterMasterPort)}
                         disabled={isRunning || isPaused}
-                        className="input text-xs font-mono text-center"
+                        className="text-xs font-mono text-center"
                       />
                     </div>
 
@@ -1729,14 +1745,15 @@ export const TrainingView: React.FC = () => {
                       <label className="text-[10px] text-[#A3A3A3] uppercase block mb-1">
                         World Size (Nodes)
                       </label>
-                      <input
-                        type="number"
-                        min="1"
+                      <NumberField
                         aria-label="Cluster world size"
-                    value={form.clusterWorldSize}
-                        onChange={(e) => updateForm("clusterWorldSize", Math.max(1, parseInt(e.target.value) || 1))}
+                        value={form.clusterWorldSize}
+                        min={1}
+                        max={1024}
+                        fallback={1}
+                        onValueChange={(clusterWorldSize) => updateForm("clusterWorldSize", clusterWorldSize)}
                         disabled={isRunning || isPaused}
-                        className="input text-xs font-mono text-center"
+                        className="text-xs font-mono text-center"
                       />
                     </div>
 
@@ -1744,14 +1761,15 @@ export const TrainingView: React.FC = () => {
                       <label className="text-[10px] text-[#A3A3A3] uppercase block mb-1">
                         Node Rank
                       </label>
-                      <input
-                        type="number"
-                        min="0"
+                      <NumberField
                         aria-label="Cluster rank"
-                    value={form.clusterRank}
-                        onChange={(e) => updateForm("clusterRank", Math.max(0, parseInt(e.target.value) || 0))}
+                        value={form.clusterRank}
+                        min={0}
+                        max={1024}
+                        fallback={0}
+                        onValueChange={(clusterRank) => updateForm("clusterRank", clusterRank)}
                         disabled={isRunning || isPaused}
-                        className="input text-xs font-mono text-center"
+                        className="text-xs font-mono text-center"
                       />
                     </div>
                   </div>
@@ -1874,13 +1892,15 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Micro-Batch Size
                 </label>
-                <input
-                  type="number"
+                <NumberField
                   aria-label="Micro batch size"
-                    value={form.microBatchSize}
-                  onChange={(e) => updateForm("microBatchSize", parseInt(e.target.value) || 4)}
+                  value={form.microBatchSize}
+                  min={1}
+                  max={1024}
+                  fallback={4}
+                  onValueChange={(microBatchSize) => updateForm("microBatchSize", microBatchSize)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -1888,13 +1908,15 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Grad Accum Steps
                 </label>
-                <input
-                  type="number"
+                <NumberField
                   aria-label="Gradient accumulation steps"
-                    value={form.gradAccumSteps}
-                  onChange={(e) => updateForm("gradAccumSteps", parseInt(e.target.value) || 8)}
+                  value={form.gradAccumSteps}
+                  min={1}
+                  max={1024}
+                  fallback={8}
+                  onValueChange={(gradAccumSteps) => updateForm("gradAccumSteps", gradAccumSteps)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -1902,13 +1924,15 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Seq Length
                 </label>
-                <input
-                  type="number"
+                <NumberField
                   aria-label="Sequence length"
-                    value={form.seqLen}
-                  onChange={(e) => updateForm("seqLen", parseInt(e.target.value) || 256)}
+                  value={form.seqLen}
+                  min={16}
+                  max={32768}
+                  fallback={256}
+                  onValueChange={(seqLen) => updateForm("seqLen", seqLen)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -1916,14 +1940,17 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Grad Clip Norm
                 </label>
-                <input
-                  type="number"
-                  step="0.1"
+                <NumberField
                   aria-label="Gradient clipping norm"
-                    value={form.gradClip}
-                  onChange={(e) => updateForm("gradClip", parseFloat(e.target.value) || 1.0)}
+                  value={form.gradClip}
+                  min={0}
+                  max={1000}
+                  step={0.1}
+                  integer={false}
+                  fallback={1}
+                  onValueChange={(gradClip) => updateForm("gradClip", gradClip)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
             </div>
@@ -1934,13 +1961,15 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Checkpoint Every
                 </label>
-                <input
-                  type="number"
+                <NumberField
                   aria-label="Checkpoint interval"
-                    value={form.chkInterval}
-                  onChange={(e) => updateForm("chkInterval", parseInt(e.target.value) || 500)}
+                  value={form.chkInterval}
+                  min={1}
+                  max={1000000}
+                  fallback={500}
+                  onValueChange={(chkInterval) => updateForm("chkInterval", chkInterval)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -1948,13 +1977,15 @@ export const TrainingView: React.FC = () => {
                 <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Validation Every
                 </label>
-                <input
-                  type="number"
+                <NumberField
                   aria-label="Validation interval"
-                    value={form.valInterval}
-                  onChange={(e) => updateForm("valInterval", parseInt(e.target.value) || 250)}
+                  value={form.valInterval}
+                  min={1}
+                  max={1000000}
+                  fallback={250}
+                  onValueChange={(valInterval) => updateForm("valInterval", valInterval)}
                   disabled={isRunning || isPaused}
-                  className="input font-mono-num font-semibold"
+                  className="font-mono-num font-semibold"
                 />
               </div>
 
@@ -2025,6 +2056,17 @@ export const TrainingView: React.FC = () => {
           />
         </div>
       </div>
+
+      {/* Collapsed sweep builder, kept at the bottom so it never pushes the main form around. */}
+      <details className="panel bg-[#202020] border-[#333333] rounded-lg">
+        <summary className="cursor-pointer select-none px-3 py-2 text-[10px] uppercase font-semibold text-[#D4D4D4] flex items-center gap-1.5">
+          <FlaskConical className="w-3 h-3 text-[#A3A3A3]" /> Hyperparameter sweeps
+          <span className="text-[#737373] font-normal normal-case">— one axis, several trials, results in this panel</span>
+        </summary>
+        <div className="px-3 pb-3 pt-1">
+          <SweepsPanel />
+        </div>
+      </details>
 
       {/* Confirm Stop Dialog */}
       <ConfirmDialog

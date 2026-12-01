@@ -23,6 +23,7 @@ import { SetupWizardModal } from "@/components/onboarding/SetupWizardModal";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useHardwareTelemetry } from "@/hooks/useHardwareTelemetry";
 import { useSystemStatus } from "@/hooks/useSystemStatus";
+import { useAlertsPreferences } from "@/components/system/AlertsProvider";
 import { api } from "@/services/api";
 
 const TITLES: Record<string, { section: string; title: string }> = {
@@ -59,6 +60,7 @@ export const Topbar: React.FC = () => {
   const workspaceRef = useRef<HTMLDivElement>(null);
 
   const { isConnected, currentState, recentAlerts } = useWebSocket();
+  const { muted: alertsMuted, setMuted: setAlertsMuted } = useAlertsPreferences();
   const { status } = useSystemStatus(4000);
   const { telemetry } = useHardwareTelemetry(3000);
 
@@ -352,6 +354,16 @@ export const Topbar: React.FC = () => {
                       </div>
                     ))
                   )}
+                </div>
+                <div className="flex items-center justify-between border-t border-[#262626] mt-1.5 pt-1.5">
+                  <span className="text-[10px] text-[#737373]">New warning sound</span>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsMuted(!alertsMuted)}
+                    className="text-[10px] px-1.5 py-0.5 rounded border border-[#333333] text-[#A3A3A3] hover:text-[#F2F2F2]"
+                  >
+                    {alertsMuted ? "Muted" : "On"}
+                  </button>
                 </div>
               </div>
             )}

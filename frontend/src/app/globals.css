@@ -746,3 +746,51 @@
     scroll-behavior: auto !important;
   }
 }
+
+
+/* ------------------------------------------------------------------
+   Startup splash — exists in the exported HTML so the WebView paints
+   something intentional before the React tree mounts.
+------------------------------------------------------------------- */
+#boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #141414;
+  color: #f2f2f2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  transition: opacity 240ms ease, visibility 240ms ease;
+}
+#boot-splash img { width: 56px; height: 56px; border-radius: 12px; opacity: 0.9; }
+.boot-splash-title { font-size: 13px; letter-spacing: 0.22em; font-weight: 600; }
+.boot-splash-sub { font-size: 10px; color: #737373; }
+.boot-splash-bar {
+  width: 132px;
+  height: 2px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: #262626;
+  overflow: hidden;
+}
+.boot-splash-bar span {
+  display: block;
+  width: 45%;
+  height: 100%;
+  background: #d4d4d4;
+  border-radius: inherit;
+  animation: boot-splash-slide 1.05s ease-in-out infinite;
+}
+@keyframes boot-splash-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
+.boot-splash-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}

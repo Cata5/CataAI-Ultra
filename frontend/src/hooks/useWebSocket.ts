@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Alert, MetricPoint, RunState, WebSocketEvent } from "@/types/api";
 import { wsService } from "@/services/websocket";
 import { api } from "@/services/api";
@@ -66,10 +66,22 @@ export function useWebSocket() {
       setIsConnected(status);
     });
 
-    const unsubMetric = (metric: MetricPoint) => {
+    // Metrics can arrive dozens of times per second. Coalescing them to two
+    // updates per second keeps the Overview and Topbar responsive during a run.
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingMetric: MetricPoint | null = null;
+    const flushMetric = () => {
+      flushTimer = null;
+      if (!pendingMetric) return;
+      const metric = pendingMetric;
+      pendingMetric = null;
       setLatestMetric(metric);
       setMetricsHistory(wsService.getMetricsHistory());
       setValState(wsService.getValidationState());
+    };
+    const unsubMetric = (metric: MetricPoint) => {
+      pendingMetric = metric;
+      if (flushTimer === null) flushTimer = setTimeout(flushMetric, 500);
     };
     const unsubMetricDispose = wsService.onMetric(unsubMetric);
 
@@ -96,6 +108,7 @@ export function useWebSocket() {
     const unsubEventDispose = wsService.onEvent(unsubEvent);
 
     return () => {
+      if (flushTimer !== null) clearTimeout(flushTimer);
       unsubStatus();
       unsubMetricDispose();
       unsubState();

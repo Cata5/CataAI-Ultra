@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
@@ -185,6 +185,26 @@ pub fn start_training(
             .unwrap_or_else(|_| "default".to_string());
         payload["workspace_id"] = serde_json::json!(active_ws);
     }
+
+    // Resolve the checkpoint folder per run so a Settings change applies to the
+    // next worker without restarting the desktop shell.
+    let configured = state
+        .db
+        .get_settings()
+        .ok()
+        .and_then(|settings| {
+            settings
+                .get("checkpoints_dir")
+                .and_then(|value| value.as_str())
+                .map(|value| value.trim().to_string())
+        })
+        .filter(|value| !value.is_empty());
+    let checkpoint_dir = configured
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::checkpoints_dir);
+    let _ = fs::create_dir_all(&checkpoint_dir);
+    state.supervisor.set_checkpoints_dir(checkpoint_dir);
+
     state.supervisor.start_training(app, payload.to_string())
 }
 
@@ -371,7 +391,7 @@ fn run_clean_worker(
         .and_then(|v| v.as_f64())
         .unwrap_or(0.80);
 
-    let mut cmd = Command::new(python);
+    let mut cmd = crate::new_command(python);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.current_dir(project);
@@ -620,7 +640,7 @@ pub async fn tokenize_dataset(
         .unwrap_or_else(|| "default".to_string());
 
     tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -720,7 +740,7 @@ pub async fn curate_dataset(
             .and_then(|v| v.as_i64())
             .unwrap_or(5000);
 
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -784,7 +804,7 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<serde_json::Value
     let project = project_root();
     let data_dir = state.supervisor.data_dir();
     tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -821,7 +841,7 @@ pub async fn save_checkpoint_model(
     let project = project_root();
     let data_dir = state.supervisor.data_dir();
     tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -878,7 +898,7 @@ pub async fn export_gguf(
     let quant = quant.unwrap_or_else(|| "Q8_0".to_string());
     let arch = arch.unwrap_or_else(|| "auto".to_string());
     tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -1030,7 +1050,7 @@ pub async fn audit_dataset_quality(
             .or(active_workspace)
             .unwrap_or_else(|| "default".to_string());
 
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -1568,6 +1588,7 @@ pub fn estimate_network(
     config: Option<serde_json::Value>,
     params: Option<serde_json::Value>,
 ) -> serde_json::Value {
+    let budget_params = params.clone();
     let raw = config.or(params).unwrap_or(serde_json::Value::Null);
     let cfg = raw.get("config").unwrap_or(&raw);
     let d_model = cfg.get("d_model").and_then(|v| v.as_i64()).unwrap_or(512);
@@ -1655,12 +1676,44 @@ pub fn estimate_network(
         / (1024.0 * 1024.0);
     let total_vram = weights_mb + opt_mb + grad_mb + act_mb;
 
-    let safety_status = if total_vram <= 4800.0 {
-        "SAFE"
-    } else if total_vram <= 6000.0 {
-        "TIGHT"
+    // Use the machine's real VRAM (or an explicit override) instead of the old
+    // hardcoded 6 GB laptop ceiling, which mislabelled 8 GB cards.
+    let manual_vram = budget_params
+        .as_ref()
+        .and_then(|value| {
+            value
+                .get("hardware_total_vram_gb")
+                .or_else(|| value.get("vram_budget_gb"))
+        })
+        .and_then(|value| value.as_f64())
+        .filter(|value| *value > 0.0);
+    let telemetry = HardwareMonitor::new().read_telemetry();
+    let detected_vram_gb = if telemetry.total_vram_mb > 0.0 {
+        Some(telemetry.total_vram_mb / 1024.0)
     } else {
-        "EXCEEDS"
+        None
+    };
+    let budget_gb = manual_vram.or(detected_vram_gb);
+    let hardware_label = if telemetry.total_vram_mb > 0.0 && !telemetry.device_name.is_empty() {
+        format!("{} ({:.1} GB)", telemetry.device_name, telemetry.total_vram_mb / 1024.0)
+    } else if let Some(budget) = budget_gb {
+        format!("Manual budget ({budget:.1} GB)")
+    } else {
+        "Unknown GPU".to_string()
+    };
+    let safety_status = match budget_gb {
+        None => "UNKNOWN",
+        Some(budget) => {
+            let safe = budget * 1024.0 * 0.80;
+            let tight = budget * 1024.0 * 0.92;
+            if total_vram <= safe {
+                "SAFE"
+            } else if total_vram <= tight {
+                "TIGHT"
+            } else {
+                "EXCEEDS"
+            }
+        }
     };
 
     serde_json::json!({
@@ -1680,9 +1733,10 @@ pub fn estimate_network(
             "gradients_mb": (grad_mb * 10.0).round() / 10.0,
             "activations_mb": (act_mb * 10.0).round() / 10.0,
             "total_training_vram_mb": (total_vram * 10.0).round() / 10.0,
-            "fits_6gb_gpu": total_vram <= 5800.0,
+            "fits_budget": safety_status == "SAFE" || safety_status == "TIGHT",
+            "budget_gb": budget_gb.map(|value| (value * 10.0).round() / 10.0),
             "safety_status": safety_status,
-            "hardware_target": if total_vram <= 5800.0 { "6GB VRAM OK" } else { "High VRAM Required" },
+            "hardware_target": hardware_label,
         }
     })
 }
@@ -1818,7 +1872,7 @@ pub fn get_compute_topology() -> serde_json::Value {
     let mut devices = Vec::new();
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = Command::new("nvidia-smi")
+        if let Ok(output) = crate::new_command("nvidia-smi")
             .args(&[
                 "--query-gpu=index,name,memory.total",
                 "--format=csv,noheader,nounits",
@@ -1885,6 +1939,21 @@ pub fn get_settings(state: State<AppState>) -> Result<serde_json::Value, String>
 
 #[tauri::command]
 pub fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Result<(), String> {
+    // Reject an unusable checkpoint folder before it is persisted, instead of
+    // failing at the end of the first training run.
+    if let Some(path) = settings
+        .get("checkpoints_dir")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let target = PathBuf::from(path);
+        fs::create_dir_all(&target)
+            .map_err(|err| format!("Cannot create checkpoint folder {path}: {err}"))?;
+        if !crate::dir_writable(&target) {
+            return Err(format!("Checkpoint folder is not writable: {path}"));
+        }
+    }
     state.db.save_settings(&settings).map_err(|e| e.to_string())
 }
 
@@ -1896,6 +1965,8 @@ pub async fn save_local_model(
     let python = state.supervisor.python_path();
     let project = project_root();
     let data_dir = state.supervisor.data_dir();
+    let checkpoint_dir = configured_checkpoints_dir(&state);
+    state.supervisor.set_checkpoints_dir(checkpoint_dir.clone());
     let model_id = data
         .get("model_id")
         .and_then(|v| v.as_str())
@@ -1917,7 +1988,7 @@ pub async fn save_local_model(
     }
 
     tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new(&python);
+        let mut cmd = crate::new_command(&python);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.current_dir(&project);
@@ -1925,6 +1996,7 @@ pub async fn save_local_model(
         cmd.env("PYTHONIOENCODING", "utf-8");
         cmd.env("PYTHONUNBUFFERED", "1");
         cmd.env("LLMMAKER_DATA_DIR", &data_dir);
+        cmd.env("LLMMAKER_CHECKPOINTS_DIR", &checkpoint_dir);
         cmd.args([
             "-m",
             "src.worker.model_ops",
@@ -2057,12 +2129,12 @@ pub async fn generate_evaluation(params: serde_json::Value) -> Result<serde_json
         };
 
         #[cfg(target_os = "windows")]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         #[cfg(not(target_os = "windows"))]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
 
         cmd.args(&["-m", "src.eval.runner", "generate"]);
         cmd.stdin(Stdio::piped());
@@ -2111,12 +2183,12 @@ pub async fn compare_evaluation(params: serde_json::Value) -> Result<serde_json:
         };
 
         #[cfg(target_os = "windows")]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         #[cfg(not(target_os = "windows"))]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
 
         cmd.args(&["-m", "src.eval.runner", "compare"]);
         cmd.stdin(Stdio::piped());
@@ -2190,12 +2262,12 @@ pub async fn run_benchmark_suite(state: State<'_, AppState>) -> Result<serde_jso
         };
 
         #[cfg(target_os = "windows")]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         #[cfg(not(target_os = "windows"))]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
 
         cmd.args(&["-m", "src.eval.runner", "benchmark", "--db-path", &db_path]);
 
@@ -2391,12 +2463,12 @@ pub async fn test_notification(
         };
 
         #[cfg(target_os = "windows")]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         #[cfg(not(target_os = "windows"))]
-        let mut cmd = Command::new(&python_path);
+        let mut cmd = crate::new_command(&python_path);
 
         let script = r#"
 import sys, json
@@ -2570,32 +2642,169 @@ pub fn clear_system_logs() -> Result<(), String> {
 }
 
 #[derive(Debug, Serialize)]
+pub struct StorageInfo {
+    pub data_dir: String,
+    pub install_dir: String,
+    pub checkpoints_dir: String,
+    pub default_checkpoints_dir: String,
+    pub models_dir: String,
+    pub logs_dir: String,
+    pub portable: bool,
+    pub checkpoints_writable: bool,
+    pub data_writable: bool,
+}
+
+fn configured_checkpoints_dir(state: &AppState) -> PathBuf {
+    let configured = state
+        .db
+        .get_settings()
+        .ok()
+        .and_then(|settings| {
+            settings
+                .get("checkpoints_dir")
+                .and_then(|value| value.as_str())
+                .map(|value| value.trim().to_string())
+        })
+        .filter(|value| !value.is_empty());
+    configured
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::checkpoints_dir)
+}
+
+#[tauri::command]
+pub fn get_storage_info(state: State<AppState>) -> StorageInfo {
+    let data_dir = crate::data_dir();
+    let install_dir = crate::install_root();
+    let checkpoints = configured_checkpoints_dir(&state);
+    let _ = fs::create_dir_all(&checkpoints);
+    StorageInfo {
+        portable: data_dir.starts_with(&install_dir),
+        data_dir: data_dir.to_string_lossy().to_string(),
+        install_dir: install_dir.to_string_lossy().to_string(),
+        checkpoints_dir: checkpoints.to_string_lossy().to_string(),
+        default_checkpoints_dir: crate::checkpoints_dir().to_string_lossy().to_string(),
+        models_dir: data_dir.join("models").to_string_lossy().to_string(),
+        logs_dir: data_dir.join("logs").to_string_lossy().to_string(),
+        checkpoints_writable: crate::dir_writable(&checkpoints),
+        data_writable: crate::dir_writable(&data_dir),
+    }
+}
+
+/// Opens a folder in the native file manager, restricted to app-owned paths.
+#[tauri::command]
+pub fn open_directory(state: State<AppState>, path: String) -> Result<(), String> {
+    let candidate = PathBuf::from(path.trim());
+    let canonical = fs::canonicalize(&candidate)
+        .map_err(|err| format!("Folder does not exist: {err}"))?;
+    if !canonical.is_dir() {
+        return Err("Path is not a folder".to_string());
+    }
+    let data_root = fs::canonicalize(crate::data_dir()).unwrap_or_else(|_| crate::data_dir());
+    let install_root = fs::canonicalize(crate::install_root()).unwrap_or_else(|_| crate::install_root());
+    let checkpoint_root = fs::canonicalize(configured_checkpoints_dir(&state))
+        .unwrap_or_else(|_| configured_checkpoints_dir(&state));
+    if !canonical.starts_with(&data_root)
+        && !canonical.starts_with(&install_root)
+        && !canonical.starts_with(&checkpoint_root)
+    {
+        return Err("Refusing to open a folder outside the application data root".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::new_command("explorer.exe")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::new_command("open")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        crate::new_command("xdg-open")
+            .arg(&canonical)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
 pub struct RuntimeStatus {
     pub ready: bool,
+    pub python_found: bool,
+    pub torch_ready: bool,
+    pub version: String,
     pub python: String,
     pub manifest: Option<String>,
     pub data_dir: String,
     pub message: String,
 }
 
+const RUNTIME_PROBE: &str = "import json, sys, importlib.util\nprint(json.dumps({'version': '%d.%d.%d' % sys.version_info[:3], 'torch': importlib.util.find_spec('torch') is not None}))";
+
 #[tauri::command]
 pub fn get_runtime_status(state: State<AppState>) -> RuntimeStatus {
-    let python = state.supervisor.python_path();
+    let python = state.supervisor.resolve_python();
     let manifest = state
         .supervisor
         .runtime_manifest()
         .map(|path| path.to_string_lossy().to_string());
     let exists = python.is_file();
+    let mut torch_ready = false;
+    let mut version = String::new();
+    if exists {
+        if let Ok(output) = crate::new_command(&python)
+            .args(["-c", RUNTIME_PROBE])
+            .env("PYTHONNOUSERSITE", "1")
+            .output()
+        {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
+                    torch_ready = value.get("torch").and_then(|v| v.as_bool()).unwrap_or(false);
+                    version = value
+                        .get("version")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+            }
+        }
+    }
+    let launched = !version.is_empty();
+    let python_found = exists && launched;
+    let ready = python_found && torch_ready;
+    let message = if !exists {
+        "Python was not found. Install Python 3.11+ or point LLMMAKER_PYTHON at an interpreter."
+            .to_string()
+    } else if !launched {
+        format!(
+            "A file exists at {} but it could not start as Python. Point LLMMAKER_PYTHON at a working interpreter.",
+            python.display()
+        )
+    } else if !torch_ready {
+        format!(
+            "Python {} found at {}, but PyTorch is not installed in it. The setup wizard creates a private runtime.",
+            if version.is_empty() { "(unknown version)" } else { &version },
+            python.display()
+        )
+    } else {
+        format!("Python {version} with PyTorch is ready.")
+    };
     RuntimeStatus {
-        ready: exists,
+        ready,
+        python_found,
+        torch_ready,
+        version,
         python: python.to_string_lossy().to_string(),
         manifest,
         data_dir: state.supervisor.data_dir().to_string_lossy().to_string(),
-        message: if exists {
-            "Python runtime found. Run verification before training.".to_string()
-        } else {
-            "Python runtime is missing. Run the setup wizard or set LLMMAKER_PYTHON.".to_string()
-        },
+        message,
     }
 }
 
@@ -2620,37 +2829,10 @@ fn setup_base_python() -> Result<PathBuf, String> {
         }
     }
     let root = crate::worker::project_root();
-    let exe_name = if cfg!(windows) {
-        "python.exe"
-    } else {
-        "bin/python3"
-    };
-    let bundled_candidates = [
-        root.parent().unwrap_or(&root).join("python").join(exe_name),
-        root.join("resources").join("python").join(exe_name),
-        root.join("python").join(exe_name),
-    ];
-    for bundled in bundled_candidates {
-        if bundled.is_file() {
-            return Ok(bundled);
-        }
-    }
-    let venv_python = root.join(".venv").join(if cfg!(windows) {
-        "Scripts/python.exe"
-    } else {
-        "bin/python"
-    });
-    if venv_python.is_file() {
-        return Ok(venv_python);
-    }
-    #[cfg(windows)]
-    {
-        Ok(PathBuf::from("python.exe"))
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(PathBuf::from("python3"))
-    }
+    crate::worker::discover_python(&crate::data_dir(), &root, None).ok_or_else(|| {
+        "Python 3.11+ was not found. Install Python from python.org (tick \"Add python.exe to PATH\") and retry."
+            .to_string()
+    })
 }
 
 /// Starts `python -m installer install` and streams its output as setup-log events.
@@ -2681,7 +2863,7 @@ pub fn run_setup(app: AppHandle, cpu_only: bool, cuda: Option<String>) -> Result
         return Err(err.to_string());
     }
 
-    let mut command = Command::new(&base_python);
+    let mut command = crate::new_command(&base_python);
     command
         .current_dir(&root)
         .arg("-m")

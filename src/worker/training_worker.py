@@ -1771,25 +1771,22 @@ class TrainingWorkerProcess:
                     except Exception as ce:
                         logger.warning("Could not auto-generate training charts on completion: %s", ce)
 
-                    # When the last step is already the best checkpoint, the
-                    # separate completion snapshot would be a byte-for-byte
-                    # duplicate of best_model.pt under a second name.
-                    if detector.best_step == step:
-                        logger.info("Final step is the best checkpoint; keeping best_model.pt as the completion checkpoint")
-                    else:
-                        self._save_checkpoint(
-                            model=model,
-                            step=step,
-                            tokens_seen=total_tokens,
-                            optimizers=(muon_opt, adamw_opt),
-                            scheduler=scheduler,
-                            phase=phase,
-                            val_loss=self.latest_val_loss,
-                            train_loss=train_loss,
-                            run_id=run_id,
-                            filename_prefix="final_phase_completed",
-                            workspace_id=self.workspace_id,
-                        )
+                    # Always keep a phase-final checkpoint, even when the
+                    # final step was also the best one: the final file is the
+                    # phase hand-off point for SFT and for "resume later".
+                    self._save_checkpoint(
+                        model=model,
+                        step=step,
+                        tokens_seen=total_tokens,
+                        optimizers=(muon_opt, adamw_opt),
+                        scheduler=scheduler,
+                        phase=phase,
+                        val_loss=self.latest_val_loss,
+                        train_loss=train_loss,
+                        run_id=run_id,
+                        is_final=True,
+                        workspace_id=self.workspace_id,
+                    )
                     try:
                         from ..notifications.webhook import get_notifier
                         get_notifier(db=self.db).notify_run_completed(

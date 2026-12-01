@@ -236,10 +236,25 @@ export interface DatasetOperationStatus {
 
 export interface RuntimeStatus {
   ready: boolean;
+  python_found?: boolean;
+  torch_ready?: boolean;
+  version?: string;
   python: string;
   manifest: string | null;
   data_dir: string;
   message: string;
+}
+
+export interface StorageInfo {
+  data_dir: string;
+  install_dir: string;
+  checkpoints_dir: string;
+  default_checkpoints_dir: string;
+  models_dir: string;
+  logs_dir: string;
+  portable: boolean;
+  checkpoints_writable?: boolean;
+  data_writable?: boolean;
 }
 
 export interface SFTFormatResult {

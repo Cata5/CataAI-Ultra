@@ -32,7 +32,7 @@ export function SiteRail({ page }: { page: Page }) {
         <ThemeToggle />
         <div className="live">
           <span className="dot" aria-hidden="true" />
-          <a href={RELEASE_URL}>v0.1.0 · unsigned</a>
+          <a href={RELEASE_URL}>v0.1.1 · unsigned</a>
         </div>
         <div>Windows 10/11 · x64</div>
         <div>Local-first. No telemetry.</div>

@@ -3,7 +3,6 @@
 //! Reads CPU, RAM, and NVIDIA GPU statistics without importing PyTorch or Python.
 
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 #[cfg(target_os = "windows")]
@@ -143,12 +142,12 @@ impl HardwareMonitor {
 
     fn query_nvidia_smi() -> (bool, String, f64, f64, f32, f32, f32, f32, f32, f32) {
         #[cfg(target_os = "windows")]
-        let mut cmd = Command::new("nvidia-smi");
+        let mut cmd = crate::new_command("nvidia-smi");
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         #[cfg(not(target_os = "windows"))]
-        let mut cmd = Command::new("nvidia-smi");
+        let mut cmd = crate::new_command("nvidia-smi");
 
         cmd.args(&[
             "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,power.limit,clocks.current.sm,clocks.current.memory",

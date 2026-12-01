@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -96,6 +96,7 @@ pub struct WorkerSupervisor {
     project_root: PathBuf,
     db_path: PathBuf,
     data_dir: PathBuf,
+    checkpoints_dir: Mutex<PathBuf>,
     runtime_manifest: Option<PathBuf>,
 }
 
@@ -137,7 +138,7 @@ fn kill_process_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(target_os = "windows")]
     {
-        let _ = Command::new("taskkill")
+        let _ = crate::new_command("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -148,52 +149,129 @@ fn kill_process_tree(child: &mut Child) {
     crate::log_trace(&format!("Training worker process tree {} terminated", pid));
 }
 
+/// Finds a real interpreter on PATH (Windows app execution aliases live in
+/// WindowsApps and are valid files).
+fn find_python_on_path() -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["python.exe", "python3.exe"]
+    } else {
+        &["python3", "python"]
+    };
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        // Windows ships zero-byte python.exe aliases in WindowsApps that open
+        // the Store instead of running; the py launcher probe below is safer.
+        if dir.to_string_lossy().to_lowercase().contains("windowsapps") {
+            continue;
+        }
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Asks the Windows py launcher for its default Python 3 executable.
+fn find_python_with_py_launcher() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        // Prefer the version the trainer is tested against, then any Python 3.
+        for selector in ["-3.11", "-3"] {
+            let Ok(output) = crate::new_command("py")
+                .args([selector, "-c", "import sys;print(sys.executable)"])
+                .output()
+            else {
+                continue;
+            };
+            if !output.status.success() {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&output.stdout);
+            let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+                continue;
+            };
+            let path = PathBuf::from(line);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves a Python interpreter without trusting a single location.
+///
+/// Order: explicit override, setup manifest, install/data venv, bundled
+/// interpreter, project venv, PATH, then the Windows py launcher. The old
+/// release build only accepted a venv/manifest, so a working system Python was
+/// reported as missing on first launch.
+pub fn discover_python(data_dir: &Path, project_root: &Path, manifest_python: Option<&Path>) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "python.exe" } else { "bin/python3" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(explicit) = std::env::var("LLMMAKER_PYTHON") {
+        if !explicit.trim().is_empty() {
+            candidates.push(PathBuf::from(explicit));
+        }
+    }
+    if let Some(python) = manifest_python {
+        candidates.push(python.to_path_buf());
+    }
+
+    let root = crate::install_root();
+    candidates.push(data_dir.join("runtime/venv").join(exe));
+    candidates.push(data_dir.join("runtime/python").join(exe));
+    candidates.push(root.join("runtime/venv").join(exe));
+    candidates.push(root.join("runtime/python").join(exe));
+    candidates.push(root.join("python").join(exe));
+    // Tauri stages bundled resources next to the executable.
+    candidates.push(root.join("resources/python").join(exe));
+    candidates.push(root.join("resources/runtime/venv").join(exe));
+    candidates.push(project_root.join("resources/python").join(exe));
+
+    if cfg!(target_os = "windows") {
+        candidates.push(project_root.join(".venv/Scripts/python.exe"));
+        candidates.push(project_root.join("venv/Scripts/python.exe"));
+    } else {
+        candidates.push(project_root.join(".venv/bin/python"));
+        candidates.push(project_root.join("venv/bin/python"));
+    }
+
+    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
+    if let Some(found) = find_python_on_path() {
+        crate::log_trace(&format!("Using Python found on PATH: {:?}", found));
+        return Some(found);
+    }
+    if let Some(found) = find_python_with_py_launcher() {
+        crate::log_trace(&format!("Using Python from the py launcher: {:?}", found));
+        return Some(found);
+    }
+    None
+}
+
 impl WorkerSupervisor {
     pub fn new(db_path: PathBuf, data_dir: PathBuf) -> Self {
         let project_root = project_root();
-        let mut candidates: Vec<PathBuf> = Vec::new();
 
-        // 0. Explicit operator override (packaged/portable installs).
-        if let Ok(explicit) = std::env::var("LLMMAKER_PYTHON") {
-            if !explicit.trim().is_empty() {
-                candidates.push(PathBuf::from(explicit));
-            }
-        }
-
-        // 1. First-run wizard manifest.
+        // 0. First-run wizard manifest.
         let (runtime_python, runtime_manifest) = read_runtime_python(&data_dir);
-        if let Some(ref python) = runtime_python {
-            candidates.push(python.clone());
-        }
 
-        // 2. Project-local virtual environments
-        if cfg!(target_os = "windows") {
-            candidates.push(project_root.join(".venv/Scripts/python.exe"));
-            candidates.push(project_root.join("venv/Scripts/python.exe"));
-        } else {
-            candidates.push(project_root.join(".venv/bin/python"));
-            candidates.push(project_root.join("venv/bin/python"));
-        }
-
-        // 3. PATH fallback is a developer convenience only. A release build must
-        // use a venv, runtime.json or LLMMAKER_PYTHON, otherwise a poisoned PATH
-        // can select a different interpreter (AUD-034).
-        #[cfg(debug_assertions)]
-        candidates.push(PathBuf::from(if cfg!(target_os = "windows") {
-            "python"
-        } else {
-            "python3"
-        }));
-
-        let python_path = candidates
-            .into_iter()
-            .find(|p| !p.is_absolute() || p.exists())
-            .unwrap_or_else(|| {
-                log::error!(
-                    "No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path"
-                );
-                PathBuf::from("<python-not-found>")
-            });
+        let python_path = discover_python(
+            &data_dir,
+            &project_root,
+            runtime_python.as_deref(),
+        )
+        .unwrap_or_else(|| {
+            log::error!(
+                "No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path"
+            );
+            PathBuf::from("<python-not-found>")
+        });
 
         crate::log_trace(&format!(
             "WorkerSupervisor initialized: project_root={:?}, data_dir={:?}, python_path={:?}, db_path={:?}, runtime_manifest={:?}",
@@ -215,6 +293,7 @@ impl WorkerSupervisor {
             project_root,
             db_path,
             data_dir,
+            checkpoints_dir: Mutex::new(crate::checkpoints_dir()),
             runtime_manifest,
         }
     }
@@ -229,7 +308,7 @@ impl WorkerSupervisor {
                 python
             ));
         }
-        let output = Command::new(&python)
+        let output = crate::new_command(&python)
             .args(["-c", preflight_script()])
             .env("PYTHONNOUSERSITE", "1")
             .output()
@@ -289,10 +368,13 @@ impl WorkerSupervisor {
     /// Resolves the runtime manifest again so a just-completed setup is used
     /// without restarting the desktop shell. Falls back to startup resolution.
     pub fn resolve_python(&self) -> PathBuf {
-        read_runtime_python(&self.data_dir)
-            .0
-            .filter(|path| path.is_file())
-            .unwrap_or_else(|| self.python_path.clone())
+        let (manifest_python, _) = read_runtime_python(&self.data_dir);
+        discover_python(
+            &self.data_dir,
+            &self.project_root,
+            manifest_python.as_deref(),
+        )
+        .unwrap_or_else(|| self.python_path.clone())
     }
 
     pub fn python_path(&self) -> PathBuf {
@@ -301,6 +383,20 @@ impl WorkerSupervisor {
 
     pub fn data_dir(&self) -> PathBuf {
         self.data_dir.clone()
+    }
+
+    /// Overrides the checkpoint folder for the next worker start.
+    pub fn set_checkpoints_dir(&self, path: PathBuf) {
+        if let Ok(mut guard) = self.checkpoints_dir.lock() {
+            *guard = path;
+        }
+    }
+
+    pub fn checkpoints_dir(&self) -> PathBuf {
+        self.checkpoints_dir
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| crate::checkpoints_dir())
     }
 
     pub fn runtime_manifest(&self) -> Option<PathBuf> {
@@ -402,7 +498,7 @@ impl WorkerSupervisor {
 
         let payload_file_str = payload_file.to_string_lossy().to_string();
 
-        let mut cmd = Command::new(self.resolve_python());
+        let mut cmd = crate::new_command(self.resolve_python());
         cmd.current_dir(&project_dir);
         let db_path_str = self.db_path.to_string_lossy().to_string();
         cmd.args(&[
@@ -420,6 +516,27 @@ impl WorkerSupervisor {
         cmd.env("PYTHONNOUSERSITE", "1");
         cmd.env("LLMMAKER_DATA_DIR", &self.data_dir);
         cmd.env("LLMMAKER_DB_PATH", &self.db_path);
+        cmd.env("LLMMAKER_INSTALL_DIR", crate::install_root());
+        cmd.env("LLMMAKER_CHECKPOINTS_DIR", self.checkpoints_dir());
+        // Keep every Python/ML cache off the system drive and beside the app.
+        let cache_root = self.data_dir.join("cache");
+        let tmp_root = cache_root.join("tmp");
+        let _ = std::fs::create_dir_all(&tmp_root);
+        for (key, value) in [
+            ("TMP", tmp_root.clone()),
+            ("TEMP", tmp_root.clone()),
+            ("TMPDIR", tmp_root.clone()),
+            ("HF_HOME", cache_root.join("huggingface")),
+            ("TORCH_HOME", cache_root.join("torch")),
+            ("PIP_CACHE_DIR", cache_root.join("pip")),
+            ("TORCHINDUCTOR_CACHE_DIR", cache_root.join("torchinductor")),
+            ("TRITON_CACHE_DIR", cache_root.join("triton")),
+            ("XDG_CACHE_HOME", cache_root.clone()),
+            ("MPLCONFIGDIR", cache_root.join("matplotlib")),
+        ] {
+            let _ = std::fs::create_dir_all(&value);
+            cmd.env(key, value);
+        }
         if let Some(ref manifest) = self.runtime_manifest {
             cmd.env("LLMMAKER_RUNTIME_MANIFEST", manifest);
         }
