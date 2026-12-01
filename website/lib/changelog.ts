@@ -232,7 +232,7 @@ export const releaseChanges: ChangeEntry[] = [
     summary:
       "The notification test now runs through the same bundled interpreter and import root as training, so a fresh PC no longer fails with 'No module named src'. Windows setup finds the venv interpreter under Scripts/python.exe. Uploaded datasets take precedence over built-in ids, which fixes Alpaca SFT runs that were mistaken for the missing alpaca_ro preset. Top-level Alpaca .json arrays are parsed as instruction data with prompt masking instead of raw pretraining text, and dataset scans stay inside the managed data root so pre-0.1.1 folders no longer appear in the picker.",
     kind: "Fix",
-    sha: "0.1.2",
+    sha: "3096264",
   },
   {
     date: "2026-12-01",
