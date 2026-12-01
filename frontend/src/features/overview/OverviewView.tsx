@@ -115,7 +115,7 @@ export const OverviewView: React.FC = () => {
     }
   };
 
-  const effectiveState = currentState !== "IDLE" ? currentState : status?.state || "IDLE";
+  const effectiveState = status?.state || currentState || "IDLE";
   const isRunning = effectiveState === "RUNNING";
   const isPaused = effectiveState === "PAUSED";
   const isActive = isRunning || isPaused;
@@ -322,6 +322,26 @@ export const OverviewView: React.FC = () => {
       </section>
 
       {/* Action feedback */}
+      {!isRunning &&
+        !isPaused &&
+        status?.last_run &&
+        (status.last_run.status === "FAILED" || status.last_run.status === "STOPPED") && (
+          <InlineAlert
+            tone={status.last_run.status === "FAILED" ? "error" : "warning"}
+            title={
+              status.last_run.status === "FAILED"
+                ? `Last run failed — ${status.last_run.id}`
+                : `Last run stopped — ${status.last_run.id}`
+            }
+            message={
+              status.last_run.error_message ||
+              (status.last_run.status === "FAILED"
+                ? "The worker reported a failure without a message. Open Logs for the traceback."
+                : "The run ended before reaching its target. Resume from the latest checkpoint if available.")
+            }
+          />
+        )}
+
       {statusError && !status && (
         <InlineAlert
           tone="warning"

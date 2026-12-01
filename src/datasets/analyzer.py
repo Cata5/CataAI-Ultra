@@ -201,6 +201,8 @@ class DatasetAnalyzer:
             "token_count": num_tokens,
             "word_count": len(words),
             "char_count": len(text),
+            "character_count": len(text),
+            "compression_ratio": round(len(text) / max(1, num_tokens), 2),
             "tokens_per_word": round(num_tokens / num_words, 2),
             "tokens_per_char": round(num_tokens / num_chars, 3),
             "tokens": tokens_info,

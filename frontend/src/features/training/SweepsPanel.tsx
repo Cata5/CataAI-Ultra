@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, isTauri } from "@/services/api";
+import { api } from "@/services/api";
 import { FlaskConical, Play, RefreshCw, Square, Trash2 } from "lucide-react";
 
 const AXES = [
@@ -10,22 +10,29 @@ const AXES = [
   "dropout", "seq_len", "optimizer", "scheduler",
 ];
 
+type BestTrial = { index: number; val_loss?: number | null };
 type Sweep = {
   id: string;
   name?: string;
   status?: string;
-  best_trial?: { index: number; val_loss: number } | null;
+  /** Older Python stores persisted just the winning trial index. */
+  best_trial?: BestTrial | number | null;
   active_trial?: number | null;
-  trials?: Array<{ index: number; status: string; val_loss?: number | null; params?: Record<string, unknown> }>;
+  trials?: Array<{ index: number; status: string; val_loss?: number | null; params?: Record<string, unknown>; error?: string | null }>;
+};
+
+const bestTrial = (sweep: Sweep): BestTrial | null => {
+  if (typeof sweep.best_trial === "number") return { index: sweep.best_trial };
+  return sweep.best_trial ?? null;
 };
 
 export function SweepsPanel() {
-  const offline = isTauri();
   const [sweeps, setSweeps] = useState<Sweep[]>([]);
   const [networks, setNetworks] = useState<Array<{ id: string; name?: string }>>([]);
   const [datasets, setDatasets] = useState<Array<{ id: string; name?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
     networkId: "",
@@ -36,7 +43,6 @@ export function SweepsPanel() {
   });
 
   const refresh = useCallback(async () => {
-    if (offline) return;
     try {
       const [nextSweeps, nextNetworks, nextDatasets] = await Promise.all([
         api.listSweeps(),
@@ -50,14 +56,13 @@ export function SweepsPanel() {
     } catch (e: any) {
       setError(e?.message || "Could not load sweeps");
     }
-  }, [offline]);
+  }, []);
 
   useEffect(() => {
     refresh();
-    if (offline) return;
-    const timer = window.setInterval(refresh, 5000);
+    const timer = window.setInterval(refresh, 3000);
     return () => window.clearInterval(timer);
-  }, [refresh, offline]);
+  }, [refresh]);
 
   const createSweep = async () => {
     const values = form.values.split(",").map((value) => value.trim()).filter(Boolean);
@@ -69,7 +74,13 @@ export function SweepsPanel() {
       setError("Add at least one axis value.");
       return;
     }
+    const totalSteps = Number(form.totalSteps);
+    if (!Number.isFinite(totalSteps) || totalSteps < 1) {
+      setError("Total steps must be at least 1.");
+      return;
+    }
     setLoading(true);
+    setError(null);
     try {
       const parsed = values.map((value) => {
         const number = Number(value);
@@ -80,7 +91,7 @@ export function SweepsPanel() {
         base_payload: {
           network_id: form.networkId,
           dataset_id: form.datasetId,
-          total_steps: Number(form.totalSteps),
+          total_steps: totalSteps,
         },
         axes: { [form.axis]: parsed },
       });
@@ -94,12 +105,17 @@ export function SweepsPanel() {
   };
 
   const runAction = async (id: string, action: "start" | "stop" | "delete") => {
-    if (action === "delete" && !window.confirm("Delete this sweep and its trial history?")) return;
+    if (action === "delete" && deleteTarget !== id) {
+      setDeleteTarget(id);
+      return;
+    }
     setLoading(true);
+    setError(null);
     try {
       if (action === "start") await api.startSweep(id);
       else if (action === "stop") await api.stopSweep(id);
       else await api.deleteSweep(id);
+      setDeleteTarget(null);
       await refresh();
     } catch (e: any) {
       setError(e?.message || "Sweep action failed");
@@ -107,14 +123,6 @@ export function SweepsPanel() {
       setLoading(false);
     }
   };
-
-  if (offline) {
-    return (
-      <div className="panel p-3 bg-[#202020] border-[#333333] text-[10px] text-[#A3A3A3]">
-        Hyperparameter sweeps need the local Python dashboard (port 8081). The desktop shell does not start it yet.
-      </div>
-    );
-  }
 
   return (
     <div className="panel p-3 bg-[#202020] border-[#333333] space-y-2">
@@ -156,14 +164,17 @@ export function SweepsPanel() {
         <div className="text-[10px] text-[#737373]">No sweeps yet.</div>
       ) : (
         <div className="space-y-1.5">
-          {sweeps.map((sweep) => (
+          {sweeps.map((sweep) => {
+            const best = bestTrial(sweep);
+            const active = typeof sweep.status === "string" && ["running", "queued", "waiting"].includes(sweep.status);
+            return (
             <div key={sweep.id} className="rounded border border-[#333333] bg-[#262626] p-2 space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-[#F2F2F2]">{sweep.name || sweep.id}</span>
                   <span className="text-[10px] text-[#A3A3A3]">{sweep.status || "unknown"}</span>
-                  {typeof sweep.best_trial?.val_loss === "number" && (
-                    <span className="text-[10px] text-[#4ade80]">best trial {sweep.best_trial.index}: {sweep.best_trial.val_loss.toFixed(4)}</span>
+                  {best && typeof best.val_loss === "number" && (
+                    <span className="text-[10px] text-[#4ade80]">best trial {best.index}: {best.val_loss.toFixed(4)}</span>
                   )}
                 </div>
                 <div className="flex items-center gap-1">
@@ -172,28 +183,45 @@ export function SweepsPanel() {
                       <Play className="w-3 h-3" /> Start
                     </button>
                   )}
-                  {(sweep.status === "running" || sweep.status === "queued") && (
+                  {active && (
                     <button type="button" className="btn btn-ghost btn-xs" onClick={() => runAction(sweep.id, "stop")}>
                       <Square className="w-3 h-3" /> Stop
                     </button>
                   )}
-                  {sweep.status !== "running" && (
+                  {!active && (
                     <button type="button" className="btn btn-ghost btn-xs" onClick={() => runAction(sweep.id, "delete")}>
                       <Trash2 className="w-3 h-3" /> Delete
                     </button>
                   )}
                 </div>
               </div>
+              {deleteTarget === sweep.id && (
+                <div className="flex items-center gap-2 rounded bg-[#2a1f1f] border border-[#5a3333] p-1.5 text-[10px] text-[#fca5a5]">
+                  Delete this sweep and its trial history?
+                  <button type="button" className="btn btn-ghost btn-xs" disabled={loading} onClick={() => runAction(sweep.id, "delete")}>Delete</button>
+                  <button type="button" className="btn btn-ghost btn-xs" onClick={() => setDeleteTarget(null)}>Cancel</button>
+                </div>
+              )}
+              {(sweep.trials || []).filter((trial) => trial.error).slice(-1).map((trial) => (
+                <div key={`error-${trial.index}`} className="text-[9px] text-[#fca5a5]">
+                  Trial #{trial.index}: {trial.error}
+                </div>
+              ))}
               <div className="flex flex-wrap gap-1">
                 {(sweep.trials || []).map((trial) => (
-                  <span key={trial.index} className="rounded bg-[#202020] border border-[#333333] px-1.5 py-0.5 text-[9px] text-[#A3A3A3]">
+                  <span
+                    key={trial.index}
+                    title={trial.error || undefined}
+                    className={`rounded bg-[#202020] border border-[#333333] px-1.5 py-0.5 text-[9px] text-[#A3A3A3] ${trial.error ? "border-[#5a3333] text-[#fca5a5]" : ""}`}
+                  >
                     #{trial.index} {trial.status}
                     {typeof trial.val_loss === "number" ? ` · ${trial.val_loss.toFixed(4)}` : ""}
                   </span>
                 ))}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

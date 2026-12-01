@@ -658,9 +658,12 @@ class CheckpointManager:
         metrics_history: Optional[List[Dict[str, Any]]] = None,
         output_base_dir: Optional[Union[str, Path]] = None,
         workspace_id: str = "default",
+        checkpoint_path: Optional[Union[str, Path]] = None,
     ) -> Dict[str, Any]:
         """
-        Saves model weights locally under a custom name or {model_id} name:
+        Saves model weights locally under a custom name or {model_id} name.
+        When checkpoint_path is given, that checkpoint file is the only weight source.
+        Otherwise weights come from best_model.pt, the active model, or the newest checkpoint:
         1. {name}_full.pt: Complete weights with optimizer/scheduler/RNG states for resuming training.
         2. {name}_stripped.pt: Stripped compact weights for inference (no optimizer moments, minimal size).
         3. High-resolution validation loss & training dynamics charts in the model folder.
@@ -677,7 +680,12 @@ class CheckpointManager:
         payload_to_use: Dict[str, Any] = {}
         best_chk_path = self.checkpoint_dir / "best_model.pt"
 
-        if save_mode == "best" and best_chk_path.exists():
+        if checkpoint_path is not None:
+            payload_to_use = safe_torch_load(Path(checkpoint_path), map_location="cpu")
+            if payload_to_use.get("model_id"):
+                model_id = str(payload_to_use["model_id"])
+            logger.info("Loaded %s for local package '%s'", checkpoint_path, target_name)
+        elif save_mode == "best" and best_chk_path.exists():
             try:
                 payload_to_use = safe_torch_load(best_chk_path, map_location="cpu")
                 logger.info("Loaded best_model.pt for local package '%s'", target_name)

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import {
   Search,
@@ -27,7 +27,6 @@ import { api } from "@/services/api";
 
 const TITLES: Record<string, { section: string; title: string }> = {
   "/": { section: "Workspace", title: "Overview" },
-  "/projects": { section: "Workspace", title: "Projects" },
   "/models": { section: "Workspace", title: "Models" },
   "/studio": { section: "Development", title: "Network Studio" },
   "/datasets": { section: "Development", title: "Datasets" },
@@ -36,6 +35,7 @@ const TITLES: Record<string, { section: string; title: string }> = {
   "/runs": { section: "Management", title: "Experiments" },
   "/checkpoints": { section: "Management", title: "Checkpoints" },
   "/analytics": { section: "Management", title: "Analytics" },
+  "/logs": { section: "Management", title: "Logs" },
   "/hardware": { section: "System", title: "Hardware Telemetry" },
   "/settings": { section: "System", title: "Settings" },
 };
@@ -54,10 +54,82 @@ export const Topbar: React.FC = () => {
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [workspaceToDelete, setWorkspaceToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isDeletingWs, setIsDeletingWs] = useState(false);
+  const [persistedAlerts, setPersistedAlerts] = useState<any[]>([]);
+  const alertsRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   const { isConnected, currentState, recentAlerts } = useWebSocket();
   const { status } = useSystemStatus(4000);
   const { telemetry } = useHardwareTelemetry(3000);
+
+  // The WebSocket only keeps alerts received while this page is open. Hydrate
+  // the bell from SQLite so it agrees with Settings (which reads /api/alerts).
+  useEffect(() => {
+    let active = true;
+    const loadAlerts = () => {
+      api
+        .getAlerts(undefined, 50)
+        .then((alerts) => {
+          if (active && Array.isArray(alerts)) setPersistedAlerts(alerts);
+        })
+        .catch(() => {});
+    };
+    loadAlerts();
+    const timer = window.setInterval(loadAlerts, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setIsCommandOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!showAlertsDropdown && !showWorkspaceDropdown) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (showAlertsDropdown && !alertsRef.current?.contains(target)) {
+        setShowAlertsDropdown(false);
+      }
+      if (showWorkspaceDropdown && !workspaceRef.current?.contains(target)) {
+        setShowWorkspaceDropdown(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowAlertsDropdown(false);
+        setShowWorkspaceDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showAlertsDropdown, showWorkspaceDropdown]);
+
+  const mergedAlerts = React.useMemo(() => {
+    const seen = new Set<string>();
+    return [...recentAlerts, ...persistedAlerts].filter((alert) => {
+      const key =
+        alert.id !== undefined && alert.id !== null
+          ? `id:${alert.id}`
+          : `msg:${alert.timestamp ?? alert.created_at ?? ""}:${alert.message ?? ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [recentAlerts, persistedAlerts]);
 
   useEffect(() => {
     const saved = localStorage.getItem("llm_maker_theme") as "dark" | "light" | null;
@@ -138,7 +210,7 @@ export const Topbar: React.FC = () => {
   };
 
   const navMeta = TITLES[pathname] || { section: "Workspace", title: "Overview" };
-  const effectiveState = currentState !== "IDLE" ? currentState : status?.state || "IDLE";
+  const effectiveState = status?.state || currentState || "IDLE";
 
   return (
     <>
@@ -181,12 +253,20 @@ export const Topbar: React.FC = () => {
             <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1B1B1B] border border-[#333333] text-xs font-mono">
               <Cpu className="w-3.5 h-3.5 text-[#A3A3A3]" />
               <span className="text-[#F2F2F2] font-mono-num font-medium">
-                {telemetry.gpu_utilization_pct ?? telemetry.gpu_util_percent ?? 0}%
+                {telemetry.gpu_utilization_pct != null || telemetry.gpu_util_percent != null
+                  ? `${Math.round(telemetry.gpu_utilization_pct ?? telemetry.gpu_util_percent ?? 0)}%`
+                  : telemetry.cuda_available === false
+                  ? `CPU${telemetry.cpu_threads ? ` · ${telemetry.cpu_threads}T` : ""}`
+                  : "—"}
               </span>
-              <span className="text-[#404040]">|</span>
-              <span className="text-[#A3A3A3] font-mono-num">
-                {Math.round(telemetry.memory_used_mb ?? telemetry.used_vram_mb ?? 0)} MB
-              </span>
+              {telemetry.total_vram_mb != null && (
+                <>
+                  <span className="text-[#404040]">|</span>
+                  <span className="text-[#A3A3A3] font-mono-num">
+                    {Math.round(telemetry.used_vram_mb ?? 0)} MB
+                  </span>
+                </>
+              )}
             </div>
           )}
 
@@ -210,31 +290,42 @@ export const Topbar: React.FC = () => {
           </div>
 
           {/* Alerts Bell */}
-          <div className="relative">
+          <div className="relative" ref={alertsRef}>
             <button
-              onClick={() => setShowAlertsDropdown(!showAlertsDropdown)}
+              type="button"
+              onClick={() => {
+                setShowAlertsDropdown((open) => !open);
+                setShowWorkspaceDropdown(false);
+              }}
               className="p-1 rounded bg-[#1B1B1B] border border-[#333333] hover:border-[#404040] text-[#A3A3A3] hover:text-[#F2F2F2] transition-colors relative"
               title="Recent Alerts"
+              aria-label={`Recent alerts (${mergedAlerts.length})`}
+              aria-expanded={showAlertsDropdown}
+              aria-haspopup="dialog"
             >
               <Bell className="w-3.5 h-3.5" />
-              {recentAlerts.length > 0 && (
+              {mergedAlerts.length > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#facc15]" />
               )}
             </button>
 
             {showAlertsDropdown && (
-              <div className="absolute right-0 mt-1.5 w-72 bg-[#202020] border border-[#333333] rounded shadow-lg p-2.5 z-50">
+              <div
+                role="dialog"
+                aria-label="Recent alerts"
+                className="absolute right-0 mt-1.5 w-72 bg-[#202020] border border-[#333333] rounded shadow-lg p-2.5 z-50"
+              >
                 <div className="flex justify-between items-center pb-1.5 border-b border-[#262626] text-xs font-mono">
                   <span className="font-medium text-[#F2F2F2]">ALERTS</span>
-                  <span className="text-[#737373] text-[10px]">{recentAlerts.length} events</span>
+                  <span className="text-[#737373] text-[10px]">{mergedAlerts.length} events</span>
                 </div>
                 <div className="max-h-56 overflow-y-auto space-y-1 mt-1.5">
-                  {recentAlerts.length === 0 ? (
+                  {mergedAlerts.length === 0 ? (
                     <div className="p-2 text-center text-xs text-[#737373]">
                       No system alerts.
                     </div>
                   ) : (
-                    recentAlerts.slice(0, 8).map((alert, idx) => (
+                    mergedAlerts.slice(0, 8).map((alert, idx) => (
                       <div
                         key={idx}
                         className="p-1.5 rounded bg-[#1B1B1B] border border-[#262626] text-[11px] font-mono flex flex-col gap-0.5"
@@ -267,9 +358,12 @@ export const Topbar: React.FC = () => {
           </div>
 
           {/* Workspace Switcher */}
-          <div className="relative hidden md:block">
+          <div className="relative hidden md:block" ref={workspaceRef}>
             <button
-              onClick={() => setShowWorkspaceDropdown(!showWorkspaceDropdown)}
+              onClick={() => {
+                setShowWorkspaceDropdown((open) => !open);
+                setShowAlertsDropdown(false);
+              }}
               className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1B1B1B] border border-[#333333] hover:border-[#404040] text-[#A3A3A3] text-xs transition-colors"
               title="Active Workspace"
             >
@@ -359,15 +453,21 @@ export const Topbar: React.FC = () => {
       {/* Create Workspace Modal */}
       {showCreateWsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm font-mono text-xs">
-          <div className="bg-[#202020] border border-[#333333] rounded-lg w-full max-w-sm p-4 shadow-xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-workspace-title"
+            className="bg-[#202020] border border-[#333333] rounded-lg w-full max-w-sm p-4 shadow-xl"
+          >
             <div className="flex items-center justify-between pb-2 mb-3 border-b border-[#262626]">
-              <div className="flex items-center gap-1.5 font-semibold text-[#F2F2F2] uppercase">
+              <div id="create-workspace-title" className="flex items-center gap-1.5 font-semibold text-[#F2F2F2] uppercase">
                 <Briefcase className="w-4 h-4 text-[#A3A3A3]" />
                 <span>Create Isolated Workspace</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCreateWsModal(false)}
+                aria-label="Close create workspace dialog"
                 className="text-[#737373] hover:text-[#F2F2F2]"
               >
                 <X className="w-4 h-4" />
@@ -376,10 +476,11 @@ export const Topbar: React.FC = () => {
 
             <form onSubmit={handleCreateWorkspace} className="space-y-3">
               <div>
-                <label className="text-[10px] text-[#737373] uppercase font-medium block mb-1">
+                <label htmlFor="new-workspace-name" className="text-[10px] text-[#737373] uppercase font-medium block mb-1">
                   Workspace Name
                 </label>
                 <input
+                  id="new-workspace-name"
                   type="text"
                   required
                   autoFocus

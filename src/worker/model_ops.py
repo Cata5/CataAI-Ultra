@@ -55,6 +55,124 @@ def _resolve_config(info: Dict[str, Any]) -> Dict[str, Any]:
     return config
 
 
+def save_checkpoint_package(checkpoint: str, name: str | None = None) -> Dict[str, Any]:
+    """Package one checkpoint file as a saved model in models/{name}/.
+
+    Refuses to write into a folder that already holds files, so an existing
+    saved model is never overwritten.
+    """
+    source = Path(checkpoint)
+    if source.suffix != ".pt" or not source.is_file():
+        raise FileNotFoundError(f"Checkpoint file not found: {checkpoint}")
+    safe_name = _safe_model_id(name or source.stem)
+    folder = models_dir() / safe_name
+    if folder.is_dir() and any(folder.iterdir()):
+        raise FileExistsError(f"A saved model named '{safe_name}' already exists")
+
+    from ..checkpoints.manager import CheckpointManager
+
+    manager = CheckpointManager(checkpoint_dir=source.parent)
+    package = manager.save_local_model_package(
+        custom_name=safe_name,
+        save_mode="best",
+        checkpoint_path=source,
+    )
+    return {"success": True, "package": package}
+
+
+def _checkpoint_source_dirs(db: Any) -> list[Path]:
+    """Active workspace checkpoint dir first, then the shared checkpoints dir."""
+    from ..utils.paths import checkpoints_dir, workspaces_dir
+
+    dirs: list[Path] = []
+    workspace_id = "default"
+    if db is not None:
+        try:
+            workspace = db.get_active_workspace() or {}
+            workspace_id = str(workspace.get("id") or "default")
+        except Exception:
+            workspace_id = "default"
+    if workspace_id and workspace_id != "default":
+        dirs.append(workspaces_dir() / workspace_id / "checkpoints")
+    dirs.append(checkpoints_dir())
+    unique: list[Path] = []
+    for directory in dirs:
+        if directory not in unique:
+            unique.append(directory)
+    return unique
+
+
+def _pick_checkpoint(mode: str, dirs: list[Path]) -> Path:
+    """Resolves the checkpoint requested by save mode ('best' or 'current')."""
+    existing = [directory for directory in dirs if directory.is_dir()]
+    if mode == "best":
+        for directory in existing:
+            candidate = directory / "best_model.pt"
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return candidate
+        raise FileNotFoundError(
+            "No best checkpoint found yet. Run a training session so best_model.pt is written."
+        )
+
+    current: list[Path] = []
+    for directory in existing:
+        for candidate in directory.glob("*.pt"):
+            if candidate.name.startswith(".tmp") or candidate.name == "best_model.pt":
+                continue
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                current.append(candidate)
+    if current:
+        return max(current, key=lambda path: (path.stat().st_mtime, path.name))
+    # Only a best checkpoint exists so far: it is still the latest saved state.
+    for directory in existing:
+        candidate = directory / "best_model.pt"
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    raise FileNotFoundError(
+        "No checkpoint found yet. Run a training session or save a checkpoint first."
+    )
+
+
+def save_model_package(
+    model_id: str = "rocanon_48m",
+    name: str | None = None,
+    mode: str = "best",
+    db: Any = None,
+) -> Dict[str, Any]:
+    """Packages the requested trained weights into models/{name}/ for the desktop app.
+
+    The desktop shell cannot hold the live worker model, so 'current' packages the
+    newest checkpoint written by training (best_model.pt is the fallback).
+    """
+    from ..checkpoints.manager import CheckpointManager
+
+    if mode not in ("best", "current"):
+        raise ValueError(f"Unsupported save mode: {mode}")
+
+    if db is None:
+        from ..db.database import StudioDatabase
+
+        db = StudioDatabase()
+    workspace_id = "default"
+    try:
+        workspace = db.get_active_workspace() or {}
+        workspace_id = str(workspace.get("id") or "default")
+    except Exception:
+        workspace_id = "default"
+
+    source = _pick_checkpoint(mode, _checkpoint_source_dirs(db))
+    safe_name = _safe_model_id(name or model_id)
+    manager = CheckpointManager(checkpoint_dir=source.parent, db=db)
+    package = manager.save_local_model_package(
+        model_id=model_id,
+        custom_name=safe_name,
+        save_mode=mode,
+        checkpoint_path=source,
+        workspace_id=workspace_id,
+    )
+    return {"success": True, "package": package}
+
+
 def list_saved_models() -> Dict[str, Any]:
     """List saved packages in the same shape as GET /api/models."""
     items = []
@@ -129,6 +247,13 @@ def main() -> None:
     export.add_argument("--quant", default="Q8_0")
     export.add_argument("--arch", default="auto")
     export.add_argument("--tokenizer", default=None)
+    save_model = sub.add_parser("save-model")
+    save_model.add_argument("--model-id", default="rocanon_48m")
+    save_model.add_argument("--name", default=None)
+    save_model.add_argument("--mode", choices=["best", "current"], default="best")
+    save_ckpt = sub.add_parser("save-checkpoint")
+    save_ckpt.add_argument("--checkpoint", required=True)
+    save_ckpt.add_argument("--name", default=None)
     args = parser.parse_args()
 
     try:
@@ -141,6 +266,14 @@ def main() -> None:
                 arch=args.arch,
                 tokenizer_dir=args.tokenizer,
             )
+        elif args.command == "save-model":
+            result = save_model_package(
+                model_id=args.model_id,
+                name=args.name,
+                mode=args.mode,
+            )
+        elif args.command == "save-checkpoint":
+            result = save_checkpoint_package(args.checkpoint, name=args.name)
         else:
             result = {"error": f"Unknown command: {args.command}"}
     except Exception as exc:

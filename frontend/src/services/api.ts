@@ -289,14 +289,20 @@ export const api = {
         .map((r) => ({ id: r.id, error: r.error })),
     };
   },
-  saveLocalModel: async (data: { model_id?: string; custom_name?: string; save_mode?: "best" | "current" }): Promise<any> => {
+  saveCheckpointModel: async (checkpointPath: string, name?: string): Promise<{ success: boolean; package: any }> => {
+    const inv = await getTauriInvoke();
+    if (!inv) {
+      throw new Error("Saving a checkpoint as a model requires the desktop app.");
+    }
+    return await inv("save_checkpoint_model", { checkpointPath, name });
+  },
+
+  saveLocalModel: async (data: { model_id?: string; custom_name?: string; save_mode?: "best" | "current" }): Promise<{ success: boolean; package: any }> => {
     const inv = await getTauriInvoke();
     if (inv) {
-      try {
-        return await inv("save_local_model", { data });
-      } catch (e) {
-        console.warn("Tauri save_local_model fallback:", e);
-      }
+      // Desktop failures must surface: falling back to the dashboard URL would
+      // hide the real error behind a connection failure.
+      return await inv("save_local_model", { data });
     }
     return request<{ success: boolean; package: any }>("/api/models/save-local", {
       method: "POST",
@@ -1133,9 +1139,13 @@ export const api = {
   },
   // Hyperparameter sweeps
   listSweeps: async (): Promise<any[]> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("list_sweeps");
     return request<any[]>("/api/sweeps");
   },
   getSweep: async (id: string): Promise<any> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_sweep", { id });
     return request<any>(`/api/sweeps/${encodeURIComponent(id)}`);
   },
   createSweep: async (payload: {
@@ -1146,22 +1156,30 @@ export const api = {
     early_stop?: boolean;
     early_stop_ratio?: number;
   }): Promise<any> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("create_sweep", { payload });
     return request<any>("/api/sweeps", {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
   startSweep: async (id: string): Promise<any> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("start_sweep", { id });
     return request<any>(`/api/sweeps/${encodeURIComponent(id)}/start`, {
       method: "POST",
     });
   },
   stopSweep: async (id: string): Promise<any> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("stop_sweep", { id });
     return request<any>(`/api/sweeps/${encodeURIComponent(id)}/stop`, {
       method: "POST",
     });
   },
   deleteSweep: async (id: string): Promise<any> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("delete_sweep", { id });
     return request<any>(`/api/sweeps/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });

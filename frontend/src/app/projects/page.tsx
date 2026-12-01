@@ -1,7 +1,5 @@
-"use client";
-
-import { RunsView } from "@/features/runs/RunsView";
+import { redirect } from "next/navigation";
 
 export default function ProjectsPage() {
-  return <RunsView initialTab="projects" />;
+  redirect("/runs");
 }

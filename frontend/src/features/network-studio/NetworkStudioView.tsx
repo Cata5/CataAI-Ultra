@@ -543,6 +543,7 @@ export const NetworkStudioView: React.FC = () => {
   }>({ valid: true, issues: [], warnings: [] });
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoModalLayer, setInfoModalLayer] = useState<string | null>(null);
   const [confirmDeleteNet, setConfirmDeleteNet] = useState<boolean>(false);
   const [showBlueprintGuide, setShowBlueprintGuide] = useState<boolean>(true);
@@ -550,6 +551,17 @@ export const NetworkStudioView: React.FC = () => {
   const [foundationPresets, setFoundationPresets] = useState<any[]>([]);
   const [customHfRepo, setCustomHfRepo] = useState<string>("");
   const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [cloneDialogName, setCloneDialogName] = useState<string | null>(null);
+  const [remoteCodePrompt, setRemoteCodePrompt] = useState<{
+    repoId: string;
+    modelName?: string;
+    task?: string;
+  } | null>(null);
+
+  const reportStudioError = useCallback((message: string) => {
+    setErrorMessage(message);
+    window.setTimeout(() => setErrorMessage((current) => (current === message ? null : current)), 7000);
+  }, []);
 
   // Computes which layers exist in the current canvas graph to provide shadow guidance
   const blueprintStatus = useMemo(() => {
@@ -603,26 +615,26 @@ export const NetworkStudioView: React.FC = () => {
     api.getFoundationPresets().then(setFoundationPresets).catch(console.error);
   }, [fetchAllNetworks]);
 
-  const handleImportFoundationModel = async (repoId: string, modelName?: string, task?: string) => {
+  const handleImportFoundationModel = async (
+    repoId: string,
+    modelName?: string,
+    task?: string,
+    allowRemoteCode = false,
+  ) => {
     setIsImporting(true);
     try {
       let res: any;
       try {
-        res = await api.importFoundationModel(repoId, modelName, task, false);
+        res = await api.importFoundationModel(repoId, modelName, task, allowRemoteCode);
       } catch (firstError: any) {
         const message = String(firstError?.message || firstError);
-        if (!/trust_remote_code|remote code|custom code/i.test(message)) {
-          throw firstError;
+        if (!allowRemoteCode && /trust_remote_code|remote code|custom code/i.test(message)) {
+          // Ask in an in-app dialog; the native confirm() is unavailable in the
+          // embedded webview and blocked by some browsers.
+          setRemoteCodePrompt({ repoId, modelName, task });
+          return;
         }
-        const confirmed = window.confirm(
-          `This repository ships custom Python that will run with LLM Maker's privileges.\n\n` +
-            `Only continue if you trust the publisher and have reviewed the code.\n\n` +
-            `Import ${repoId} with remote code enabled?`,
-        );
-        if (!confirmed) {
-          throw new Error("Import cancelled: remote code was not approved.");
-        }
-        res = await api.importFoundationModel(repoId, modelName, task, true);
+        throw firstError;
       }
       setStatusMessage(`Imported ${res.model?.name || repoId}!`);
       await fetchAllNetworks();
@@ -633,7 +645,7 @@ export const NetworkStudioView: React.FC = () => {
       setCustomHfRepo("");
       setTimeout(() => setStatusMessage(null), 3500);
     } catch (e: any) {
-      alert(`Import failed: ${e.message}`);
+      reportStudioError(`Import failed: ${e.message}`);
     } finally {
       setIsImporting(false);
     }
@@ -1379,25 +1391,33 @@ export const NetworkStudioView: React.FC = () => {
       await fetchAllNetworks();
       setTimeout(() => setStatusMessage(null), 4000);
     } catch (e: any) {
-      alert(`Save error: ${e.message}`);
+      reportStudioError(`Save error: ${e.message}`);
     } finally {
       setIsSaving(false);
     }
   };
 
+  const openCloneDialog = () => {
+    setCloneDialogName(`Clone of ${globalConfig.name}`);
+  };
+
   const handleCloneNetwork = async () => {
-    const newName = prompt(`Enter a new name for the cloned model:`, `Clone of ${globalConfig.name}`);
-    if (!newName) return;
+    const newName = (cloneDialogName || "").trim();
+    if (!newName) {
+      reportStudioError("Enter a name for the cloned network.");
+      return;
+    }
     const cleanId = newName.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 48);
     const newId = `${cleanId}_${Date.now().toString().slice(-4)}`;
     try {
       await api.cloneNetwork(globalConfig.id, newId, newName);
       setGlobalConfig((prev) => ({ ...prev, id: newId, name: newName }));
       await fetchAllNetworks();
+      setCloneDialogName(null);
       setStatusMessage(`Architecture cloned as '${newName}'!`);
       setTimeout(() => setStatusMessage(null), 4000);
     } catch (e: any) {
-      alert(`Clone error: ${e.message}`);
+      reportStudioError(`Clone error: ${e.message}`);
     }
   };
 
@@ -1409,7 +1429,7 @@ export const NetworkStudioView: React.FC = () => {
       await fetchAllNetworks();
       handleLoadNetwork("rocanon_48m");
     } catch (e: any) {
-      alert(`Delete error: ${e.message}`);
+      reportStudioError(`Delete error: ${e.message}`);
     }
   };
 
@@ -1524,6 +1544,15 @@ export const NetworkStudioView: React.FC = () => {
               {statusMessage && (
                 <span className="px-2 py-0.5 rounded bg-[#262626] border border-[#333333] font-mono text-xs text-[#F2F2F2]">
                   {statusMessage}
+                </span>
+              )}
+              {errorMessage && (
+                <span
+                  role="alert"
+                  className="px-2 py-0.5 rounded bg-rose-950/40 border border-rose-800/70 font-mono text-xs text-rose-200 max-w-xl truncate"
+                  title={errorMessage}
+                >
+                  {errorMessage}
                 </span>
               )}
             </div>
@@ -1777,7 +1806,7 @@ export const NetworkStudioView: React.FC = () => {
           globalConfig={globalConfig}
           onUpdateGlobalConfig={handleUpdateGlobalConfig}
           onSaveNetwork={handleSaveNetwork}
-          onCloneNetwork={handleCloneNetwork}
+          onCloneNetwork={openCloneDialog}
           onLoadTemplate={handleLoadNetwork}
           onNewScratch={handleCreateScratch}
           onDeleteNetwork={() => setConfirmDeleteNet(true)}
@@ -1987,6 +2016,94 @@ export const NetworkStudioView: React.FC = () => {
                   {isImporting ? "Inspecting..." : "Import Repo"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clone Network Dialog */}
+      {cloneDialogName !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="clone-network-title"
+            className="bg-[#1B1B1B] border border-[#333333] rounded-lg max-w-md w-full p-4 space-y-3 shadow-xl"
+          >
+            <h2 id="clone-network-title" className="text-xs font-semibold uppercase tracking-wider text-[#F2F2F2]">
+              Clone architecture
+            </h2>
+            <label htmlFor="clone-network-name" className="text-[10px] uppercase text-[#A3A3A3] block">
+              New network name
+            </label>
+            <input
+              id="clone-network-name"
+              autoFocus
+              value={cloneDialogName}
+              onChange={(event) => setCloneDialogName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setCloneDialogName(null);
+                if (event.key === "Enter") void handleCloneNetwork();
+              }}
+              className="input w-full text-xs"
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCloneDialogName(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!cloneDialogName.trim()}
+                onClick={() => void handleCloneNetwork()}
+              >
+                Clone
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remote-code approval dialog (replaces blocked window.confirm) */}
+      {remoteCodePrompt && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="remote-code-title"
+            className="bg-[#1B1B1B] border border-amber-700/70 rounded-lg max-w-lg w-full p-4 space-y-3 shadow-xl"
+          >
+            <div className="flex items-center gap-2 text-amber-300">
+              <AlertTriangle className="w-4 h-4" />
+              <h2 id="remote-code-title" className="text-xs font-semibold uppercase tracking-wider">
+                Remote code requires approval
+              </h2>
+            </div>
+            <p className="text-[11px] text-[#D4D4D4] leading-relaxed">
+              <span className="font-mono text-[#F2F2F2]">{remoteCodePrompt.repoId}</span> ships custom Python
+              that will run with LLM Maker&apos;s privileges. Only continue if you trust the publisher and
+              have reviewed the code.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRemoteCodePrompt(null)}>
+                Cancel import
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const pending = remoteCodePrompt;
+                  setRemoteCodePrompt(null);
+                  void handleImportFoundationModel(
+                    pending.repoId,
+                    pending.modelName,
+                    pending.task,
+                    true,
+                  );
+                }}
+              >
+                Import with remote code
+              </button>
             </div>
           </div>
         </div>

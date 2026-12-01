@@ -13,6 +13,7 @@ import {
   HardDrive,
   RefreshCw,
   CheckCircle2,
+  XCircle,
   AlertTriangle,
   Activity,
   Shield,
@@ -22,24 +23,53 @@ import { cn } from "@/lib/utils";
 export const HardwareView: React.FC = () => {
   const { telemetry, isLoading, error, refresh } = useHardwareTelemetry(2000);
 
-  const deviceName = telemetry?.device_name || "NVIDIA GeForce RTX 3060 Laptop GPU";
-  const vramUsedMb = Math.round(telemetry?.memory_used_mb ?? telemetry?.used_vram_mb ?? 0);
-  const vramTotalMb = Math.round(telemetry?.memory_total_mb ?? telemetry?.total_vram_mb ?? 6144);
-  const vramFreeMb = Math.max(0, vramTotalMb - vramUsedMb);
-  const vramPercent = vramTotalMb > 0 ? Math.round((vramUsedMb / vramTotalMb) * 100) : 0;
+  const deviceName = telemetry?.device_name || "Waiting for device telemetry…";
+  const vramUsedRaw = telemetry?.used_vram_mb ?? telemetry?.memory_used_mb;
+  const vramTotalRaw = telemetry?.total_vram_mb ?? telemetry?.memory_total_mb;
+  const vramUsedMb = vramUsedRaw != null ? Math.round(vramUsedRaw) : null;
+  const vramTotalMb = vramTotalRaw != null ? Math.round(vramTotalRaw) : null;
+  const vramFreeMb = vramTotalMb != null && vramUsedMb != null ? Math.max(0, vramTotalMb - vramUsedMb) : null;
+  const vramPercent =
+    vramTotalMb != null && vramUsedMb != null && vramTotalMb > 0
+      ? Math.round((vramUsedMb / vramTotalMb) * 100)
+      : null;
 
-  const temp = Math.round(telemetry?.temperature_c ?? 0);
-  const tempWarn = temp >= 80;
+  const temp = telemetry?.temperature_c != null ? Math.round(telemetry.temperature_c) : null;
+  const tempWarn = temp != null && temp >= 80;
 
-  const gpuUtil = Math.round(telemetry?.gpu_utilization_pct ?? 0);
-  const powerW = telemetry?.power_draw_w ?? 0;
-  const powerLimitW = telemetry?.power_limit_w ?? 80;
+  const gpuUtil = telemetry?.gpu_utilization_pct ?? telemetry?.gpu_util_percent;
+  const powerW = telemetry?.power_draw_w ?? telemetry?.power_draw_watts;
+  const powerLimitW = telemetry?.power_limit_w ?? telemetry?.power_limit_watts;
 
-  const smClock = telemetry?.sm_clock_mhz ?? 0;
-  const memClock = telemetry?.memory_clock_mhz ?? telemetry?.mem_clock_mhz ?? 0;
+  const smClock = telemetry?.sm_clock_mhz;
+  const memClock = telemetry?.memory_clock_mhz ?? telemetry?.mem_clock_mhz;
 
-  const ramUsedGb = telemetry?.system_ram_used_gb ?? (telemetry?.system_ram_used_mb ? (telemetry.system_ram_used_mb / 1024).toFixed(1) : 0);
-  const ramTotalGb = telemetry?.system_ram_total_gb ?? (telemetry?.system_ram_total_mb ? (telemetry.system_ram_total_mb / 1024).toFixed(1) : 40);
+  const ramTotalMb = telemetry?.system_ram_total_mb ?? null;
+  const ramFreeMb = telemetry?.system_ram_free_mb ?? null;
+  const ramUsedMb =
+    telemetry?.system_ram_used_mb ??
+    (ramTotalMb != null && ramFreeMb != null ? Math.max(0, ramTotalMb - ramFreeMb) : null);
+  const ramUsedGb =
+    telemetry?.system_ram_used_gb ??
+    (ramUsedMb != null ? (ramUsedMb / 1024).toFixed(1) : null);
+  const ramTotalGb =
+    telemetry?.system_ram_total_gb ??
+    (ramTotalMb != null ? (ramTotalMb / 1024).toFixed(1) : null);
+  const cudaBuild = telemetry?.cuda_version;
+  const backendLabel = telemetry?.cuda_available
+    ? `CUDA ${cudaBuild || telemetry?.compute_capability || "available"}`
+    : `CPU only${cudaBuild ? ` (CUDA ${cudaBuild} build)` : ""}`;
+
+  const capability = (available: boolean | undefined, label: string) =>
+    available ? (
+      <span className="text-[#4ade80] flex items-center gap-1 font-semibold">
+        <CheckCircle2 className="w-3 h-3" /> {label}
+      </span>
+    ) : (
+      <span className="text-[#737373] flex items-center gap-1 font-semibold">
+        <XCircle className="w-3 h-3" /> Not available
+      </span>
+    );
 
   return (
     <div className="space-y-4 font-mono text-xs">
@@ -49,10 +79,12 @@ export const HardwareView: React.FC = () => {
           <Cpu className="w-5 h-5 text-[#A3A3A3]" />
           <div>
             <h3 className="font-semibold text-[#F2F2F2] uppercase tracking-wider text-xs">
-              HARDWARE ACCELERATOR & NVML TELEMETRY
+              HARDWARE TELEMETRY & RUNTIME CAPABILITIES
             </h3>
             <p className="text-[11px] text-[#737373]">
-              Direct nvidia-ml-py kernel telemetry with 2000ms polling rate
+              {telemetry?.cuda_available
+                ? "Direct NVML kernel telemetry, refreshed every 2 seconds"
+                : "CPU runtime telemetry — no CUDA device is currently available"}
             </p>
           </div>
         </div>
@@ -90,18 +122,20 @@ export const HardwareView: React.FC = () => {
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">SM Core Clock:</span>
               <span className="font-semibold font-mono-num text-[#F2F2F2]">
-                {smClock > 0 ? `${smClock} MHz` : "—"}
+                {smClock != null && smClock > 0 ? `${smClock} MHz` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Memory Clock:</span>
               <span className="font-semibold font-mono-num text-[#F2F2F2]">
-                {memClock > 0 ? `${memClock} MHz` : "—"}
+                {memClock != null && memClock > 0 ? `${memClock} MHz` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Core Compute:</span>
-              <span className="font-semibold font-mono-num text-[#F2F2F2]">{gpuUtil}%</span>
+              <span className="font-semibold font-mono-num text-[#F2F2F2]">
+                {gpuUtil != null ? `${Math.round(gpuUtil)}%` : "—"}
+              </span>
             </div>
           </div>
         </div>
@@ -121,19 +155,19 @@ export const HardwareView: React.FC = () => {
                   tempWarn ? "text-[#facc15]" : "text-[#4ade80]"
                 )}
               >
-                {temp > 0 ? `${temp}°C` : "—"}
+                {temp != null && temp > 0 ? `${temp}°C` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Power Draw:</span>
               <span className="font-semibold font-mono-num text-[#F2F2F2]">
-                {powerW > 0 ? `${powerW.toFixed(1)} W` : "—"}
+                {powerW != null && powerW > 0 ? `${powerW.toFixed(1)} W` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Power Ceiling:</span>
               <span className="font-semibold font-mono-num text-[#737373]">
-                {powerLimitW} W
+                {powerLimitW != null && powerLimitW > 0 ? `${powerLimitW.toFixed(0)} W` : "—"}
               </span>
             </div>
           </div>
@@ -149,19 +183,19 @@ export const HardwareView: React.FC = () => {
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Active VRAM:</span>
               <span className="font-semibold font-mono-num text-[#F2F2F2]">
-                {vramUsedMb} MB ({vramPercent}%)
+                {vramUsedMb != null && vramPercent != null ? `${vramUsedMb} MB (${vramPercent}%)` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Available Headroom:</span>
               <span className="font-semibold font-mono-num text-[#4ade80]">
-                {vramFreeMb} MB
+                {vramFreeMb != null ? `${vramFreeMb} MB` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Total Capacity:</span>
               <span className="font-semibold font-mono-num text-[#737373]">
-                {vramTotalMb} MB
+                {vramTotalMb != null ? `${vramTotalMb} MB` : "—"}
               </span>
             </div>
           </div>
@@ -177,16 +211,19 @@ export const HardwareView: React.FC = () => {
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">System RAM:</span>
               <span className="font-semibold font-mono-num text-[#F2F2F2]">
-                {ramUsedGb} / {ramTotalGb} GB
+                {ramUsedGb != null && ramTotalGb != null ? `${ramUsedGb} / ${ramTotalGb} GB` : "—"}
               </span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">Compute Backend:</span>
-              <span className="font-semibold text-[#F2F2F2]">CUDA 12.8</span>
+              <span className="font-semibold text-[#F2F2F2]">{backendLabel}</span>
             </div>
             <div className="flex justify-between items-center text-xs">
               <span className="text-[#A3A3A3]">PyTorch Build:</span>
-              <span className="font-semibold text-[#737373]">2.11.0+cu128</span>
+              <span className="font-semibold text-[#737373]">
+                {telemetry?.torch_version || "—"}
+                {telemetry?.cpu_threads ? ` · ${telemetry.cpu_threads} CPU threads` : ""}
+              </span>
             </div>
           </div>
         </div>
@@ -200,27 +237,19 @@ export const HardwareView: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
           <div className="p-2 rounded bg-[#1B1B1B] border border-[#262626] flex items-center justify-between">
             <span className="text-[#A3A3A3]">NVML Telemetry:</span>
-            <span className="text-[#4ade80] flex items-center gap-1 font-semibold">
-              <CheckCircle2 className="w-3 h-3" /> nvidia-ml-py
-            </span>
+            {capability(telemetry?.cuda_available, "Active")}
           </div>
           <div className="p-2 rounded bg-[#1B1B1B] border border-[#262626] flex items-center justify-between">
             <span className="text-[#A3A3A3]">FlashAttention-2:</span>
-            <span className="text-[#4ade80] flex items-center gap-1 font-semibold">
-              <CheckCircle2 className="w-3 h-3" /> SDPA varlen
-            </span>
+            {capability(telemetry?.flash_attention_available, "Installed")}
           </div>
           <div className="p-2 rounded bg-[#1B1B1B] border border-[#262626] flex items-center justify-between">
             <span className="text-[#A3A3A3]">Fused Cross-Entropy:</span>
-            <span className="text-[#4ade80] flex items-center gap-1 font-semibold">
-              <CheckCircle2 className="w-3 h-3" /> Liger Chunked
-            </span>
+            {capability(telemetry?.liger_kernel_available, "Liger installed")}
           </div>
           <div className="p-2 rounded bg-[#1B1B1B] border border-[#262626] flex items-center justify-between">
             <span className="text-[#A3A3A3]">Optimizer Engine:</span>
-            <span className="text-[#4ade80] flex items-center gap-1 font-semibold">
-              <CheckCircle2 className="w-3 h-3" /> Muon + AdamW
-            </span>
+            {capability(telemetry?.muon_available, "Muon + AdamW")}
           </div>
         </div>
       </div>

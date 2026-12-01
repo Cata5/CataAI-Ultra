@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   Search,
   LayoutDashboard,
-  FolderKanban,
   Boxes,
   Network,
   Play,
@@ -33,7 +32,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
   const commands = useMemo(
     () => [
       { label: "Overview", path: "/", icon: <LayoutDashboard className="w-4 h-4 text-[#A3A3A3]" /> },
-      { label: "Projects", path: "/projects", icon: <FolderKanban className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Models", path: "/models", icon: <Boxes className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Network Studio", path: "/studio", icon: <Network className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Datasets", path: "/datasets", icon: <Database className="w-4 h-4 text-[#A3A3A3]" /> },
@@ -42,7 +40,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       { label: "Experiments & Runs", path: "/runs", icon: <History className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Checkpoints", path: "/checkpoints", icon: <Bookmark className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Analytics", path: "/analytics", icon: <BarChart2 className="w-4 h-4 text-[#A3A3A3]" /> },
-      { label: "Hardware Telemetry", path: "/settings?tab=hardware", icon: <Cpu className="w-4 h-4 text-[#A3A3A3]" /> },
+      { label: "Hardware Telemetry", path: "/hardware", icon: <Cpu className="w-4 h-4 text-[#A3A3A3]" /> },
       { label: "Settings", path: "/settings", icon: <Settings className="w-4 h-4 text-[#A3A3A3]" /> },
     ],
     []

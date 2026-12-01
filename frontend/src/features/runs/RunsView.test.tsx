@@ -5,6 +5,12 @@ import { RunsView } from "@/features/runs/RunsView";
 import { api } from "@/services/api";
 import type { CheckpointItem } from "@/types/api";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/runs",
+}));
+
 const checkpoints: CheckpointItem[] = [
   {
     id: "cp-1",

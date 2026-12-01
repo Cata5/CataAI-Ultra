@@ -49,6 +49,39 @@ def test_reads_do_not_start_training(tmp_path):
     assert worker.started == []
 
 
+def test_restart_clears_stale_active_trial_and_can_resume(tmp_path):
+    worker = FakeWorker()
+    manager, sweep = _make(tmp_path, worker)
+    internal = manager._sweeps[sweep["id"]]
+    internal["status"] = "running"
+    internal["active_trial"] = 0
+    internal["trials"][0]["status"] = "running"
+    manager._save()
+    worker.started.clear()
+
+    resumed = SweepManager(worker, root=tmp_path / "sweeps")
+    loaded = resumed.get_sweep(sweep["id"])
+    assert loaded["status"] == "interrupted"
+    assert loaded["active_trial"] is None
+    assert resumed.start_sweep(sweep["id"]) is True
+    assert len(worker.started) == 1
+
+
+def test_best_trial_reports_index_run_and_validation_loss(tmp_path):
+    worker = FakeWorker()
+    manager, sweep = _make(tmp_path, worker)
+    trial0, _trial1 = sweep["trials"]
+
+    manager.on_worker_event(_event(EventType.RUN_COMPLETED, trial0["run_id"], val_loss=0.9))
+
+    updated = manager.get_sweep(sweep["id"])
+    assert updated["best_trial"] == {
+        "index": 0,
+        "run_id": trial0["run_id"],
+        "val_loss": 0.9,
+    }
+
+
 def test_prune_uses_validation_not_training_loss(tmp_path):
     worker = FakeWorker()
     manager, sweep = _make(tmp_path, worker)

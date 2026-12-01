@@ -1,29 +1,404 @@
 {
   "id": "rocanon_48m",
   "name": "RoCanon-48.5M Baseline",
-  "description": "Deep-Thin Canon Transformer++ with 16 layers, GQA 8:2, tied embeddings, and 4 causal depthwise convolutions.",
-  "architecture_family": "decoder_only",
+  "task_type": "causal_lm",
+  "architecture_type": "hybrid_cnn_transformer",
   "vocab_size": 12288,
-  "max_seq_len": 2048,
   "d_model": 512,
   "n_layers": 16,
   "n_q": 8,
   "n_kv": 2,
-  "d_h": 64,
   "d_ff": 1280,
-  "norm_type": "rmsnorm",
-  "activation": "swiglu",
-  "pos_encoding": "rope",
-  "has_conv1d": true,
-  "conv_kernel_size": 4,
-  "qk_norm": true,
-  "pre_norm": true,
-  "tie_word_embeddings": true,
-  "supported_tasks": [
-    "causal_lm"
+  "kernel_size": 4,
+  "tied_embeddings": true,
+  "layers": [
+    {
+      "id": "node-embed",
+      "type": "Embedding",
+      "label": "Token & Position Embed",
+      "config": {
+        "vocab_size": 12288,
+        "d_model": 512
+      },
+      "position": {
+        "x": 250,
+        "y": 30
+      }
+    },
+    {
+      "id": "node-norm1",
+      "type": "RMSNorm",
+      "label": "Input RMSNorm",
+      "config": {
+        "d_model": 512,
+        "eps": 1e-06
+      },
+      "position": {
+        "x": 250,
+        "y": 150
+      }
+    },
+    {
+      "id": "node-attn",
+      "type": "GQAAttention",
+      "label": "RoCanon GQA Blocks (16x)",
+      "config": {
+        "d_model": 512,
+        "n_q": 8,
+        "n_kv": 2
+      },
+      "position": {
+        "x": 250,
+        "y": 270
+      }
+    },
+    {
+      "id": "node-ffn",
+      "type": "SwiGLU",
+      "label": "SwiGLU FFN Blocks (16x)",
+      "config": {
+        "d_model": 512,
+        "d_ff": 1280
+      },
+      "position": {
+        "x": 250,
+        "y": 390
+      }
+    },
+    {
+      "id": "node-head",
+      "type": "Linear",
+      "label": "LM Head (Tied)",
+      "config": {
+        "in_features": 512,
+        "out_features": 12288,
+        "bias": false
+      },
+      "position": {
+        "x": 250,
+        "y": 510
+      }
+    }
   ],
-  "version": "1.0",
-  "total_parameters": 48284160,
-  "created_at": 1794678857.2469065,
-  "updated_at": 1794678857.2469075
+  "nodes": [
+    {
+      "id": "node-embed",
+      "type": "archNode",
+      "position": {
+        "x": 250,
+        "y": 30
+      },
+      "data": {
+        "label": "Token & Position Embed",
+        "category": "embedding",
+        "layerType": "Embedding",
+        "config": {
+          "vocab_size": 12288,
+          "d_model": 512
+        },
+        "inputShape": "[B, S]",
+        "outputShape": "[B, S, 512]",
+        "params": 6291456,
+        "isValid": true
+      },
+      "measured": {
+        "width": 219,
+        "height": 95
+      }
+    },
+    {
+      "id": "node-norm1",
+      "type": "archNode",
+      "position": {
+        "x": 250,
+        "y": 150
+      },
+      "data": {
+        "label": "Input RMSNorm",
+        "category": "norm",
+        "layerType": "RMSNorm",
+        "config": {
+          "d_model": 512,
+          "eps": 1e-06
+        },
+        "inputShape": "[B, S, 512]",
+        "outputShape": "[B, S, 512]",
+        "params": 512,
+        "isValid": true
+      },
+      "measured": {
+        "width": 190,
+        "height": 95
+      }
+    },
+    {
+      "id": "node-attn",
+      "type": "archNode",
+      "position": {
+        "x": 250,
+        "y": 270
+      },
+      "data": {
+        "label": "RoCanon GQA Blocks (16x)",
+        "category": "attention",
+        "layerType": "GQAAttention",
+        "config": {
+          "d_model": 512,
+          "n_q": 8,
+          "n_kv": 2
+        },
+        "inputShape": "[B, S, 512]",
+        "outputShape": "[B, S, 512]",
+        "params": 8388608,
+        "isValid": true
+      },
+      "measured": {
+        "width": 231,
+        "height": 95
+      }
+    },
+    {
+      "id": "node-ffn",
+      "type": "archNode",
+      "position": {
+        "x": 250,
+        "y": 390
+      },
+      "data": {
+        "label": "SwiGLU FFN Blocks (16x)",
+        "category": "feedforward",
+        "layerType": "SwiGLU",
+        "config": {
+          "d_model": 512,
+          "d_ff": 1280
+        },
+        "inputShape": "[B, S, 512]",
+        "outputShape": "[B, S, 512]",
+        "params": 31457280,
+        "isValid": true
+      },
+      "measured": {
+        "width": 225,
+        "height": 95
+      }
+    },
+    {
+      "id": "node-head",
+      "type": "archNode",
+      "position": {
+        "x": 250,
+        "y": 510
+      },
+      "data": {
+        "label": "LM Head (Tied)",
+        "category": "embedding",
+        "layerType": "Linear",
+        "config": {
+          "in_features": 512,
+          "out_features": 12288,
+          "bias": false
+        },
+        "inputShape": "[B, S, 512]",
+        "outputShape": "[B, S, 12288]",
+        "params": 0,
+        "isValid": true
+      },
+      "measured": {
+        "width": 190,
+        "height": 95
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1-2",
+      "source": "node-embed",
+      "target": "node-norm1",
+      "animated": true
+    },
+    {
+      "id": "e2-3",
+      "source": "node-norm1",
+      "target": "node-attn",
+      "animated": true
+    },
+    {
+      "id": "e3-4",
+      "source": "node-attn",
+      "target": "node-ffn",
+      "animated": true
+    },
+    {
+      "id": "e4-5",
+      "source": "node-ffn",
+      "target": "node-head",
+      "animated": true
+    }
+  ],
+  "parameters": {
+    "total_parameters": 48531968,
+    "trainable_parameters": 48531968,
+    "non_embedding_parameters": 42240512,
+    "embedding_parameters": 6291456,
+    "attention_parameters": 10487808,
+    "ffn_parameters": 31457280,
+    "conv_parameters": 278528,
+    "norm_parameters": 16896,
+    "output_head_parameters": 0,
+    "tied_embeddings": true,
+    "layer_count": 16,
+    "layers": [
+      {
+        "layer_index": 0,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 1,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 2,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 3,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 4,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 5,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 6,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 7,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 8,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 9,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 10,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 11,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 12,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 13,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 14,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      },
+      {
+        "layer_index": 15,
+        "attention_params": 655488,
+        "ffn_params": 1966080,
+        "conv_params": 17408,
+        "norm_params": 1024,
+        "total_layer_params": 2640000
+      }
+    ],
+    "total_params": 48531968,
+    "trainable_params": 48531968
+  },
+  "memory": {
+    "parameter_count": 48531968,
+    "precision": "bfloat16",
+    "model_weights_mb": 92.6,
+    "gradients_mb": 185.1,
+    "optimizer_states_mb": 210.3,
+    "activations_mb": 272,
+    "workspace_headroom_mb": 350,
+    "total_training_vram_mb": 1110,
+    "total_training_vram_gb": 1.08,
+    "inference_vram_mb": 347,
+    "inference_vram_gb": 0.34,
+    "storage_file_size_mb": 92.6,
+    "hardware_target": "CPU (AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD) (39.4GB RAM)",
+    "safety_status": "SAFE",
+    "recommendation": "Fits comfortably on CPU (AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD) (39.4GB RAM) with active safety margin (1.08 GB <= 31.5 GB safe ceiling)."
+  },
+  "workspace_id": "cataai",
+  "total_parameters": 48531968,
+  "updated_at": 1795894556.8046284,
+  "created_at": 1795894556.804629
 }

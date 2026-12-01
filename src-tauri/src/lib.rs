@@ -5,6 +5,7 @@ pub mod commands;
 pub mod database;
 pub mod hardware;
 pub mod secrets;
+pub mod sweeps;
 pub mod worker;
 
 use commands::*;
@@ -13,7 +14,8 @@ use hardware::HardwareMonitor;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use sweeps::SweepManager;
 use worker::WorkerSupervisor;
 
 use tauri::Manager;
@@ -52,7 +54,9 @@ pub fn data_dir() -> PathBuf {
     }
     let path = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
         .join("llm-maker");
     let _ = std::fs::create_dir_all(&path);
     path
@@ -72,7 +76,10 @@ fn migrate_legacy_database(target: &Path) {
         return;
     }
     let root = worker::project_root();
-    for candidate in [root.join("studio.db"), root.join("data").join("rocanon_studio.db")] {
+    for candidate in [
+        root.join("studio.db"),
+        root.join("data").join("rocanon_studio.db"),
+    ] {
         if candidate.exists() && candidate != target {
             if let Some(parent) = target.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -83,7 +90,10 @@ fn migrate_legacy_database(target: &Path) {
                         target.with_extension("migrated-from.txt"),
                         candidate.to_string_lossy().as_bytes(),
                     );
-                    log_trace(&format!("Migrated legacy database {:?} -> {:?}", candidate, target));
+                    log_trace(&format!(
+                        "Migrated legacy database {:?} -> {:?}",
+                        candidate, target
+                    ));
                 }
                 Err(err) => log_trace(&format!("Legacy database migration failed: {}", err)),
             }
@@ -93,7 +103,11 @@ fn migrate_legacy_database(target: &Path) {
 }
 
 pub fn log_trace(msg: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path()) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+    {
         let _ = writeln!(f, "[TRACE] {}", msg);
     }
 }
@@ -111,7 +125,11 @@ pub fn run() {
         let _ = std::fs::rename(&debug_log, debug_log.with_extension("prev.log"));
     }
     std::panic::set_hook(Box::new(|info| {
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path()) {
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path())
+        {
             let _ = writeln!(f, "[PANIC] {:?}", info);
         }
     }));
@@ -130,14 +148,19 @@ pub fn run() {
         .unwrap_or_else(|| run_data_dir.join("studio.db"));
     migrate_legacy_database(&db_path);
     log_trace(&format!("Initializing DatabaseManager at {:?}...", db_path));
-    let db = DatabaseManager::new(&db_path.to_string_lossy()).unwrap_or_else(|err| {
-        log_trace(&format!("FATAL: database initialization failed: {}", err));
-        panic!("database initialization failed: {}", err);
-    });
+    let db = Arc::new(
+        DatabaseManager::new(&db_path.to_string_lossy()).unwrap_or_else(|err| {
+            log_trace(&format!("FATAL: database initialization failed: {}", err));
+            panic!("database initialization failed: {}", err);
+        }),
+    );
 
     match db.recover_stale_runs() {
         Ok(0) => {}
-        Ok(count) => log_trace(&format!("Recovered {} stale run(s) from a previous session", count)),
+        Ok(count) => log_trace(&format!(
+            "Recovered {} stale run(s) from a previous session",
+            count
+        )),
         Err(err) => log_trace(&format!("Stale run recovery failed: {}", err)),
     }
 
@@ -145,12 +168,19 @@ pub fn run() {
     let hw = Mutex::new(HardwareMonitor::new());
 
     log_trace("Initializing WorkerSupervisor...");
-    let sup = WorkerSupervisor::new(db_path, run_data_dir.clone());
+    let sup = Arc::new(WorkerSupervisor::new(db_path, run_data_dir.clone()));
+    log_trace("Initializing native sweep coordinator...");
+    let sweeps = Arc::new(SweepManager::new(
+        run_data_dir.join("sweeps"),
+        db.clone(),
+        sup.clone(),
+    ));
 
     let state = AppState {
         db,
         hardware: hw,
         supervisor: sup,
+        sweeps,
     };
 
     log_trace("Building Tauri application...");
@@ -192,6 +222,7 @@ pub fn run() {
             audit_dataset_quality,
             get_dataset_operation,
             list_models,
+            save_checkpoint_model,
             export_gguf,
             delete_dataset,
             get_dataset_stats,
@@ -217,6 +248,12 @@ pub fn run() {
             get_alerts,
             list_benchmarks,
             run_benchmark_suite,
+            list_sweeps,
+            get_sweep,
+            create_sweep,
+            start_sweep,
+            stop_sweep,
+            delete_sweep,
             list_pipelines,
             get_pipeline,
             create_pipeline,

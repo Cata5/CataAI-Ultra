@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { api } from "@/services/api";
 import { RunItem, CheckpointItem, MetricPoint } from "@/types/api";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -26,6 +27,7 @@ import {
   Sparkles,
   BarChart2,
   Terminal,
+  Save,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LogsView } from "@/features/logs/LogsView";
@@ -40,6 +42,7 @@ const checkpointKey = (checkpoint: CheckpointItem): string =>
   checkpoint.id || checkpoint.filename;
 
 export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }) => {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<RunManagementTab>(() => {
     if (initialTab === "checkpoints" || initialTab === "analytics" || initialTab === "logs" || initialTab === "all") {
       return initialTab;
@@ -57,12 +60,36 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
   const [selectedCheckpointIds, setSelectedCheckpointIds] = useState<Set<string>>(new Set());
   const [isDeletingCheckpoints, setIsDeletingCheckpoints] = useState(false);
+  // Save checkpoint as model package state
+  const [saveModelTarget, setSaveModelTarget] = useState<CheckpointItem | null>(null);
+  const [saveModelName, setSaveModelName] = useState("");
+  const [isSavingModel, setIsSavingModel] = useState(false);
 
   // Multi-run comparison
   const [showRunCompare, setShowRunCompare] = useState(false);
   const [compareRunIds, setCompareRunIds] = useState<string[]>([]);
   const [compareRunMetrics, setCompareRunMetrics] = useState<Record<string, MetricPoint[]>>({});
   const [isComparingRuns, setIsComparingRuns] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const compareResultsRef = useRef<HTMLDivElement>(null);
+
+  const selectTab = (tab: RunManagementTab) => {
+    setActiveTab(tab);
+    const routes: Record<RunManagementTab, string> = {
+      experiments: "/runs",
+      checkpoints: "/checkpoints",
+      analytics: "/analytics",
+      logs: "/logs",
+      all: "/runs?tab=all",
+    };
+    router.replace(routes[tab], { scroll: false });
+  };
+
+  // Preserve the combined view when the URL is opened directly.
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "all") setActiveTab("all");
+  }, []);
 
   // Sync tab if prop changes (e.g. navigation across sidebar routes)
   useEffect(() => {
@@ -154,9 +181,26 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
     }
   };
 
+  const handleSaveCheckpointModel = async () => {
+    if (!saveModelTarget) return;
+    const name = saveModelName.trim();
+    if (!name) return;
+    setIsSavingModel(true);
+    try {
+      await api.saveCheckpointModel(saveModelTarget.path || saveModelTarget.filename, name);
+      setSaveModelTarget(null);
+      alert(`Saved model '${name}'. It is listed under Models.`);
+    } catch (e) {
+      alert(`Save model error: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setIsSavingModel(false);
+    }
+  };
+
   const handleCompareRuns = async () => {
     if (compareRunIds.length === 0) return;
     setIsComparingRuns(true);
+    setCompareError(null);
     try {
       const entries = await Promise.all(
         compareRunIds.map(async (id) => {
@@ -165,8 +209,11 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
         })
       );
       setCompareRunMetrics(Object.fromEntries(entries));
+      window.requestAnimationFrame(() => {
+        compareResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     } catch (e: any) {
-      alert(`Run comparison failed: ${e.message}`);
+      setCompareError(e?.message || "Run comparison failed.");
     } finally {
       setIsComparingRuns(false);
     }
@@ -255,7 +302,22 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
     {
       header: "STATUS",
       accessorKey: "status",
-      cell: (item) => <StatusIndicator state={item.status} size="sm" />,
+      cell: (item) => (
+        <div className="flex flex-col gap-1 max-w-[220px]">
+          <StatusIndicator state={item.status} size="sm" />
+          {item.error_message && (
+            <span
+              className={cn(
+                "text-[9px] leading-tight break-words",
+                item.status === "FAILED" ? "text-red-400" : "text-amber-400"
+              )}
+              title={item.error_message}
+            >
+              {item.error_message}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       header: "TOTAL STEPS",
@@ -292,7 +354,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
       accessorKey: "started_at",
       cell: (item) => (
         <span className="text-[10px] text-[#737373]">
-          {formatDateTime(item.started_at)}
+          {formatDateTime(item.started_at ?? item.created_at)}
         </span>
       ),
     },
@@ -408,6 +470,17 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
             <span>Resume</span>
           </a>
           <button
+            onClick={() => {
+              setSaveModelName(item.filename.replace(/\.pt$/, ""));
+              setSaveModelTarget(item);
+            }}
+            className="px-2 py-1 rounded bg-[#262626] border border-[#333333] hover:border-[#525252] text-[#A3A3A3] hover:text-[#F2F2F2] transition-colors flex items-center gap-1 text-[10px]"
+            title="Save this checkpoint as a model"
+          >
+            <Save className="w-3 h-3" />
+            <span>Save model</span>
+          </button>
+          <button
             onClick={() => setDeleteTargets([checkpointKey(item)])}
             className="p-1.5 rounded bg-[#262626] border border-[#333333] hover:border-[#f87171]/50 hover:text-[#f87171] text-[#737373] transition-colors"
             title="Delete Checkpoint"
@@ -459,7 +532,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
         <div className="flex items-center gap-2 self-stretch sm:self-auto justify-between sm:justify-end">
           <div className="flex items-center gap-1 bg-[#1A1A1A] p-1 rounded-md border border-[#333333]">
             <button
-              onClick={() => setActiveTab("experiments")}
+              onClick={() => selectTab("experiments")}
               className={cn(
                 "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
                 activeTab === "experiments"
@@ -471,7 +544,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
               <span>Experiments ({runs.length})</span>
             </button>
             <button
-              onClick={() => setActiveTab("checkpoints")}
+              onClick={() => selectTab("checkpoints")}
               className={cn(
                 "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
                 activeTab === "checkpoints"
@@ -483,7 +556,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
               <span>Checkpoints ({checkpoints.length})</span>
             </button>
             <button
-              onClick={() => setActiveTab("analytics")}
+              onClick={() => selectTab("analytics")}
               className={cn(
                 "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
                 activeTab === "analytics"
@@ -495,7 +568,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
               <span>Analytics</span>
             </button>
             <button
-              onClick={() => setActiveTab("logs")}
+              onClick={() => selectTab("logs")}
               className={cn(
                 "px-2.5 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1.5",
                 activeTab === "logs"
@@ -507,7 +580,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
               <span>Logs</span>
             </button>
             <button
-              onClick={() => setActiveTab("all")}
+              onClick={() => selectTab("all")}
               className={cn(
                 "px-2 py-1 rounded text-[11px] font-medium transition-colors hidden md:flex items-center gap-1",
                 activeTab === "all"
@@ -723,6 +796,21 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
             )}
           </div>
 
+          {selectedRun?.error_message && (
+            <div
+              role={selectedRun.status === "FAILED" ? "alert" : "status"}
+              className={cn(
+                "mx-4 mb-3 p-2 rounded border text-[11px] font-mono",
+                selectedRun.status === "FAILED"
+                  ? "bg-red-950/30 border-red-800/60 text-red-200"
+                  : "bg-amber-950/20 border-amber-800/50 text-amber-200"
+              )}
+            >
+              <strong>{selectedRun.status === "FAILED" ? "Failure" : "Run note"}:</strong>{" "}
+              {selectedRun.error_message}
+            </div>
+          )}
+
           {/* Charts Display */}
           {selectedRunId ? (
             <div className="space-y-3">
@@ -822,8 +910,13 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
                   );
                 })}
               </div>
+              {compareError && (
+                <div role="alert" className="p-2 rounded border border-red-800/60 bg-red-950/30 text-red-200 text-[10px] font-mono">
+                  Run comparison failed: {compareError}
+                </div>
+              )}
               {compareSteps.length > 0 && (
-                <>
+                <div ref={compareResultsRef} className="space-y-3 scroll-mt-4">
                   <ChartPanel
                     title="TRAIN LOSS ACROSS RUNS"
                     labels={compareSteps}
@@ -852,7 +945,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
                       </tbody>
                     </table>
                   </div>
-                </>
+                </div>
               )}
             </div>
           )}
@@ -862,6 +955,50 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
       {/* TAB 4: LOGS */}
       {activeTab === "logs" && (
         <LogsView />
+      )}
+
+      {saveModelTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm font-mono">
+          <div className="bg-[#202020] border border-[#333333] rounded-lg w-full max-w-md p-4 shadow-xl">
+            <h3 className="text-sm font-medium text-[#F2F2F2] mb-1">Save Checkpoint as Model</h3>
+            <p className="text-xs text-[#737373] mb-3">
+              Packages <span className="text-[#A3A3A3]">{saveModelTarget.filename}</span> into a saved model with a resumable full file and a compact inference file.
+            </p>
+            <label htmlFor="save-model-name" className="block text-[10px] text-[#A3A3A3] mb-1">
+              Model name
+            </label>
+            <input
+              id="save-model-name"
+              autoFocus
+              value={saveModelName}
+              onChange={(e) => setSaveModelName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !isSavingModel) handleSaveCheckpointModel();
+              }}
+              className="w-full bg-[#171717] border border-[#333333] rounded px-2 py-1.5 text-xs text-[#F2F2F2] focus:outline-none focus:border-[#525252]"
+            />
+            <div className="flex justify-end gap-2 mt-4">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={isSavingModel}
+                onClick={() => setSaveModelTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Save className="w-3 h-3" />}
+                loading={isSavingModel}
+                disabled={!saveModelName.trim()}
+                onClick={handleSaveCheckpointModel}
+              >
+                Save model
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Confirm Delete Dialog */}

@@ -513,6 +513,31 @@ Every entry keeps the same fields; open items cross-reference `known_issues.md`.
   AES-GCM ciphertext interoperability in both directions and a Rust-created DPAPI key read by Python.
 * **Test result:** PASS.
 
+### AUD-038 — Desktop "Save Model" was a stub that wrote nothing (High, fixed)
+
+* **Repro:** in the desktop build, open Save Model from Overview or Training, choose a name and
+  "Best Checkpoint", click Save. The dialog reports success, but `models/` gains no weight files.
+* **Root cause:** the Tauri `save_local_model` command created an empty `models/export` folder and
+  returned `{ success: true }`. It loaded no checkpoint and did not return the `package` field the
+  modal reads, so the desktop path either faked success or errored after falling through to the
+  dashboard URL, which the desktop shell does not serve.
+* **Files modified:** `src-tauri/src/commands.rs`, `src/worker/model_ops.py`,
+  `src/checkpoints/manager.py`, `frontend/src/services/api.ts`,
+  `frontend/src/components/ui/SaveModelModal.tsx`, `tests/unit/test_save_local_model.py`.
+* **Fix:** `save_local_model` now runs `python -m src.worker.model_ops save-model`, which resolves the
+  active workspace checkpoint directory (falling back to the shared one), selects `best_model.pt` or
+  the newest step checkpoint, and calls `save_local_model_package` with that explicit
+  `checkpoint_path`. It writes `{name}_full.pt`, `{name}_stripped.pt`, SHA-256 sidecars and
+  `metadata.json`, and returns the package to the modal. `api.ts` no longer hides desktop failures
+  behind the dashboard fallback, and the modal shows the real error text.
+* **Verification:** `tests/unit/test_save_local_model.py` (5 tests) covers best/current selection,
+  best-model fallback, missing weights and invalid modes. A real CLI run in a temp data directory
+  produced both weight files, both checksums and `metadata.json` for steps 42 and 77. `cargo check`,
+  `tsc --noEmit`, `next build` and the full Python suite pass.
+* **Limitation:** desktop "Current Step" packages the newest persisted checkpoint. The live training
+  weights belong to a separate Python worker process, so in-flight weights are only available after
+  the worker writes a checkpoint.
+* **Test result:** PASS.
 ## 7. Root-cause analysis
 
 The 34 findings are not 34 independent mistakes; they cluster into six causes. Fixing the cause is what
@@ -577,6 +602,12 @@ the input (restricted unpickling, origin/host checks) and fail closed.
 | `src-tauri/src/database.rs` | `final_loss` migration, parameterized workspace filters, `recover_stale_runs` | 009, 011, 015 |
 | `src-tauri/src/commands.rs` | `validate_run` command | 010 |
 | `frontend/src/services/api.ts` | real `validateRun` through IPC, error on rejection | 010 |
+| `src-tauri/src/commands.rs` | `save_local_model` delegates to the Python packager; returns the real package | 038 |
+| `src/worker/model_ops.py` | `save-model` subcommand: workspace-aware best/newest checkpoint selection | 038 |
+| `src/checkpoints/manager.py` | `checkpoint_path` weight-source override + `save-checkpoint` packaging | 038 |
+| `frontend/src/services/api.ts` | desktop save failures surface instead of falling back to a dead URL | 038 |
+| `frontend/src/components/ui/SaveModelModal.tsx` | real error message instead of `undefined` | 038 |
+| `tests/unit/test_save_local_model.py` | 5 packaging regression tests (new) | 038 |
 | `tests/unit/test_audit_regressions.py` | 8 regression tests (new) | 001, 009, 012, 017, 019 |
 | `tests/integration/audit_worker_lifecycle.py` | 3 real worker scenarios, 18 checks (new) | 002–005, 018 |
 | `tests/integration/audit_worker_benchmark.py` | throughput benchmark + parameter count (new) | 016 |
@@ -670,7 +701,7 @@ overlap (notably BUG-01, whose incomplete fix is analysed in AUD-001).
 **Scope of this pass:** static review and CPU-only runs. The GPU was deliberately not used, per your instruction. The pass verified the claims in the earlier audit against the current code, not a full re-audit.
 
 **Re-checked and confirmed:**
-* 414 Python tests pass on CPU (the README's "412" is now 414 after the new regression tests).
+* 427 Python tests pass on CPU (412 before the audit, 414 after the first regression tests, 418 after the save-checkpoint-as-model feature and 427 after the save-model packaging fix).
 * HTTP contract: every frontend call maps to a registered route. IPC contract: every `invoke` name is registered in Rust.
 * CORS and host checks in `server.py` are as previously described (local origins only, `127.0.0.1` bind by default).
 * Checkpoints load through `safe_torch_load` (restricted unpickling) on the main paths.
@@ -682,6 +713,7 @@ overlap (notably BUG-01, whose incomplete fix is analysed in AUD-001).
 | AUD-035 | High | Fixed | AUD-001 was incomplete. Eval checkpoint inspection and two dataset-cache loaders still retried with unrestricted unpickling. All now use restricted loading only. Regression tests added. |
 | AUD-036 | Low | Open | Desktop status returns `alerts_count: 0` always. No UI consumer. |
 | AUD-037 | Low | Open | React Compiler skips `LogsView.tsx`. Performance only. |
+| AUD-038 | High | Fixed | Desktop Save Model was a stub returning success without writing weights. It now packages `best_model.pt` or the newest checkpoint through `model_ops save-model`, with real files, checksums and metadata. |
 | — | Medium | Fixed | Desktop `learning_rate` was hardcoded to 0. Now parsed in Rust from step events. |
 | — | Low | Fixed | `api.ts` lint error from `const module = ...`. |
 | ENV-001 | — | Blocked | Rust unit-test binary crashes at startup on this machine. No Rust tests have run. |

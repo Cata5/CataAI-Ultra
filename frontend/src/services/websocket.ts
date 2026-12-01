@@ -408,6 +408,10 @@ class WebSocketClient {
           this.metricsBuffer.filter((point) => point.step <= startStep),
           eventRunId
         );
+        this.latestMetric =
+          this.metricsBuffer.length > 0
+            ? this.metricsBuffer[this.metricsBuffer.length - 1]
+            : null;
       }
       this.stateListeners.forEach((fn) => fn(newState));
     } else if (eventType === "ALERT" || eventType === "LOSS_SPIKE" || eventType === "GRADIENT_WARNING") {

@@ -90,12 +90,23 @@ class SweepManager:
             logger.warning("Could not read sweep store: %s", exc)
         changed = False
         for sweep in self._sweeps.values():
+            # No coordinator is alive yet, so a persisted active index is stale.
+            # Keeping it makes start_sweep() believe a trial is still running.
+            if sweep.get("active_trial") is not None:
+                sweep["active_trial"] = None
+                changed = True
             if sweep.get("status") in ("running", "queued", "waiting"):
                 sweep["status"] = "interrupted"
                 changed = True
                 for trial in sweep.get("trials", []):
                     if trial.get("status") in ("running", "queued"):
                         trial["status"] = "interrupted"
+            for trial in sweep.get("trials", []):
+                if trial.get("status") == "running":
+                    trial["status"] = (
+                        "stopped" if sweep.get("status") == "stopped" else "interrupted"
+                    )
+                    changed = True
         if changed:
             self._save()
 
@@ -441,7 +452,22 @@ class SweepManager:
                 if trial.get("status") == "completed" and trial.get("val_loss") is not None
             ]
             ranked.sort(key=lambda t: (float(t["val_loss"]), -float(t.get("tokens_per_sec") or 0)))
-            sweep["best_trial"] = ranked[0]["index"] if ranked else None
+            sweep["best_trial"] = (
+                {
+                    "index": ranked[0]["index"],
+                    "run_id": ranked[0].get("run_id"),
+                    "val_loss": float(ranked[0]["val_loss"]),
+                }
+                if ranked
+                else None
+            )
             if sweep.get("active_trial") is None and all(t.get("status") in TERMINAL_TRIAL_STATES for t in sweep["trials"]):
-                sweep["status"] = "completed" if any(t.get("status") == "completed" for t in sweep["trials"]) else "failed"
+                if any(t.get("status") == "completed" for t in sweep["trials"]):
+                    sweep["status"] = "completed"
+                elif sweep.get("status") != "stopped":
+                    sweep["status"] = (
+                        "failed"
+                        if any(t.get("status") == "failed" for t in sweep["trials"])
+                        else "stopped"
+                    )
             self._save()

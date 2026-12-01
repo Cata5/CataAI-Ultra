@@ -160,10 +160,17 @@ class StudioDatabase:
         tokens: Optional[int] = None,
         best_val_loss: Optional[float] = None,
         final_loss: Optional[float] = None,
+        error_message: Optional[str] = None,
     ) -> None:
         now = time.time()
         updates = ["status = ?", "updated_at = ?"]
         params: List[Any] = [status, now]
+        if error_message is not None:
+            updates.append("error_message = ?")
+            params.append(str(error_message))
+        elif status in ("STARTING", "RUNNING", "COMPLETED"):
+            # A resumed/reused run must not keep the previous attempt's error.
+            updates.append("error_message = NULL")
         if step is not None:
             updates.append("total_steps = ?")
             params.append(step)
@@ -181,6 +188,22 @@ class StudioDatabase:
         sql = f"UPDATE runs SET {', '.join(updates)} WHERE id = ?"
         with self._lock, self._get_connection() as conn:
             conn.execute(sql, params)
+
+    def reconcile_stale_runs(self, reason: str = "Interrupted by application restart. Resume from the latest checkpoint.") -> int:
+        """Marks runs left active by a crash/forced exit as STOPPED with a reason."""
+        now = time.time()
+        with self._lock, self._get_connection() as conn:
+            cur = conn.execute(
+                """
+                UPDATE runs
+                   SET status = 'STOPPED',
+                       error_message = COALESCE(NULLIF(error_message, ''), ?),
+                       updated_at = ?
+                 WHERE status IN ('STARTING', 'RUNNING', 'PAUSING', 'PAUSED', 'STOPPING')
+                """,
+                (reason, now),
+            )
+            return int(cur.rowcount or 0)
 
     def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._lock, self._get_connection() as conn:

@@ -209,7 +209,10 @@ class Muon(Optimizer):
                     u = p.grad.lerp(buf, momentum) if nesterov else buf
                     updates.append(u)
 
-                if len(updates) > 1 and updates[0].is_cuda:
+                # Batched Newton-Schulz is a pure tensor operation and is just as
+                # valid on CPU. Restricting it to CUDA made CPU training run one
+                # NS iteration set per matrix, dominating step time.
+                if len(updates) > 1:
                     ortho_updates = batched_zeropower_via_newtonschulz(
                         torch.stack(updates),
                         ns_coefficients=ns_coefficients,

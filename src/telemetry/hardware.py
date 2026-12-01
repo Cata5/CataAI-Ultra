@@ -133,7 +133,42 @@ class HardwareTelemetry:
             self.supported_precisions = ["fp32"]
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data.update(_runtime_capabilities())
+        return data
+
+
+def _runtime_capabilities() -> Dict[str, Any]:
+    """Runtime facts the UI can display without guessing a GPU model or stack."""
+    import importlib.util
+
+    gpu_count = 0
+    if torch.cuda.is_available():
+        try:
+            gpu_count = torch.cuda.device_count()
+        except Exception:
+            gpu_count = 0
+
+    def installed(module: str) -> bool:
+        try:
+            return importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError):
+            return False
+
+    try:
+        cpu_threads = torch.get_num_threads()
+    except Exception:
+        cpu_threads = 0
+
+    return {
+        "torch_version": str(getattr(torch, "__version__", "") or ""),
+        "cuda_version": getattr(torch.version, "cuda", None),
+        "gpu_count": gpu_count,
+        "cpu_threads": cpu_threads,
+        "flash_attention_available": installed("flash_attn"),
+        "liger_kernel_available": installed("liger_kernel"),
+        "muon_available": installed("src.training.optimizer") or hasattr(torch.optim, "Muon"),
+    }
 
 
 class HardwareMonitor:

@@ -126,13 +126,28 @@ class TestFrontendBackendIntegration(AioHTTPTestCase):
         assert saved["status"] == "saved"
 
     async def test_dataset_stats_and_tokenize_contract(self):
-        # Test preset stats
-        resp = await self.client.request("GET", "/api/datasets/tech_wiki_ro/stats")
+        # The synthetic preset always exists; the legacy tech_wiki_ro corpus is only
+        # advertised when its file is present, so it must not be assumed here.
+        resp = await self.client.request("GET", "/api/datasets?workspace_id=default")
+        assert resp.status == 200
+        listed = {item["id"]: item for item in await resp.json()}
+        assert "synthetic" in listed
+
+        resp = await self.client.request("GET", "/api/datasets/synthetic/stats?workspace_id=default")
         assert resp.status == 200
         data = await resp.json()
-        assert data["id"] == "tech_wiki_ro"
+        assert data["id"] == "synthetic"
         assert "total_tokens" in data
-        assert "file_path" in data
+
+        if "tech_wiki_ro" in listed:
+            resp = await self.client.request(
+                "GET", "/api/datasets/tech_wiki_ro/stats?workspace_id=default"
+            )
+            assert resp.status == 200
+            legacy = await resp.json()
+            assert legacy["id"] == "tech_wiki_ro"
+            assert "total_tokens" in legacy
+            assert "file_path" in legacy
 
         # Test tokenize route
         resp_tok = await self.client.request("POST", "/api/datasets/synthetic/tokenize")

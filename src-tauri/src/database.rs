@@ -33,6 +33,7 @@ pub struct RunSummary {
     pub total_steps: Option<i64>,
     pub created_at: f64,
     pub workspace_id: String,
+    pub error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +55,6 @@ pub struct DatabaseManager {
     db_path: String,
     secrets: SecretStore,
 }
-
 
 /// Checks for encrypted rows without creating a replacement key.
 fn encrypted_secret_exists(db_path: &str) -> Result<bool> {
@@ -135,7 +135,11 @@ impl DatabaseManager {
         // migration runner takes a backup of it or writes new tables.
         let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if !check.eq_ignore_ascii_case("ok") {
-            log::error!("Database integrity check failed for {:?}: {}", self.db_path, check);
+            log::error!(
+                "Database integrity check failed for {:?}: {}",
+                self.db_path,
+                check
+            );
             return Err(rusqlite::Error::InvalidParameterName(format!(
                 "database integrity check failed: {}; stop the app and restore a backup",
                 check
@@ -163,10 +167,17 @@ impl DatabaseManager {
 
         // Ensure at least one active workspace
         let active_count: i64 = conn
-            .query_row("SELECT count(*) FROM workspaces WHERE is_active = 1", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM workspaces WHERE is_active = 1",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         if active_count == 0 {
-            let _ = conn.execute("UPDATE workspaces SET is_active = 1 WHERE id = 'default'", []);
+            let _ = conn.execute(
+                "UPDATE workspaces SET is_active = 1 WHERE id = 'default'",
+                [],
+            );
         }
 
         Ok(())
@@ -178,10 +189,31 @@ impl DatabaseManager {
     /// one definition and one version history.
     fn ensure_schema(&self, conn: &Connection) -> Result<()> {
         const MIGRATIONS: &[(i64, &str, &str)] = &[
-            (1, "001_baseline.sql", include_str!("../../src/db/migrations/001_baseline.sql")),
-            (2, "002_final_loss.sql", include_str!("../../src/db/migrations/002_final_loss.sql")),
-            (3, "003_workspace_columns.sql", include_str!("../../src/db/migrations/003_workspace_columns.sql")),
-            (4, "004_metrics_progress.sql", include_str!("../../src/db/migrations/004_metrics_progress.sql")),
+            (
+                1,
+                "001_baseline.sql",
+                include_str!("../../src/db/migrations/001_baseline.sql"),
+            ),
+            (
+                2,
+                "002_final_loss.sql",
+                include_str!("../../src/db/migrations/002_final_loss.sql"),
+            ),
+            (
+                3,
+                "003_workspace_columns.sql",
+                include_str!("../../src/db/migrations/003_workspace_columns.sql"),
+            ),
+            (
+                4,
+                "004_metrics_progress.sql",
+                include_str!("../../src/db/migrations/004_metrics_progress.sql"),
+            ),
+            (
+                5,
+                "005_run_error.sql",
+                include_str!("../../src/db/migrations/005_run_error.sql"),
+            ),
         ];
 
         let latest = MIGRATIONS.last().map(|m| m.0).unwrap_or(0);
@@ -190,7 +222,8 @@ impl DatabaseManager {
             // Written by a newer build; do not write against an unknown schema.
             log::error!(
                 "Database schema version {} is newer than supported version {}",
-                current, latest
+                current,
+                latest
             );
             return Err(rusqlite::Error::InvalidParameterName(format!(
                 "database schema version {} is newer than this build supports ({})",
@@ -204,11 +237,17 @@ impl DatabaseManager {
         if self.has_user_tables(conn) {
             match self.backup_database(conn) {
                 Some(path) => {
-                    crate::log_trace(&format!("Pre-migration database backup written: {:?}", path));
+                    crate::log_trace(&format!(
+                        "Pre-migration database backup written: {:?}",
+                        path
+                    ));
                 }
                 None => {
                     // Never upgrade a populated database without a recovery point.
-                    log::error!("Pre-migration backup failed; refusing to migrate {:?}", self.db_path);
+                    log::error!(
+                        "Pre-migration backup failed; refusing to migrate {:?}",
+                        self.db_path
+                    );
                     return Err(rusqlite::Error::InvalidParameterName(
                         "pre-migration database backup failed; refusing to upgrade".to_string(),
                     ));
@@ -237,7 +276,10 @@ impl DatabaseManager {
                     // existing database "duplicate column name" means satisfied.
                     Err(err)
                         if statement.trim_start().to_uppercase().starts_with("ALTER")
-                            && err.to_string().to_lowercase().contains("duplicate column name") => {}
+                            && err
+                                .to_string()
+                                .to_lowercase()
+                                .contains("duplicate column name") => {}
                     Err(err) => return Err(err),
                 }
             }
@@ -245,7 +287,10 @@ impl DatabaseManager {
                 "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
                 params![version, filename, now],
             )?;
-            crate::log_trace(&format!("Applied database migration {} ({})", version, filename));
+            crate::log_trace(&format!(
+                "Applied database migration {} ({})",
+                version, filename
+            ));
             log::info!("Applied database migration {} ({})", version, filename);
         }
         Ok(())
@@ -261,7 +306,11 @@ impl DatabaseManager {
             return Ok(0);
         }
         Ok(conn
-            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |row| row.get(0),
+            )
             .unwrap_or(0))
     }
 
@@ -333,6 +382,19 @@ impl DatabaseManager {
     ///
     /// Without this, a killed desktop session leaves runs permanently displayed as
     /// RUNNING/STOPPING, which also makes the UI believe a worker is active.
+    pub fn mark_run_stopped(&self, run_id: &str, reason: &str) -> Result<usize> {
+        let conn = self.open()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let changed = conn.execute(
+            "UPDATE runs SET status = 'STOPPED', error_message = COALESCE(NULLIF(error_message, ''), ?2), updated_at = ?3 WHERE id = ?1 AND status IN ('STARTING','RUNNING','PAUSING','PAUSED','STOPPING')",
+            params![run_id, reason, now],
+        )?;
+        Ok(changed)
+    }
+
     pub fn recover_stale_runs(&self) -> Result<usize> {
         let conn = self.open()?;
         let now = std::time::SystemTime::now()
@@ -340,7 +402,7 @@ impl DatabaseManager {
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
         let updated = conn.execute(
-            "UPDATE runs SET status = 'STOPPED', updated_at = ?1 WHERE status IN ('STARTING','RUNNING','PAUSING','PAUSED','STOPPING')",
+            "UPDATE runs SET status = 'STOPPED', error_message = COALESCE(NULLIF(error_message, ''), 'Interrupted by application restart. Resume from the latest checkpoint.'), updated_at = ?1 WHERE status IN ('STARTING','RUNNING','PAUSING','PAUSED','STOPPING')",
             params![now],
         )?;
         Ok(updated)
@@ -358,7 +420,8 @@ impl DatabaseManager {
             let root_path: String = row.get(3).unwrap_or_else(|_| ".".to_string());
             let is_active = row.get::<_, i64>(4).unwrap_or(0) == 1;
             let config_raw: String = row.get(5).unwrap_or_else(|_| "{}".to_string());
-            let config: serde_json::Value = serde_json::from_str(&config_raw).unwrap_or(serde_json::json!({}));
+            let config: serde_json::Value =
+                serde_json::from_str(&config_raw).unwrap_or(serde_json::json!({}));
             let created_at: f64 = row.get(6).unwrap_or(0.0);
             let updated_at: f64 = row.get(7).unwrap_or(created_at);
 
@@ -396,7 +459,8 @@ impl DatabaseManager {
             let root_path: String = row.get(3).unwrap_or_else(|_| ".".to_string());
             let is_active = row.get::<_, i64>(4).unwrap_or(0) == 1;
             let config_raw: String = row.get(5).unwrap_or_else(|_| "{}".to_string());
-            let config: serde_json::Value = serde_json::from_str(&config_raw).unwrap_or(serde_json::json!({}));
+            let config: serde_json::Value =
+                serde_json::from_str(&config_raw).unwrap_or(serde_json::json!({}));
             let created_at: f64 = row.get(6).unwrap_or(0.0);
             let updated_at: f64 = row.get(7).unwrap_or(created_at);
 
@@ -443,7 +507,10 @@ impl DatabaseManager {
     pub fn set_active_workspace(&self, id: &str) -> Result<()> {
         let conn = self.open()?;
         conn.execute("UPDATE workspaces SET is_active = 0", [])?;
-        conn.execute("UPDATE workspaces SET is_active = 1 WHERE id = ?1", params![id])?;
+        conn.execute(
+            "UPDATE workspaces SET is_active = 1 WHERE id = ?1",
+            params![id],
+        )?;
         Ok(())
     }
 
@@ -453,7 +520,13 @@ impl DatabaseManager {
             .trim()
             .to_lowercase()
             .chars()
-            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect::<String>();
 
         if raw_id.is_empty() {
@@ -461,7 +534,11 @@ impl DatabaseManager {
         }
 
         let count: i64 = conn
-            .query_row("SELECT count(*) FROM workspaces WHERE id = ?1", params![&raw_id], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM workspaces WHERE id = ?1",
+                params![&raw_id],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
 
         let final_id = if count > 0 {
@@ -513,12 +590,19 @@ impl DatabaseManager {
 
         // If deleting active workspace, switch to default
         let is_active: bool = conn
-            .query_row("SELECT is_active FROM workspaces WHERE id = ?1", params![id], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT is_active FROM workspaces WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, i64>(0),
+            )
             .map(|v| v == 1)
             .unwrap_or(false);
 
         if is_active {
-            let _ = conn.execute("UPDATE workspaces SET is_active = 1 WHERE id = 'default'", []);
+            let _ = conn.execute(
+                "UPDATE workspaces SET is_active = 1 WHERE id = 'default'",
+                [],
+            );
         }
 
         // Children before the parent; metrics would otherwise outlive their run.
@@ -528,7 +612,10 @@ impl DatabaseManager {
         )?;
         conn.execute("DELETE FROM runs WHERE workspace_id = ?1", params![id])?;
         conn.execute("DELETE FROM datasets WHERE workspace_id = ?1", params![id])?;
-        conn.execute("DELETE FROM checkpoints WHERE workspace_id = ?1", params![id])?;
+        conn.execute(
+            "DELETE FROM checkpoints WHERE workspace_id = ?1",
+            params![id],
+        )?;
         conn.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
 
         let ws_dir = format!("workspaces/{}", id);
@@ -537,10 +624,86 @@ impl DatabaseManager {
         Ok(())
     }
 
+    pub fn get_run_summary(&self, run_id: &str) -> Result<Option<RunSummary>> {
+        let conn = self.open()?;
+        conn.query_row(
+            "SELECT id, name, current_phase, status, COALESCE(final_loss, best_val_loss), total_steps, created_at, workspace_id, error_message FROM runs WHERE id = ?1",
+            params![run_id],
+            |row| {
+                Ok(RunSummary {
+                    run_id: row.get(0)?,
+                    name: row.get(1)?,
+                    current_phase: row.get(2).unwrap_or_else(|_| "pretrain".to_string()),
+                    status: row.get(3).unwrap_or_else(|_| "IDLE".to_string()),
+                    final_loss: row.get(4).ok(),
+                    total_steps: row.get(5).ok(),
+                    created_at: row.get(6)?,
+                    workspace_id: row.get(7).unwrap_or_default(),
+                    error_message: row.get(8).ok(),
+                })
+            },
+        )
+        .optional()
+    }
+
+    /// Latest per-step metric for a run, used by the native sweep coordinator.
+    pub fn get_latest_metric(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
+        let conn = self.open()?;
+        conn.query_row(
+            "SELECT step, tokens, train_loss, val_loss, tok_per_sec, vram_used_gb, timestamp FROM metrics WHERE run_id = ?1 ORDER BY step DESC LIMIT 1",
+            params![run_id],
+            |row| {
+                Ok(serde_json::json!({
+                    "step": row.get::<_, i64>(0)?,
+                    "tokens": row.get::<_, i64>(1).unwrap_or(0),
+                    "loss": row.get::<_, f64>(2).unwrap_or(0.0),
+                    "train_loss": row.get::<_, f64>(2).unwrap_or(0.0),
+                    "val_loss": row.get::<_, Option<f64>>(3)?,
+                    "tok_per_sec": row.get::<_, f64>(4).unwrap_or(0.0),
+                    "tokens_per_second": row.get::<_, f64>(4).unwrap_or(0.0),
+                    "vram_used_gb": row.get::<_, f64>(5).unwrap_or(0.0),
+                    "timestamp": row.get::<_, f64>(6).unwrap_or(0.0),
+                }))
+            },
+        )
+        .optional()
+    }
+
+    /// Latest validation loss for a run, falling back to its best checkpoint/run value.
+    pub fn get_latest_val_loss(&self, run_id: &str) -> Result<Option<f64>> {
+        let conn = self.open()?;
+        if let Some(value) = conn
+            .query_row(
+                "SELECT val_loss FROM metrics WHERE run_id = ?1 AND val_loss IS NOT NULL ORDER BY step DESC LIMIT 1",
+                params![run_id],
+                |row| row.get::<_, f64>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(value));
+        }
+        if let Some(value) = conn
+            .query_row(
+                "SELECT val_loss FROM checkpoints WHERE run_id = ?1 AND val_loss IS NOT NULL ORDER BY step DESC LIMIT 1",
+                params![run_id],
+                |row| row.get::<_, f64>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(value));
+        }
+        conn.query_row(
+            "SELECT best_val_loss FROM runs WHERE id = ?1 AND best_val_loss IS NOT NULL",
+            params![run_id],
+            |row| row.get::<_, f64>(0),
+        )
+        .optional()
+    }
+
     pub fn list_runs(&self, workspace_id: Option<&str>) -> Result<Vec<RunSummary>> {
         let conn = self.open()?;
         // Parameterised: workspace ids are user-controlled and must never be interpolated.
-        let query = "SELECT id, name, current_phase, status, COALESCE(final_loss, best_val_loss), total_steps, created_at, workspace_id FROM runs WHERE (?1 IS NULL OR workspace_id = ?1) ORDER BY created_at DESC";
+        let query = "SELECT id, name, current_phase, status, COALESCE(final_loss, best_val_loss), total_steps, created_at, workspace_id, error_message FROM runs WHERE (?1 IS NULL OR workspace_id = ?1) ORDER BY created_at DESC";
         let mut stmt = conn.prepare(query)?;
         let rows = stmt.query_map(params![workspace_id], |row| {
             Ok(RunSummary {
@@ -552,6 +715,7 @@ impl DatabaseManager {
                 total_steps: row.get(5).ok(),
                 created_at: row.get(6)?,
                 workspace_id: row.get(7).unwrap_or_default(),
+                error_message: row.get(8).ok(),
             })
         })?;
 
@@ -598,7 +762,12 @@ impl DatabaseManager {
         Ok(())
     }
 
-    pub fn get_metrics(&self, run_id: &str, start_step: i64, limit: i64) -> Result<Vec<serde_json::Value>> {
+    pub fn get_metrics(
+        &self,
+        run_id: &str,
+        start_step: i64,
+        limit: i64,
+    ) -> Result<Vec<serde_json::Value>> {
         let conn = self.open()?;
         let mut stmt = conn.prepare(
             "SELECT step, tokens, train_loss, val_loss, generalization_gap, grad_norm, muon_lr, adamw_lr,
@@ -654,21 +823,34 @@ impl DatabaseManager {
         let conn = self.open()?;
         let step = val.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
         let tokens = val.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0);
-        let train_loss = val.get("loss").or_else(|| val.get("train_loss")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let train_loss = val
+            .get("loss")
+            .or_else(|| val.get("train_loss"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let val_loss = val.get("val_loss").and_then(|v| v.as_f64());
         let gen_gap = val.get("generalization_gap").and_then(|v| v.as_f64());
         let grad_norm = val.get("grad_norm").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let muon_lr = val.get("muon_lr").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let adamw_lr = val.get("adamw_lr").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let vram = val.get("vram_used_gb").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let tok_per_sec = val.get("tok_per_sec").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let vram = val
+            .get("vram_used_gb")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let tok_per_sec = val
+            .get("tok_per_sec")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let tflops = val.get("tflops").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let ts = val.get("timestamp").and_then(|v| v.as_f64()).unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs_f64()
-        });
+        let ts = val
+            .get("timestamp")
+            .and_then(|v| v.as_f64())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs_f64()
+            });
         conn.execute(
             "INSERT INTO metrics (run_id, step, tokens, train_loss, val_loss, generalization_gap, grad_norm, muon_lr, adamw_lr, vram_used_gb, tok_per_sec, tflops, timestamp)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -940,7 +1122,11 @@ impl DatabaseManager {
         }
     }
 
-    pub fn list_benchmarks(&self, run_id: Option<&str>, limit: i64) -> Result<Vec<serde_json::Value>> {
+    pub fn list_benchmarks(
+        &self,
+        run_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<serde_json::Value>> {
         let conn = self.open()?;
         if let Some(rid) = run_id {
             let mut stmt = conn.prepare("SELECT id, run_id, checkpoint_id, step, category, score, results_json, created_at FROM benchmarks WHERE run_id = ?1 ORDER BY id DESC LIMIT ?2")?;
@@ -1014,7 +1200,8 @@ impl DatabaseManager {
             let created_at: f64 = row.get(6)?;
             let updated_at: f64 = row.get(7)?;
 
-            let phases: serde_json::Value = serde_json::from_str(&phases_str).unwrap_or(serde_json::json!([]));
+            let phases: serde_json::Value =
+                serde_json::from_str(&phases_str).unwrap_or(serde_json::json!([]));
             let state: serde_json::Value = state_str
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or(serde_json::json!({}));
@@ -1046,7 +1233,8 @@ impl DatabaseManager {
             let created_at: f64 = row.get(6)?;
             let updated_at: f64 = row.get(7)?;
 
-            let phases: serde_json::Value = serde_json::from_str(&phases_str).unwrap_or(serde_json::json!([]));
+            let phases: serde_json::Value =
+                serde_json::from_str(&phases_str).unwrap_or(serde_json::json!([]));
             let state: serde_json::Value = state_str
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or(serde_json::json!({}));
@@ -1069,16 +1257,23 @@ impl DatabaseManager {
         }
     }
 
-    pub fn create_pipeline(&self, name: &str, phases: &serde_json::Value) -> Result<serde_json::Value> {
+    pub fn create_pipeline(
+        &self,
+        name: &str,
+        phases: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
         let conn = self.open()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
-        let id = format!("pipe_{}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs());
+        let id = format!(
+            "pipe_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        );
         let phases_str = serde_json::to_string(phases).unwrap_or("[]".to_string());
         conn.execute(
             "INSERT INTO pipelines (id, name, status, current_phase_idx, phases_json, state_json, created_at, updated_at) VALUES (?1, ?2, 'IDLE', 0, ?3, '{}', ?4, ?4)",

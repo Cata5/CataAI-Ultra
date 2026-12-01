@@ -176,6 +176,9 @@ Run on Windows with `.venv` (Python 3.14, torch 2.11.0+cu128). CUDA exists on th
 | Check | Command | Result |
 | --- | --- | --- |
 | Python, full suite (includes `tests/e2e`) | `pytest -o addopts="" -q` | **414 passed**, 0 failed (412 before + 3 new regression tests, minus 1 removed) |
+| Python, full suite after Checkpoints "Save model" feature | `pytest tests -rN` | **418 passed**, 0 failed (414 + 4 new tests in `tests/unit/test_save_checkpoint_model.py`) |
+| Python, full suite after the desktop Save Model fix (AUD-038) | `pytest tests -rN` | **427 passed**, 0 failed (422 + 5 new tests in `tests/unit/test_save_local_model.py`) |
+| Save-model CLI end to end (temp data dir) | `python -m src.worker.model_ops save-model --mode best|current` | both runs wrote `*_full.pt`, `*_stripped.pt`, `.sha256` sidecars and `metadata.json`; steps 42 and 77 |
 | Regression file after AUD-035 | `pytest tests/unit/test_audit_regressions.py` | 11 passed |
 | Frontend typecheck | `npx tsc --noEmit` | exit 0 |
 | Frontend unit tests | `npx vitest run` | 11 passed (5 files) |

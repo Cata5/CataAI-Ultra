@@ -24,6 +24,7 @@ MIGRATIONS: Tuple[Tuple[int, str], ...] = (
     (2, "002_final_loss.sql"),
     (3, "003_workspace_columns.sql"),
     (4, "004_metrics_progress.sql"),
+    (5, "005_run_error.sql"),
 )
 
 BACKUP_RETENTION = 10

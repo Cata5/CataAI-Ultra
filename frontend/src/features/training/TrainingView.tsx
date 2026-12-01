@@ -187,7 +187,9 @@ export const TASK_PRESETS: Record<string, TaskPreset> = {
 
 const DEFAULT_TRAINING_CONFIG: TrainingFormConfig = {
   selectedNetwork: "rocanon_48m",
-  selectedDataset: "tech_wiki_ro",
+  // Start with an explicit choice: a stale saved id must not silently select a
+  // dataset that no longer exists on disk.
+  selectedDataset: "",
   selectedTask: "causal_lm",
   optimizer: "muon_adamw",
   schedulerType: "wsd",
@@ -215,7 +217,7 @@ const DEFAULT_TRAINING_CONFIG: TrainingFormConfig = {
   useLora: false,
   loraR: 16,
   loraAlpha: 32,
-  deviceMode: "cuda:0",
+  deviceMode: "auto",
   clusterMasterAddr: "127.0.0.1",
   clusterMasterPort: 29500,
   clusterWorldSize: 1,
@@ -273,6 +275,9 @@ export const TrainingView: React.FC = () => {
 
   // Persistent Form State
   const [form, setForm] = useState<TrainingFormConfig>(DEFAULT_TRAINING_CONFIG);
+  // BF16/FP16 mixer kernels require an accelerator. The worker already falls
+  // back to FP32 on CPU; show the precision it will actually use.
+  const effectivePrecision = telemetry && telemetry.cuda_available === false ? "fp32" : form.precision;
   const [isTokenizingDataset, setIsTokenizingDataset] = useState<boolean>(false);
 
   // Dialogs & Notifications
@@ -280,6 +285,7 @@ export const TrainingView: React.FC = () => {
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState(false);
   const autoResumeRequestedRef = useRef(false);
   const autoResumeStartedRef = useRef(false);
   const startTrainingRef = useRef<() => Promise<void>>(async () => {});
@@ -338,16 +344,52 @@ export const TrainingView: React.FC = () => {
     }
   };
 
-  const effectiveState = currentState !== "IDLE" ? currentState : status?.state || "IDLE";
+  // The backend status poll is authoritative. A stale WebSocket buffer could
+  // otherwise keep the page on RUNNING after a stopped/failed run went IDLE.
+  const effectiveState = status?.state || currentState || "IDLE";
   const isRunning = effectiveState === "RUNNING";
   const isPaused = effectiveState === "PAUSED";
+  const lastRun = status?.last_run;
+  const terminalFailure =
+    !isRunning && !isPaused && lastRun && (lastRun.status === "FAILED" || lastRun.status === "STOPPED")
+      ? lastRun
+      : null;
 
   // Fetch backend options on mount
   useEffect(() => {
     api.listNetworks().then(setNetworks).catch(console.error);
-    api.listDatasets().then(setDatasets).catch(console.error);
+    api
+      .listDatasets()
+      .then((list) => {
+        setDatasets(list);
+        setForm((prev) => {
+          if (!prev.selectedDataset) return prev;
+          const selected = list.find((d) => d.id === prev.selectedDataset);
+          // Drop persisted ids that are missing/unavailable instead of letting
+          // the worker fail after the UI says the run started.
+          if (selected?.available !== false) return prev;
+          const next = { ...prev, selectedDataset: "" };
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          } catch (e) {
+            console.warn("Failed to persist training config:", e);
+          }
+          return next;
+        });
+      })
+      .catch(console.error);
     api.listCheckpoints().then(setCheckpoints).catch(console.error);
-    api.getComputeTopology().then(setComputeTopology).catch(console.error);
+    api
+      .getComputeTopology()
+      .then((topology) => {
+        setComputeTopology(topology);
+        const hasGpu = Array.isArray(topology?.devices) && topology.devices.length > 0;
+        setForm((prev) => {
+          if (hasGpu || (prev.deviceMode !== "cuda:0" && prev.deviceMode !== "multi_gpu")) return prev;
+          return { ...prev, deviceMode: "auto", useMultiGpu: false };
+        });
+      })
+      .catch(console.error);
   }, []);
 
   // Reload the full SQLite history whenever the active run or its state
@@ -465,6 +507,22 @@ export const TrainingView: React.FC = () => {
   }, [form.schedulerType, plannedSteps, form.peakLr, form.minLr, calcWarmupSteps, calcStableSteps]);
 
   const handleStartTraining = async () => {
+    const selectedDataset = datasets.find((d) => d.id === form.selectedDataset);
+    if (!form.selectedDataset || !selectedDataset) {
+      setFeedbackError(true);
+      setFeedback("Select a dataset before starting training.");
+      setTimeout(() => setFeedback(null), 5000);
+      return;
+    }
+    if (selectedDataset.available === false) {
+      setFeedbackError(true);
+      setFeedback(
+        selectedDataset.missing_reason ||
+          "The selected dataset is missing from disk. Upload it again or choose another dataset."
+      );
+      setTimeout(() => setFeedback(null), 6000);
+      return;
+    }
     setIsSubmitting(true);
     try {
       let currentWsId = "default";
@@ -494,7 +552,7 @@ export const TrainingView: React.FC = () => {
         stable_steps: calcStableSteps,
         warmup_steps_pct: form.warmupPct,
         stable_steps_pct: form.stablePct,
-        precision: form.precision,
+        precision: effectivePrecision,
         grad_clip: form.gradClip,
         checkpoint_interval: form.chkInterval,
         val_interval: form.valInterval,
@@ -532,11 +590,14 @@ export const TrainingView: React.FC = () => {
       }
 
       await api.startRun(payload);
-      setFeedback("Training initiated successfully.");
+      setFeedbackError(false);
+      setFeedback("Training run accepted. Waiting for the worker to report its first step.");
       await refreshStatus();
-      setTimeout(() => setFeedback(null), 4000);
+      setTimeout(() => setFeedback(null), 5000);
     } catch (e: any) {
-      alert(`Start failed: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Start failed: ${e.message}`);
+      setTimeout(() => setFeedback(null), 7000);
     } finally {
       setIsSubmitting(false);
     }
@@ -634,7 +695,9 @@ export const TrainingView: React.FC = () => {
       await refreshStatus();
       setTimeout(() => setFeedback(null), 3000);
     } catch (e: any) {
-      alert(`Stop failed: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Stop failed: ${e.message}`);
+      setTimeout(() => setFeedback(null), 6000);
     }
   };
 
@@ -702,7 +765,8 @@ export const TrainingView: React.FC = () => {
               {status?.run_id && <span className="text-[#A3A3A3] normal-case font-mono-num">({status.run_id})</span>}
             </span>
             <span className="text-[10px] text-[#737373] mt-0.5">
-              Precision: {form.precision.toUpperCase()} | Compute: {computeLabel}
+              Precision: {effectivePrecision.toUpperCase()}
+            {telemetry?.cuda_available === false ? " (CPU fallback)" : ""} | Compute: {computeLabel}
             </span>
           </div>
         </div>
@@ -721,15 +785,34 @@ export const TrainingView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsSaveModalOpen(true)}
+                disabled={checkpoints.length === 0}
                 className="btn btn-secondary btn-sm"
+                title={
+                  checkpoints.length === 0
+                    ? "No training checkpoint exists yet. Run training or load a checkpoint first."
+                    : "Save the best checkpoint as a local model package"
+                }
               >
                 <HardDrive className="w-3 h-3 text-[#A3A3A3]" /> Save Model
               </button>
               <button
                 onClick={handleStartTraining}
-                disabled={isSubmitting || datasets.length === 0 || !form.selectedDataset}
+                disabled={
+                  isSubmitting ||
+                  datasets.length === 0 ||
+                  !form.selectedDataset ||
+                  currentDataset?.available === false
+                }
                 className="btn btn-primary btn-sm flex items-center gap-1"
-                title={datasets.length === 0 ? "Upload a dataset in this workspace first" : undefined}
+                title={
+                  datasets.length === 0
+                    ? "Upload a dataset in this workspace first"
+                    : currentDataset?.available === false
+                    ? currentDataset.missing_reason || "The selected dataset is missing from disk"
+                    : !form.selectedDataset
+                    ? "Select a dataset before starting"
+                    : undefined
+                }
               >
                 <Play className="w-3 h-3 fill-current" /> Start Training
               </button>
@@ -784,9 +867,48 @@ export const TrainingView: React.FC = () => {
         </div>
       </div>
 
+      {terminalFailure && (
+        <div
+          role={terminalFailure.status === "FAILED" ? "alert" : "status"}
+          className={cn(
+            "p-2 rounded border text-xs flex items-start gap-2 font-mono",
+            terminalFailure.status === "FAILED"
+              ? "bg-red-950/30 border-red-800/60 text-red-200"
+              : "bg-amber-950/20 border-amber-800/50 text-amber-200"
+          )}
+        >
+          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-semibold">
+              {terminalFailure.status === "FAILED" ? "Last run failed" : "Last run stopped"} —{" "}
+              <span className="font-mono">{terminalFailure.id}</span>
+            </div>
+            <div className="break-words opacity-90">
+              {terminalFailure.error_message ||
+                (terminalFailure.status === "FAILED"
+                  ? "The worker reported a failure without a message. Check Logs for the traceback."
+                  : "The run ended before reaching its target. Resume from the latest checkpoint if available.")}
+            </div>
+          </div>
+        </div>
+      )}
+
       {feedback && (
-        <div className="p-2 rounded bg-[#262626] border border-[#333333] text-[#F2F2F2] text-xs flex items-center gap-2 font-mono">
-          <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80]" /> {feedback}
+        <div
+          role={feedbackError ? "alert" : "status"}
+          className={cn(
+            "p-2 rounded border text-xs flex items-center gap-2 font-mono",
+            feedbackError
+              ? "bg-red-950/30 border-red-800/60 text-red-200"
+              : "bg-[#262626] border-[#333333] text-[#F2F2F2]"
+          )}
+        >
+          {feedbackError ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
+          )}
+          {feedback}
         </div>
       )}
 
@@ -928,6 +1050,7 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <div className="flex items-center gap-1.5">
                   <select
+                    aria-label="Base network"
                     value={form.selectedNetwork}
                     onChange={(e) => updateForm("selectedNetwork", e.target.value)}
                     disabled={isRunning || isPaused}
@@ -954,25 +1077,30 @@ export const TrainingView: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-[10px] text-[#737373] uppercase font-medium block mb-1">
+                <label htmlFor="training-dataset" className="text-[10px] text-[#737373] uppercase font-medium block mb-1">
                   Dataset Source
                 </label>
                 <div className="flex items-center gap-1.5">
                   <select
+                    id="training-dataset"
+                    aria-label="Dataset source"
                     value={form.selectedDataset}
                     onChange={(e) => updateForm("selectedDataset", e.target.value)}
                     disabled={isRunning || isPaused || datasets.length === 0}
                     className="input flex-1"
                   >
-                    {datasets.length === 0 ? (
-                      <option value="">No datasets in workspace (Upload in Datasets)</option>
-                    ) : (
-                      datasets.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} {d.is_uploaded ? "(Uploaded)" : ""}
-                        </option>
-                      ))
+                    <option value="">Select a dataset…</option>
+                    {datasets.length === 0 && (
+                      <option value="" disabled>
+                        No datasets in workspace (Upload in Datasets)
+                      </option>
                     )}
+                    {datasets.map((d) => (
+                      <option key={d.id} value={d.id} disabled={d.available === false}>
+                        {d.name} {d.is_uploaded ? "(Uploaded)" : ""}
+                        {d.available === false ? " — missing from disk" : ""}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"
@@ -989,14 +1117,23 @@ export const TrainingView: React.FC = () => {
                     Tokenize
                   </button>
                 </div>
+                {currentDataset && currentDataset.available === false && (
+                  <p className="mt-1 text-[10px] text-red-300 flex items-start gap-1">
+                    <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
+                    {currentDataset.missing_reason ||
+                      "This dataset's source file is missing. Upload it again before training."}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
+                <label htmlFor="training-task" className="text-[10px] text-[#A3A3A3] uppercase font-semibold block mb-1">
                   Training Task
                 </label>
                 <select
-                  value={form.selectedTask}
+                  id="training-task"
+                  aria-label="Training task"
+                    value={form.selectedTask}
                   onChange={(e) => handleSelectTask(e.target.value)}
                   disabled={isRunning || isPaused}
                   className="input font-semibold"
@@ -1037,7 +1174,8 @@ export const TrainingView: React.FC = () => {
                 )}
               </div>
               <select
-                value={form.resumeCheckpoint}
+                aria-label="Resume from checkpoint"
+                    value={form.resumeCheckpoint}
                 onChange={(e) => updateForm("resumeCheckpoint", e.target.value)}
                 disabled={isRunning || isPaused || checkpoints.length === 0}
                 className="input"
@@ -1149,7 +1287,8 @@ export const TrainingView: React.FC = () => {
                         type="number"
                         min="1"
                         max="100"
-                        value={form.targetEpochs}
+                        aria-label="Epochs"
+                    value={form.targetEpochs}
                         onChange={(e) => updateForm("targetEpochs", Math.max(1, parseInt(e.target.value) || 1))}
                         disabled={isRunning || isPaused}
                         className="input w-16 text-center font-mono-num font-semibold"
@@ -1200,7 +1339,8 @@ export const TrainingView: React.FC = () => {
                         type="number"
                         min="100"
                         step="500"
-                        value={form.totalSteps}
+                        aria-label="Total steps"
+                    value={form.totalSteps}
                         onChange={(e) => updateForm("totalSteps", Math.max(10, parseInt(e.target.value) || 1000))}
                         disabled={isRunning || isPaused}
                         className="input w-24 text-center font-mono-num font-semibold"
@@ -1239,7 +1379,8 @@ export const TrainingView: React.FC = () => {
                   Optimizer
                 </label>
                 <select
-                  value={form.optimizer}
+                  aria-label="Optimizer"
+                    value={form.optimizer}
                   onChange={(e) => updateForm("optimizer", e.target.value)}
                   disabled={isRunning || isPaused}
                   className="input"
@@ -1255,7 +1396,8 @@ export const TrainingView: React.FC = () => {
                   Schedule
                 </label>
                 <select
-                  value={form.schedulerType}
+                  aria-label="Learning rate schedule"
+                    value={form.schedulerType}
                   onChange={(e) => updateForm("schedulerType", e.target.value)}
                   disabled={isRunning || isPaused}
                   className="input"
@@ -1274,7 +1416,8 @@ export const TrainingView: React.FC = () => {
                 <input
                   type="number"
                   step="any"
-                  value={form.peakLr}
+                  aria-label="AdamW learning rate"
+                    value={form.peakLr}
                   onChange={(e) => updateForm("peakLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1288,7 +1431,8 @@ export const TrainingView: React.FC = () => {
                 <input
                   type="number"
                   step="any"
-                  value={form.muonLr}
+                  aria-label="Muon learning rate"
+                    value={form.muonLr}
                   onChange={(e) => updateForm("muonLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1314,6 +1458,7 @@ export const TrainingView: React.FC = () => {
                     min="0"
                     max="30"
                     step="1"
+                    aria-label="Warmup ratio percent"
                     value={form.warmupPct}
                     onChange={(e) => updateForm("warmupPct", Math.max(0, Math.min(30, parseInt(e.target.value) || 0)))}
                     disabled={isRunning || isPaused}
@@ -1360,6 +1505,7 @@ export const TrainingView: React.FC = () => {
                     min="10"
                     max="95"
                     step="1"
+                    aria-label="Stable ratio percent"
                     value={form.stablePct}
                     onChange={(e) => updateForm("stablePct", Math.max(10, Math.min(95, parseInt(e.target.value) || 10)))}
                     disabled={isRunning || isPaused}
@@ -1408,7 +1554,8 @@ export const TrainingView: React.FC = () => {
                     <input
                       type="number"
                       step="any"
-                      value={form.minLr}
+                      aria-label="Minimum learning rate"
+                    value={form.minLr}
                       onChange={(e) => updateForm("minLr", isNaN(parseFloat(e.target.value)) ? 0 : parseFloat(e.target.value))}
                       disabled={isRunning || isPaused}
                       className="input text-xs font-mono-num font-semibold"
@@ -1462,6 +1609,7 @@ export const TrainingView: React.FC = () => {
                     Execution Device
                   </label>
                   <select
+                    aria-label="Execution device"
                     value={form.deviceMode}
                     onChange={(e) => {
                       const mode = e.target.value;
@@ -1483,12 +1631,16 @@ export const TrainingView: React.FC = () => {
                         </option>
                       ))
                     ) : (
-                      <option value="cuda:0">GPU 0 (CUDA Default)</option>
+                      <option value="" disabled>
+                        No CUDA GPU detected
+                      </option>
                     )}
                     <option value="cpu">CPU (Pure CPU Fallback)</option>
-                    <option value="multi_gpu">
-                      Multi-GPU Parallel ({computeTopology?.gpu_count || 2} GPUs)
-                    </option>
+                    {computeTopology?.devices?.length > 1 && (
+                      <option value="multi_gpu">
+                        Multi-GPU Parallel ({computeTopology.devices.length} GPUs)
+                      </option>
+                    )}
                     <option value="cluster">
                       Remote Node Cluster (PyTorch DDP)
                     </option>
@@ -1513,6 +1665,20 @@ export const TrainingView: React.FC = () => {
                 </div>
               </div>
 
+              {telemetry?.cuda_available === false && (
+                <div
+                  role="note"
+                  className="mt-2 flex items-start gap-2 rounded border border-amber-800/60 bg-amber-950/20 px-2.5 py-2 text-[10px] text-amber-200"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>CPU-only execution.</strong> Training runs in FP32 on the system
+                    CPU and can take minutes per step for a mid-size model. Start with one
+                    step to measure real step time before committing to a long run.
+                  </span>
+                </div>
+              )}
+
               {/* Cluster Parameters when "cluster" is selected */}
               {form.deviceMode === "cluster" && (
                 <div className="p-2.5 rounded bg-[#202020] border border-[#333333] space-y-2 mt-2">
@@ -1536,7 +1702,8 @@ export const TrainingView: React.FC = () => {
                       </label>
                       <input
                         type="text"
-                        value={form.clusterMasterAddr}
+                        aria-label="Cluster master address"
+                    value={form.clusterMasterAddr}
                         onChange={(e) => updateForm("clusterMasterAddr", e.target.value)}
                         disabled={isRunning || isPaused}
                         placeholder="127.0.0.1 or 192.168.1.100"
@@ -1550,7 +1717,8 @@ export const TrainingView: React.FC = () => {
                       </label>
                       <input
                         type="number"
-                        value={form.clusterMasterPort}
+                        aria-label="Cluster master port"
+                    value={form.clusterMasterPort}
                         onChange={(e) => updateForm("clusterMasterPort", parseInt(e.target.value) || 29500)}
                         disabled={isRunning || isPaused}
                         className="input text-xs font-mono text-center"
@@ -1564,7 +1732,8 @@ export const TrainingView: React.FC = () => {
                       <input
                         type="number"
                         min="1"
-                        value={form.clusterWorldSize}
+                        aria-label="Cluster world size"
+                    value={form.clusterWorldSize}
                         onChange={(e) => updateForm("clusterWorldSize", Math.max(1, parseInt(e.target.value) || 1))}
                         disabled={isRunning || isPaused}
                         className="input text-xs font-mono text-center"
@@ -1578,7 +1747,8 @@ export const TrainingView: React.FC = () => {
                       <input
                         type="number"
                         min="0"
-                        value={form.clusterRank}
+                        aria-label="Cluster rank"
+                    value={form.clusterRank}
                         onChange={(e) => updateForm("clusterRank", Math.max(0, parseInt(e.target.value) || 0))}
                         disabled={isRunning || isPaused}
                         className="input text-xs font-mono text-center"
@@ -1624,7 +1794,8 @@ export const TrainingView: React.FC = () => {
                       LoRA Rank (r)
                     </label>
                     <select
-                      value={form.loraR}
+                      aria-label="LoRA rank"
+                    value={form.loraR}
                       onChange={(e) => updateForm("loraR", parseInt(e.target.value) || 16)}
                       disabled={isRunning || isPaused}
                       className="input text-xs"
@@ -1641,7 +1812,8 @@ export const TrainingView: React.FC = () => {
                       LoRA Alpha (α)
                     </label>
                     <select
-                      value={form.loraAlpha}
+                      aria-label="LoRA alpha"
+                    value={form.loraAlpha}
                       onChange={(e) => updateForm("loraAlpha", parseInt(e.target.value) || 32)}
                       disabled={isRunning || isPaused}
                       className="input text-xs"
@@ -1704,7 +1876,8 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.microBatchSize}
+                  aria-label="Micro batch size"
+                    value={form.microBatchSize}
                   onChange={(e) => updateForm("microBatchSize", parseInt(e.target.value) || 4)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1717,7 +1890,8 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.gradAccumSteps}
+                  aria-label="Gradient accumulation steps"
+                    value={form.gradAccumSteps}
                   onChange={(e) => updateForm("gradAccumSteps", parseInt(e.target.value) || 8)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1730,7 +1904,8 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.seqLen}
+                  aria-label="Sequence length"
+                    value={form.seqLen}
                   onChange={(e) => updateForm("seqLen", parseInt(e.target.value) || 256)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1744,7 +1919,8 @@ export const TrainingView: React.FC = () => {
                 <input
                   type="number"
                   step="0.1"
-                  value={form.gradClip}
+                  aria-label="Gradient clipping norm"
+                    value={form.gradClip}
                   onChange={(e) => updateForm("gradClip", parseFloat(e.target.value) || 1.0)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1760,7 +1936,8 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.chkInterval}
+                  aria-label="Checkpoint interval"
+                    value={form.chkInterval}
                   onChange={(e) => updateForm("chkInterval", parseInt(e.target.value) || 500)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1773,7 +1950,8 @@ export const TrainingView: React.FC = () => {
                 </label>
                 <input
                   type="number"
-                  value={form.valInterval}
+                  aria-label="Validation interval"
+                    value={form.valInterval}
                   onChange={(e) => updateForm("valInterval", parseInt(e.target.value) || 250)}
                   disabled={isRunning || isPaused}
                   className="input font-mono-num font-semibold"
@@ -1852,7 +2030,7 @@ export const TrainingView: React.FC = () => {
       <ConfirmDialog
         isOpen={confirmStop}
         title="Halt training run"
-        message="Are you sure you want to stop training? State will be saved to disk."
+        message="Stop training? Completed steps and metrics are preserved. In-progress work and an unsaved checkpoint may be lost."
         confirmLabel="Halt training"
         cancelLabel="Continue"
         variant="danger"

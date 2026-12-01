@@ -75,7 +75,7 @@ export default function Home() {
             <dl className="hero-facts">
               <div><b>63</b>desktop commands</div>
               <div><b>96</b>HTTP routes</div>
-              <div><b>414</b>Python tests</div>
+              <div><b>427</b>Python tests</div>
             </dl>
           </div>
 
@@ -180,7 +180,7 @@ export default function Home() {
             </div>
             <div className="note">
               <strong>How it was checked</strong>
-              414 Python tests on CPU, 11 Vitest tests, a TypeScript check, a production build
+              427 Python tests on CPU, 11 Vitest tests, a TypeScript check, a production build
               of the desktop frontend (13 routes, 15 HTML files), and Rust <code>cargo check</code>.
               The GGUF llama.cpp smoke test is from an earlier pass. Rust unit tests and GPU
               runs were not executed in the latest pass.

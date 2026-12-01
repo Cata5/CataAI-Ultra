@@ -27,7 +27,7 @@ import {
 import { cn } from "@/lib/utils";
 
 type LogLevelFilter = "ALL" | "ERROR" | "WARN" | "INFO" | "DEBUG";
-type LogSourceFilter = "ALL" | "WORKER" | "TAURI" | "SYSTEM" | "DATABASE";
+type LogSourceFilter = "ALL" | "WORKER" | "BACKEND" | "TAURI" | "SYSTEM" | "DATABASE";
 
 export const LogsView: React.FC = () => {
   const [logs, setLogs] = useState<SystemLogEntry[]>([]);
@@ -351,6 +351,7 @@ export const LogsView: React.FC = () => {
           >
             <option value="ALL">All Sources</option>
             <option value="WORKER">Worker (PyTorch/CUDA)</option>
+            <option value="BACKEND">Backend (Python server)</option>
             <option value="TAURI">Tauri (Rust Supervisor)</option>
             <option value="SYSTEM">System & Panic</option>
             <option value="DATABASE">Database & Storage</option>
@@ -455,6 +456,8 @@ export const LogsView: React.FC = () => {
                           ? "bg-amber-950/40 text-amber-300 border border-amber-800/40"
                           : log.source === "SYSTEM"
                           ? "bg-cyan-950/40 text-cyan-300 border border-cyan-800/40"
+                          : log.source === "BACKEND"
+                          ? "bg-sky-950/40 text-sky-300 border border-sky-800/40"
                           : "bg-emerald-950/40 text-emerald-300 border border-emerald-800/40"
                       )}
                     >

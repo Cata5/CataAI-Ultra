@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  FolderKanban,
   Boxes,
   Network,
   Database,
@@ -39,7 +38,6 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Workspace",
     items: [
       { name: "Overview", href: "/", icon: LayoutDashboard },
-      { name: "Projects", href: "/projects", icon: FolderKanban },
       { name: "Models", href: "/models", icon: Boxes },
     ],
   },
@@ -79,8 +77,9 @@ export const Sidebar: React.FC = () => {
     ? telemetry.device_name.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "")
     : "GPU";
 
-  const vramUsedMb = Math.round(telemetry?.memory_used_mb ?? telemetry?.used_vram_mb ?? 0);
-  const vramTotalMb = Math.round(telemetry?.memory_total_mb ?? telemetry?.total_vram_mb ?? 6144);
+  const vramUsedMb = telemetry?.memory_used_mb ?? telemetry?.used_vram_mb;
+  const vramTotalMb = telemetry?.memory_total_mb ?? telemetry?.total_vram_mb;
+  const hasVram = vramTotalMb != null && vramTotalMb > 0;
 
   return (
     <aside
@@ -182,19 +181,29 @@ export const Sidebar: React.FC = () => {
             </button>
             <div
               className="w-2 h-2 rounded-full bg-[#737373]"
-              title={`${deviceShort} · ${vramUsedMb}/${vramTotalMb} MB`}
+              title={hasVram ? `${deviceShort} · ${Math.round(vramUsedMb ?? 0)}/${Math.round(vramTotalMb ?? 0)} MB` : deviceShort}
             />
           </div>
         ) : (
           <div className="bg-[#1B1B1B] p-2 rounded border border-[#262626] font-mono text-[10px] space-y-1">
             <div className="flex items-center justify-between text-[#737373]">
               <span className="truncate">{deviceShort}</span>
-              <span className="text-[#A3A3A3] font-mono-num">{telemetry?.gpu_utilization_pct ?? telemetry?.gpu_util_percent ?? 0}%</span>
+              <span className="text-[#A3A3A3] font-mono-num">
+                {telemetry?.gpu_utilization_pct != null || telemetry?.gpu_util_percent != null
+                  ? `${Math.round(telemetry.gpu_utilization_pct ?? telemetry.gpu_util_percent ?? 0)}%`
+                  : telemetry?.cpu_threads
+                  ? `${telemetry.cpu_threads} thr`
+                  : "—"}
+              </span>
             </div>
             <div className="flex items-center justify-between text-[#737373]">
-              <span>VRAM</span>
+              <span>{hasVram ? "VRAM" : "DEVICE"}</span>
               <span className="text-[#A3A3A3] font-mono-num">
-                {vramUsedMb} / {vramTotalMb} MB
+                {hasVram
+                  ? `${Math.round(vramUsedMb ?? 0)} / ${Math.round(vramTotalMb ?? 0)} MB`
+                  : telemetry?.cuda_available === false
+                  ? "CPU only"
+                  : "—"}
               </span>
             </div>
           </div>

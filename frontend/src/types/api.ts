@@ -62,6 +62,7 @@ export interface SystemStatus {
   active_workspace?: string;
   latest_metrics: MetricPoint | null;
   alerts_count: number;
+  last_run?: RunItem | null;
   timestamp: number;
 }
 
@@ -119,6 +120,12 @@ export interface HardwareTelemetry {
   throttle_reasons?: string[];
   timestamp: number;
   is_available?: boolean;
+  torch_version?: string;
+  cuda_version?: string | null;
+  cpu_threads?: number;
+  flash_attention_available?: boolean;
+  liger_kernel_available?: boolean;
+  muon_available?: boolean;
 }
 
 export interface WorkspaceItem {
@@ -166,11 +173,14 @@ export interface RunItem {
   status: RunState;
   config: Record<string, any>;
   started_at: string;
+  created_at?: string;
   completed_at?: string | null;
   total_steps: number;
   total_tokens: number;
   best_val_loss?: number | null;
   final_loss?: number | null;
+  error_message?: string | null;
+  workspace_id?: string;
 }
 
 export interface CheckpointItem {
@@ -199,6 +209,13 @@ export interface DatasetItem {
   stats?: Record<string, any>;
   created_at?: string;
   is_uploaded?: boolean;
+  file_path?: string;
+  file_size_bytes?: number;
+  size_bytes?: number;
+  available?: boolean;
+  file_exists?: boolean;
+  token_cache_exists?: boolean;
+  missing_reason?: string | null;
 }
 
 export interface DatasetOperationStatus {
@@ -302,7 +319,7 @@ export interface SystemLogEntry {
   id: number;
   timestamp: string;
   level: "ERROR" | "WARN" | "INFO" | "DEBUG";
-  source: "WORKER" | "TAURI" | "SYSTEM" | "DATABASE";
+  source: "WORKER" | "BACKEND" | "TAURI" | "SYSTEM" | "DATABASE";
   message: string;
   raw: string;
 }

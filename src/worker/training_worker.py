@@ -310,6 +310,49 @@ class TrainingWorkerProcess:
         except Exception as e:
             logger.error("Failed to enqueue worker event: %s", e)
 
+    def _fail_run(
+        self,
+        run_id: str,
+        message: str,
+        category: str = "TRAINING_FAILED",
+        step: int = 0,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Persists and broadcasts a failure so the UI never sees a silent stop."""
+        logger.error("Run %s failed: %s", run_id, message)
+        try:
+            self.db.log_alert(
+                level="CRITICAL",
+                category=category,
+                message=message,
+                run_id=run_id,
+                step=step,
+            )
+        except Exception as exc:
+            logger.warning("Could not log failure alert for %s: %s", run_id, exc)
+        try:
+            self.db.update_run_status(
+                run_id,
+                RunState.FAILED.value,
+                step=step,
+                error_message=message,
+            )
+        except Exception as exc:
+            logger.warning("Could not persist failure for %s: %s", run_id, exc)
+        payload: Dict[str, Any] = {"error": message}
+        if extra:
+            payload.update(extra)
+        self._send_event(WorkerEvent(
+            event_type=EventType.RUN_FAILED,
+            run_id=run_id,
+            step=step,
+            payload=payload,
+        ))
+        try:
+            self.state_machine.transition_to(RunState.FAILED)
+        except Exception:
+            pass
+
     def _save_checkpoint(self, **kwargs: Any) -> Path:
         """Save a checkpoint with the active phase/dataset progress attached."""
         kwargs.setdefault("phase_start_tokens", self.phase_start_tokens)
@@ -428,7 +471,7 @@ class TrainingWorkerProcess:
             payload.get("dataset_id")
             or payload.get("dataset_source")
             or payload.get("dataset")
-            or "tech_wiki_ro"
+            or ""
         )
         config_opt = payload.get("config_opt", {})
         config_es = payload.get("config_early_stopping", {})
@@ -547,6 +590,14 @@ class TrainingWorkerProcess:
                     workspace_id=self.workspace_id,
                 )
 
+        if not str(dataset_source).strip():
+            self._fail_run(
+                run_id,
+                "No dataset was selected. Choose a dataset before starting training.",
+                category="DATASET_MISSING",
+            )
+            return
+
         target_device_str = payload.get("device")
         # Handle 'auto', empty, 'cluster', 'multi_gpu', or unrecognised device strings safely
         if not target_device_str or str(target_device_str).strip().lower() in ("auto", "default", "cluster", "multi_gpu"):
@@ -644,7 +695,7 @@ class TrainingWorkerProcess:
                     model = wrap_model_for_ddp(model, device, local_rank=dist_rank)
                 except Exception as ddp_err:
                     logger.exception("DDP wrapping failed: %s", ddp_err)
-                    self.state_machine.transition_to(RunState.FAILED)
+                    self._fail_run(run_id, f"Distributed model wrapping failed: {ddp_err}", category="DDP_FAILED")
                     return
 
             self.param_count = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -662,12 +713,7 @@ class TrainingWorkerProcess:
                     logger.warning("Multi-GPU wrapping failed: %s", mgpu_err)
         except Exception as e:
             logger.exception("Failed to initialize model: %s", e)
-            self._send_event(WorkerEvent(
-                event_type=EventType.RUN_FAILED,
-                run_id=run_id,
-                payload={"error": f"Model initialization failed: {e}"},
-            ))
-            self.state_machine.transition_to(RunState.FAILED)
+            self._fail_run(run_id, f"Model initialization failed: {e}", category="MODEL_INIT_FAILED")
             return
 
         # 2. Configure Optimizers & Scheduler
@@ -683,9 +729,20 @@ class TrainingWorkerProcess:
                 decay_style=str(config_opt.get("decay_style", "cosine")),
             )
 
+            requested_precision = str(payload.get("precision") or "auto").strip().lower()
+            if device.type == "cuda":
+                dtype = torch.float16 if requested_precision in ("fp16", "float16") else torch.bfloat16
+            else:
+                dtype = torch.float32
+                if requested_precision in ("bf16", "bfloat16", "fp16", "float16"):
+                    logger.warning(
+                        "Requested precision %s is not supported on %s; training uses float32.",
+                        requested_precision, device.type,
+                    )
+            logger.info("Training precision: %s (requested=%s)", dtype, requested_precision)
             training_cfg = TrainingConfig(
                 device=str(device),
-                dtype=torch.bfloat16 if device.type == "cuda" else torch.float32,
+                dtype=dtype,
                 max_grad_norm=float(config_opt.get("max_grad_norm", 1.0)),
                 grad_accum_steps=int(config_opt.get("grad_accum_steps", 2)),
                 micro_batch_size=int(config_opt.get("micro_batch_size", 4)),
@@ -712,12 +769,7 @@ class TrainingWorkerProcess:
             )
         except Exception as e:
             logger.exception("Failed to configure trainer/optimizer: %s", e)
-            self._send_event(WorkerEvent(
-                event_type=EventType.RUN_FAILED,
-                run_id=run_id,
-                payload={"error": f"Optimizer setup failed: {e}"},
-            ))
-            self.state_machine.transition_to(RunState.FAILED)
+            self._fail_run(run_id, f"Optimizer setup failed: {e}", category="OPTIMIZER_FAILED")
             return
 
         # 3. Load Checkpoint (Full State Restoration: Weights + Optimizers + Scheduler + RNG)
@@ -801,21 +853,12 @@ class TrainingWorkerProcess:
                 # Never silently continue from step 0 with freshly initialised weights:
                 # the run would look like a resume while discarding all previous training.
                 logger.error("Could not fully load checkpoint %s: %s", checkpoint_to_load, e)
-                self.db.log_alert(
-                    level="CRITICAL",
+                self._fail_run(
+                    run_id,
+                    f"Failed to resume from checkpoint {checkpoint_to_load}: {e}",
                     category="CHECKPOINT_LOAD_FAILED",
-                    message=f"Failed to resume from {checkpoint_to_load}: {e}",
-                    run_id=run_id,
+                    extra={"checkpoint": str(checkpoint_to_load)},
                 )
-                self.state_machine.transition_to(RunState.FAILED)
-                self._send_event(WorkerEvent(
-                    event_type=EventType.RUN_FAILED,
-                    run_id=run_id,
-                    payload={
-                        "error": f"Failed to resume from checkpoint {checkpoint_to_load}: {e}",
-                        "checkpoint": str(checkpoint_to_load),
-                    },
-                ))
                 return
 
         # Checkpoint resume & target steps resolution:
@@ -868,12 +911,7 @@ class TrainingWorkerProcess:
             )
         except Exception as e:
             logger.exception("Dataset load failed: %s", e)
-            self._send_event(WorkerEvent(
-                event_type=EventType.RUN_FAILED,
-                run_id=run_id,
-                payload={"error": f"Dataset loading failed: {e}"},
-            ))
-            self.state_machine.transition_to(RunState.FAILED)
+            self._fail_run(run_id, f"Dataset loading failed: {e}", category="DATASET_LOAD_FAILED")
             return
 
         is_seq_tokens = (train_inputs.dim() == 1)
@@ -891,20 +929,7 @@ class TrainingWorkerProcess:
                     f"Dataset token ids reach {observed_max}, but the selected network's "
                     f"vocabulary is {model_vocab}. Choose a tokenizer/network pair with the same vocabulary."
                 )
-                logger.error(message)
-                self.db.log_alert(
-                    level="CRITICAL",
-                    category="TOKENIZER_MISMATCH",
-                    message=message,
-                    run_id=run_id,
-                )
-                self._send_event(WorkerEvent(
-                    event_type=EventType.RUN_FAILED,
-                    run_id=run_id,
-                    payload={"error": message},
-                ))
-                if self.state_machine.can_transition_to(RunState.FAILED):
-                    self.state_machine.transition_to(RunState.FAILED)
+                self._fail_run(run_id, message, category="TOKENIZER_MISMATCH")
                 return
         else:
             batch_len = training_cfg.micro_batch_size
@@ -1613,9 +1638,10 @@ class TrainingWorkerProcess:
                 }
 
                 metrics_buffer.append(metric_dict)
-                if len(metrics_buffer) >= 5 or val_loss is not None:
-                    self.db.log_metrics_batch(run_id, metrics_buffer)
-                    metrics_buffer.clear()
+                # Flush every completed step. Batching five steps meant a stop or
+                # crash between flushes erased already-finished work from history.
+                self.db.log_metrics_batch(run_id, metrics_buffer)
+                metrics_buffer.clear()
 
                 # Dispatch step event
                 self._send_event(WorkerEvent(

@@ -12,12 +12,38 @@ export const StatusBar: React.FC = () => {
   const { status } = useSystemStatus(4000);
   const { telemetry } = useHardwareTelemetry(2500);
 
-  const runId = status?.run_id || "None";
-  const step = latestMetric?.step ?? status?.latest_metrics?.step ?? 0;
-  const tokens = latestMetric?.tokens_seen ?? status?.latest_metrics?.tokens_seen ?? 0;
-  const tokPerSec = latestMetric?.tokens_per_second ?? status?.latest_metrics?.tokens_per_second ?? 0;
-  const loss = latestMetric?.loss ?? status?.latest_metrics?.loss ?? null;
-  const phase = latestMetric?.phase ?? status?.latest_metrics?.phase ?? "IDLE";
+  const lastRun = status?.last_run;
+  // Once the control plane is idle, report the last run's real terminal state
+  // instead of dropping back to IDLE while still showing its final metrics.
+  const runState = status?.run_id
+    ? status?.state ?? "IDLE"
+    : lastRun?.status ?? status?.state ?? "IDLE";
+  const terminal = runState === "STOPPED" || runState === "FAILED" || runState === "COMPLETED";
+  const runId = status?.run_id ?? (terminal ? lastRun?.id : latestMetric?.run_id) ?? "None";
+  const step =
+    latestMetric?.step ??
+    status?.latest_metrics?.step ??
+    (terminal ? lastRun?.total_steps : 0) ??
+    0;
+  const tokens =
+    latestMetric?.tokens_seen ??
+    status?.latest_metrics?.tokens_seen ??
+    (terminal ? lastRun?.total_tokens : 0) ??
+    0;
+  const tokPerSec = terminal
+    ? 0
+    : latestMetric?.tokens_per_second ?? status?.latest_metrics?.tokens_per_second ?? 0;
+  const loss =
+    latestMetric?.loss ??
+    status?.latest_metrics?.loss ??
+    (terminal ? lastRun?.final_loss : null) ??
+    null;
+  // A missing phase must never read as IDLE while the run itself is active.
+  const phase = terminal
+    ? runState
+    : latestMetric?.phase ??
+      status?.latest_metrics?.phase ??
+      (runState === "RUNNING" ? "TRAINING" : runState);
 
   return (
     <footer className="h-6 border-t border-[#333333] bg-[#141414] px-3 flex items-center justify-between text-[11px] font-mono text-[#737373] select-none shrink-0 z-20">
@@ -69,18 +95,24 @@ export const StatusBar: React.FC = () => {
           <>
             <div className="flex items-center gap-1.5">
               <HardDrive className="w-3 h-3 text-[#737373]" />
-              <span>VRAM:</span>
+              <span>{telemetry.total_vram_mb ? "VRAM:" : "DEVICE:"}</span>
               <span className="text-[#A3A3A3] font-mono-num">
-                {Math.round(telemetry.memory_used_mb ?? telemetry.used_vram_mb ?? 0)} / {Math.round(telemetry.memory_total_mb ?? telemetry.total_vram_mb ?? 6144)} MB
+                {telemetry.total_vram_mb
+                  ? `${Math.round(telemetry.used_vram_mb ?? 0)} / ${Math.round(telemetry.total_vram_mb)} MB`
+                  : telemetry.cuda_available
+                  ? telemetry.device_name || "GPU"
+                  : `CPU${telemetry.cpu_threads ? ` · ${telemetry.cpu_threads} threads` : ""}`}
               </span>
             </div>
 
-            <div className="hidden sm:flex items-center gap-1.5">
-              <Flame className="w-3 h-3 text-[#737373]" />
-              <span className="text-[#A3A3A3] font-mono-num">
-                {Math.round(telemetry.temperature_c ?? 0)}°C
-              </span>
-            </div>
+            {telemetry.temperature_c != null && (
+              <div className="hidden sm:flex items-center gap-1.5">
+                <Flame className="w-3 h-3 text-[#737373]" />
+                <span className="text-[#A3A3A3] font-mono-num">
+                  {Math.round(telemetry.temperature_c)}°C
+                </span>
+              </div>
+            )}
           </>
         )}
 

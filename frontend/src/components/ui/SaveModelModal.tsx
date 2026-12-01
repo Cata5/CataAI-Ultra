@@ -32,14 +32,43 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedResult, setSavedResult] = useState<any | null>(null);
+  const [hasWeights, setHasWeights] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setModelName(defaultModelId);
       setError(null);
       setSavedResult(null);
+      setHasWeights(null);
+      let alive = true;
+      void Promise.allSettled([api.listCheckpoints(), api.getSystemStatus()])
+        .then(([checkpoints, status]) => {
+          if (!alive) return;
+          const checkpointCount = checkpoints.status === "fulfilled" ? checkpoints.value.length : 0;
+          const runningState =
+            status.status === "fulfilled" ? String((status.value as any)?.state || "") : "";
+          setHasWeights(
+            checkpointCount > 0 ||
+              ["STARTING", "RUNNING", "PAUSING", "PAUSED"].includes(runningState)
+          );
+        })
+        .catch(() => {
+          if (alive) setHasWeights(false);
+        });
+      return () => {
+        alive = false;
+      };
     }
   }, [isOpen, defaultModelId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isSaving) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSaving, onClose]);
 
   if (!isOpen) return null;
 
@@ -58,8 +87,10 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
       } else {
         throw new Error("Failed to save local model package.");
       }
-    } catch (e: any) {
-      setError(e?.message || "Failed to save model locally.");
+    } catch (e: unknown) {
+      const message =
+        typeof e === "string" ? e : e instanceof Error ? e.message : "Failed to save model locally.";
+      setError(message);
     } finally {
       setIsSaving(false);
     }
@@ -67,10 +98,16 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm font-mono">
-      <div className="bg-[#202020] border border-[#333333] rounded-lg w-full max-w-md p-4 shadow-xl relative">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Save model locally"
+        className="bg-[#202020] border border-[#333333] rounded-lg w-full max-w-md p-4 shadow-xl relative"
+      >
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close save model dialog"
           className="absolute top-3 right-3 p-1 rounded text-[#737373] hover:text-[#F2F2F2] hover:bg-[#262626] transition-colors"
         >
           <X className="w-3.5 h-3.5" />
@@ -101,10 +138,11 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
 
             {/* Model Name Input */}
             <div>
-              <label className="block text-[10px] uppercase font-medium text-[#737373] mb-1">
+              <label htmlFor="save-model-alias" className="block text-[10px] uppercase font-medium text-[#737373] mb-1">
                 Model Name / Alias
               </label>
               <input
+                id="save-model-alias"
                 type="text"
                 value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
@@ -187,6 +225,13 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
               </ul>
             </div>
 
+            {hasWeights === false && (
+              <div className="p-2 rounded bg-[rgba(250,204,21,0.08)] border border-[rgba(250,204,21,0.3)] text-[#facc15] flex items-center gap-1.5 text-[11px]">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>No checkpoint or active training weights exist yet. Run training first.</span>
+              </div>
+            )}
+
             {/* Footer Buttons */}
             <div className="flex justify-end gap-2 pt-2 border-t border-[#262626]">
               <Button variant="ghost" size="sm" onClick={onClose} disabled={isSaving}>
@@ -197,6 +242,7 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
                 size="sm"
                 onClick={handleSave}
                 loading={isSaving}
+                disabled={hasWeights === false || hasWeights === null}
                 icon={<Bookmark className="w-3 h-3 fill-current" />}
               >
                 Save Model

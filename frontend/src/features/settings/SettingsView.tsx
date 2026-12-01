@@ -52,6 +52,7 @@ export const SettingsView: React.FC = () => {
   const [isImporting, setIsImporting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isTestingWebhook, setIsTestingWebhook] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -106,9 +107,11 @@ export const SettingsView: React.FC = () => {
       await api.saveSettings({ [field]: "" });
       setSecretsConfigured((prev) => ({ ...prev, [field]: false }));
       setSecretDrafts((prev) => ({ ...prev, [field]: "" }));
+      setFeedbackError(false);
       setFeedback("Stored credential removed.");
     } catch (e: any) {
-      alert(`Could not clear credential: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Could not clear credential: ${e.message}`);
     }
   };
 
@@ -117,9 +120,11 @@ export const SettingsView: React.FC = () => {
     try {
       const result = await api.togglePlugin(plugin.id, enabled);
       setPlugins(result.plugins || []);
+      setFeedbackError(false);
       setFeedback(result.message || `Plugin ${plugin.name} ${enabled ? "enabled" : "disabled"}.`);
     } catch (e: any) {
-      alert(`Plugin error: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Plugin error: ${e.message}`);
     } finally {
       setPluginBusy(null);
     }
@@ -137,9 +142,11 @@ export const SettingsView: React.FC = () => {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
+      setFeedbackError(false);
       setFeedback("Workspace archive downloaded (manifest + checksums included).");
     } catch (e: any) {
-      alert(`Export failed: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Export failed: ${e.message}`);
     } finally {
       setIsExporting(false);
     }
@@ -152,11 +159,13 @@ export const SettingsView: React.FC = () => {
     setIsImporting(true);
     try {
       const res = await api.importWorkspaceArchive(file);
+      setFeedbackError(false);
       setFeedback(
         `Imported workspace '${res.workspace?.name}' with ${res.runs_imported} runs and ${res.files_imported} files.`,
       );
     } catch (e: any) {
-      alert(`Import failed: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Import failed: ${e.message}`);
     } finally {
       setIsImporting(false);
     }
@@ -200,10 +209,12 @@ export const SettingsView: React.FC = () => {
         telegram_bot_token: prev.telegram_bot_token || Boolean(secretDrafts.telegram_bot_token),
       }));
       setSecretDrafts({ discord_webhook_url: "", telegram_bot_token: "" });
+      setFeedbackError(false);
       setFeedback("Settings successfully persisted to SQLite database.");
       setTimeout(() => setFeedback(null), 4000);
     } catch (e: any) {
-      alert(`Save failed: ${e.message}`);
+      setFeedbackError(true);
+      setFeedback(`Save failed: ${e.message}`);
     } finally {
       setIsSaving(false);
     }
@@ -250,10 +261,10 @@ export const SettingsView: React.FC = () => {
     },
     {
       header: "TIMESTAMP",
-      accessorKey: "created_at",
+      accessorKey: "timestamp",
       cell: (item) => (
         <span className="text-[#737373] text-[10px]">
-          {formatDateTime(item.created_at)}
+          {formatDateTime(item.timestamp ?? item.created_at)}
         </span>
       ),
     },
@@ -297,8 +308,8 @@ export const SettingsView: React.FC = () => {
 
       {feedback && (
         <InlineAlert
-          tone="success"
-          title="Configuration updated"
+          tone={feedbackError ? "error" : "success"}
+          title={feedbackError ? "Action failed" : "Configuration updated"}
           message={feedback}
           onDismiss={() => setFeedback(null)}
         />

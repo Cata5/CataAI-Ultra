@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import queue as queue_module
 import threading
 import time
 from pathlib import Path
@@ -115,9 +116,67 @@ class WorkerManager:
                 event_dict = self._event_queue.get(timeout=0.1)
                 event = WorkerEvent.from_dict(event_dict)
                 self._process_event(event)
-            except Exception:
-                # Queue empty or timeout
-                pass
+            except queue_module.Empty:
+                # Drain the queue before declaring a dead process, otherwise a
+                # queued RUN_COMPLETED/RUN_FAILED event can lose a race with the
+                # exit-code check.
+                self._recover_dead_worker()
+            except Exception as exc:
+                logger.warning("Worker event listener error: %s", exc)
+
+    def _recover_dead_worker(self) -> bool:
+        """Turns a crashed worker into a visible FAILED run instead of STARTING forever."""
+        process = self._process
+        if process is None or process.is_alive():
+            return False
+        if self.current_state not in (RunState.STARTING, RunState.RUNNING, RunState.PAUSED):
+            return False
+        exitcode = process.exitcode
+        run_id = self.current_run_id
+        self._process = None
+        error = (
+            "Training worker exited unexpectedly"
+            + (f" with code {exitcode}" if exitcode is not None else "")
+            + " before reporting a terminal state. Check the Logs view for details."
+        )
+        self._process_event(
+            WorkerEvent(
+                event_type=EventType.RUN_FAILED,
+                run_id=run_id,
+                payload={"error": error},
+                timestamp=time.time(),
+            )
+        )
+        self.current_run_id = None
+        return True
+
+    def _finalize_run(self, run_id: Optional[str], state: RunState, error_message: Optional[str] = None) -> None:
+        """Persists a terminal state even when the worker cannot flush it itself."""
+        if not run_id:
+            return
+        metrics = dict(self.latest_metrics or {})
+        if not metrics or not metrics.get("step"):
+            try:
+                latest = self.db.get_latest_metric(run_id)
+                if latest:
+                    metrics = dict(latest)
+            except Exception as exc:
+                logger.debug("Could not read latest metric for %s: %s", run_id, exc)
+        step = int(metrics.get("step") or 0)
+        # STEP_COMPLETED payloads use tokens_seen; older rows may use tokens.
+        tokens = int(metrics.get("tokens_seen") or metrics.get("tokens") or 0)
+        try:
+            self.db.update_run_status(
+                run_id,
+                state.value,
+                step=step,
+                tokens=tokens,
+                best_val_loss=metrics.get("latest_val_loss") or metrics.get("val_loss"),
+                final_loss=metrics.get("train_loss") or metrics.get("loss"),
+                error_message=error_message,
+            )
+        except Exception as exc:
+            logger.error("Could not persist terminal state for %s: %s", run_id, exc)
 
     def _process_event(self, event: WorkerEvent) -> None:
         et = event.event_type
@@ -125,7 +184,7 @@ class WorkerManager:
             new_state_str = event.payload.get("new_state", "IDLE")
             try:
                 self.current_state = RunState(new_state_str)
-                self.state_machine.current_state = self.current_state
+                self.state_machine.force_state(self.current_state)
             except ValueError:
                 pass
         elif et == EventType.STEP_COMPLETED:
@@ -145,16 +204,28 @@ class WorkerManager:
         elif et == EventType.RUN_STARTED:
             self.current_run_id = event.run_id
             self.current_state = RunState.RUNNING
-            self.state_machine.current_state = self.current_state
+            self.state_machine.force_state(self.current_state)
             self.latest_metrics.update(event.payload)
         elif et in (EventType.RUN_STOPPED, EventType.RUN_COMPLETED, EventType.RUN_FAILED):
             if et == EventType.RUN_STOPPED:
                 self.current_state = RunState.STOPPED
+                logger.info("Run %s stopped by user", event.run_id or self.current_run_id or "?")
+                self._finalize_run(event.run_id or self.current_run_id, RunState.STOPPED)
             elif et == EventType.RUN_COMPLETED:
                 self.current_state = RunState.COMPLETED
+                logger.info("Run %s completed", event.run_id or self.current_run_id or "?")
+                self._finalize_run(event.run_id or self.current_run_id, RunState.COMPLETED)
             elif et == EventType.RUN_FAILED:
                 self.current_state = RunState.FAILED
-            self.state_machine.current_state = self.current_state
+                error = str(event.payload.get("error") or "Training worker failed without an error message.")
+                # The worker runs in a separate process, so mirror its failure into
+                # this process log ring; otherwise /api/logs shows nothing.
+                logger.error("Run %s failed: %s", event.run_id or self.current_run_id or "?", error)
+                self._finalize_run(event.run_id or self.current_run_id, RunState.FAILED, error)
+            self.state_machine.force_state(self.current_state)
+            # The run is closed in SQLite; do not keep it as the control plane's
+            # active id, or /api/system/status reports a stale run after failure.
+            self.current_run_id = None
 
         # Broadcast to UI WebSockets
         self._broadcast(event)
@@ -172,13 +243,22 @@ class WorkerManager:
         return False
 
     def start_run(self, payload: Dict[str, Any]) -> bool:
-        if self.current_state in (RunState.RUNNING, RunState.STARTING):
+        if self.current_state in (RunState.RUNNING, RunState.STARTING, RunState.STOPPING):
             logger.warning("Cannot start run: worker is already %s", self.current_state.value)
             return False
         with self._lock:
             self._reap_token += 1
+        run_id = str(payload.get("run_id") or "").strip() or None
+        self.current_run_id = run_id
+        self.current_state = RunState.STARTING
+        self.state_machine.force_state(RunState.STARTING)
+        self.latest_metrics = {}
         cmd = WorkerCommand(command_type=CommandType.START_RUN, payload=payload)
-        return self.send_command(cmd)
+        sent = self.send_command(cmd)
+        if not sent:
+            self.current_state = RunState.IDLE
+            self.current_run_id = None
+        return sent
 
     def pause_run(self) -> bool:
         cmd = WorkerCommand(command_type=CommandType.PAUSE_RUN)
@@ -189,14 +269,29 @@ class WorkerManager:
         return self.send_command(cmd)
 
     def stop_run(self) -> bool:
+        # Do not spawn a worker just to stop a run that is not running.
+        if not self._process or not self._process.is_alive():
+            # Idempotent stop: close any run still attached to this manager, then
+            # return the control plane to IDLE because nothing is executing.
+            self._finalize_run(self.current_run_id, RunState.STOPPED, "Stopped: no active worker process was running.")
+            self.current_run_id = None
+            self.current_state = RunState.IDLE
+            self.state_machine.force_state(RunState.IDLE)
+            return True
         cmd = WorkerCommand(command_type=CommandType.STOP_RUN)
         sent = self.send_command(cmd)
-        if sent and self.current_state in (RunState.RUNNING, RunState.PAUSED, RunState.STARTING):
+        if sent and self.current_state in (RunState.RUNNING, RunState.PAUSED, RunState.STARTING, RunState.PAUSING):
             self.current_state = RunState.STOPPING
+            try:
+                if self.current_run_id:
+                    self.db.update_run_status(self.current_run_id, RunState.STOPPING.value)
+            except Exception as exc:
+                logger.debug("Could not mark run %s as STOPPING: %s", self.current_run_id, exc)
 
         # Ensure worker process exits cleanly and CUDA context is completely released back to the OS
         with self._lock:
             reap_token = self._reap_token
+            run_id_at_stop = self.current_run_id
 
         def _reap_worker_process():
             time.sleep(2.5)
@@ -216,7 +311,14 @@ class WorkerManager:
                     except Exception as e:
                         logger.warning("Error reaping worker process: %s", e)
                     self._process = None
-                    self.current_state = RunState.STOPPED
+                # The worker may have been killed mid-step before it could flush
+                # its terminal row. Finalize here so a stopped run can never stay
+                # RUNNING/STOPPING forever in SQLite.
+                self._finalize_run(run_id_at_stop, RunState.STOPPED)
+                if self.current_run_id == run_id_at_stop:
+                    self.current_run_id = None
+                    self.current_state = RunState.IDLE
+                    self.state_machine.force_state(RunState.IDLE)
 
         threading.Thread(target=_reap_worker_process, daemon=True).start()
         return sent

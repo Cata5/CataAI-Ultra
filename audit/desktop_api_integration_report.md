@@ -101,7 +101,7 @@ A comprehensive end-to-end integration audit was performed on the desktop versio
 | **Run Metrics** | `api.getRunMetrics` | `get_run_metrics` | SQLite `metrics` table query | Verified Parity |
 | **List Checkpoints** | `api.listCheckpoints` | `list_checkpoints` | Recursive scan + metadata sidecars | Verified Parity |
 | **Delete Checkpoint** | `api.deleteCheckpoint` | `delete_checkpoint` | Deletes `.pt`, `.json`, & DB record | Verified Parity |
-| **Save Local Model** | `api.saveLocalModel` | `save_local_model` | Exports package into `models/export` | Verified Parity |
+| **Save Local Model** | `api.saveLocalModel` | `save_local_model` | Runs `model_ops save-model`; packages best or newest checkpoint with metadata | Verified Parity (AUD-038) |
 | **List Datasets** | `api.listDatasets` | `list_datasets` | Multi-dir scan + token cache check | Verified Parity |
 | **Upload Dataset** | `api.uploadDataset` | `upload_dataset` | Direct native filesystem copy | Verified Parity |
 | **Tokenize Dataset** | `api.tokenizeDataset` | `tokenize_dataset` | Memmap shard caching & marker | Verified Parity |

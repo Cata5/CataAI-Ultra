@@ -57,12 +57,12 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({ isOpen, onCl
     }
   };
 
-  const deviceName = hardware?.device_name || "Detected Accelerator / Host CPU";
-  const backend = (hardware?.backend_type || "cuda").toUpperCase();
-  const vramGb = hardware?.total_vram_mb ? (hardware.total_vram_mb / 1024).toFixed(1) : "N/A";
-  const ramGb = hardware?.system_ram_total_mb ? (hardware.system_ram_total_mb / 1024).toFixed(1) : "32.0";
+  const deviceName = hardware?.device_name || "Waiting for hardware telemetry…";
+  const backend = (hardware?.backend_type || (hardware?.cuda_available ? "cuda" : "cpu")).toUpperCase();
+  const vramGb = hardware?.total_vram_mb ? (hardware.total_vram_mb / 1024).toFixed(1) : "N/A (CPU)";
+  const ramGb = hardware?.system_ram_total_mb ? (hardware.system_ram_total_mb / 1024).toFixed(1) : "N/A";
   const computeCap = hardware?.compute_capability || "N/A";
-  const precisions = hardware?.supported_precisions?.join(", ") || "FP32, FP16, BF16";
+  const precisions = hardware?.supported_precisions?.join(", ") || "FP32";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -137,7 +137,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({ isOpen, onCl
                   Detected Hardware Environment
                 </h3>
                 <p className="text-[11px] text-[#737373]">
-                  Physical device metrics queried via NVML & PyTorch runtime.
+                  Device metrics queried from the live PyTorch runtime{hardware?.cuda_available ? " and NVML" : ""}.
                 </p>
               </div>
 

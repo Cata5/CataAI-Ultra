@@ -136,8 +136,8 @@ export const ModelsView: React.FC = () => {
                   <button
                     key={`llama-${quant}`}
                     onClick={() => exportGguf(model, quant, "llama")}
-                    disabled={exporting !== null}
-                    title="Requires the Llama-Compatible preset; Canon checkpoints refuse honestly"
+                    disabled={exporting !== null || model.files.length === 0}
+                    title={model.files.length === 0 ? "No weights are available for this model" : "Requires the Llama-Compatible preset; Canon checkpoints refuse honestly"}
                     className="px-2.5 py-1.5 rounded bg-[#262626] border border-[#333333] hover:border-[#525252] text-[#A3A3A3] hover:text-[#F2F2F2] transition-colors flex items-center gap-1.5 text-[10px] disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
@@ -148,8 +148,8 @@ export const ModelsView: React.FC = () => {
                   <button
                     key={`rocanon-${quant}`}
                     onClick={() => exportGguf(model, quant, "rocanon")}
-                    disabled={exporting !== null}
-                    title="Lossless custom RoCanon container (not runnable in stock llama.cpp)"
+                    disabled={exporting !== null || model.files.length === 0}
+                    title={model.files.length === 0 ? "No weights are available for this model" : "Lossless custom RoCanon container (not runnable in stock llama.cpp)"}
                     className="px-2.5 py-1.5 rounded bg-[#1B1B1B] border border-[#333333] hover:border-[#525252] text-[#737373] hover:text-[#F2F2F2] transition-colors flex items-center gap-1.5 text-[10px] disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />

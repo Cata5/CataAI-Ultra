@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..db.database import StudioDatabase
 from ..tokenizer.tokenizer import RoCanonTokenizer
-from ..utils.paths import cache_dir, datasets_dir, uploads_dir
+from ..utils.paths import cache_dir, datasets_dir, project_root, uploads_dir, workspaces_dir
 from .analyzer import DatasetAnalyzer
 from .validator import DatasetValidator
 
@@ -137,71 +137,141 @@ class DatasetManager:
         """Exposes Tokenizer Inspector metrics."""
         return self.analyzer.inspect_tokenization(text)
 
-    def get_dataset_details(self, dataset_id: str) -> Optional[Dict[str, Any]]:
-        ds = self.db.get_dataset(dataset_id)
-        if ds:
-            return ds
-        for preset in self.list_all_datasets():
-            if preset["id"] == dataset_id:
-                cache_p = cache_dir() / f"{dataset_id}_tokens.pt"
-                if not cache_p.exists():
-                    cache_p = cache_dir() / f"{dataset_id}_full_tokens.pt"
-                raw_txt = datasets_dir() / f"{dataset_id}.txt"
-                raw_path = str(raw_txt.resolve()) if raw_txt.exists() else str(raw_txt)
-                return {
-                    "id": preset["id"],
-                    "name": preset["name"],
-                    "path": raw_path,
-                    "file_path": raw_path,
-                    "size_mb": preset.get("size_mb", 0.0),
-                    "file_size_bytes": int(preset.get("size_mb", 0.0) * 1024 * 1024),
-                    "total_tokens": preset.get("total_tokens", 0),
-                    "train_tokens": preset.get("train_tokens", 0),
-                    "val_tokens": preset.get("val_tokens", 0),
-                    "token_count": preset.get("total_tokens", 0),
-                    "sample_count": 50000,
-                    "format": "raw_text_stream",
-                    "cached": cache_p.exists(),
-                    "cache_file": str(cache_p) if cache_p.exists() else None,
-                    "is_uploaded": False,
-                }
+    def _dataset_artifact_paths(self, dataset: Dict[str, Any], workspace_id: str) -> Tuple[List[Path], List[Path]]:
+        """Returns (raw candidates, token-cache candidates) for a dataset record."""
+        dataset_id = str(dataset.get("id") or "")
+        configured = str(dataset.get("file_path") or dataset.get("path") or "")
+        stems = {dataset_id}
+        if configured:
+            stems.add(Path(configured).stem)
+        raw_candidates: List[Path] = []
+        if configured:
+            configured_path = Path(configured)
+            raw_candidates.append(
+                configured_path if configured_path.is_absolute() else project_root() / configured_path
+            )
+        workspace_datasets = workspaces_dir() / workspace_id / "datasets"
+        for stem in stems:
+            raw_candidates.extend([
+                workspace_datasets / f"{stem}.txt",
+                workspace_datasets / f"{stem}.jsonl",
+                datasets_dir() / f"{stem}.txt",
+                datasets_dir() / "datasets" / f"{stem}.txt",
+                uploads_dir() / f"{stem}.txt",
+                uploads_dir() / f"{stem}.jsonl",
+            ])
+        token_candidates: List[Path] = []
+        for stem in stems:
+            for root in (workspace_datasets, cache_dir(), datasets_dir() / "datasets" / "cache"):
+                for suffix in ("_full_tokens.bin", "_full_tokens.pt", "_tokens.pt", ".tokenized"):
+                    token_candidates.append(root / f"{stem}{suffix}")
+        return raw_candidates, token_candidates
+
+    def _decorate_dataset(self, dataset: Dict[str, Any], workspace_id: str = "default") -> Dict[str, Any]:
+        raw_candidates, token_candidates = self._dataset_artifact_paths(dataset, workspace_id)
+        raw_path = next((p for p in raw_candidates if p.is_file()), None)
+        token_path = next((p for p in token_candidates if p.is_file()), None)
+        is_synthetic = str(dataset.get("source") or "").lower() == "synthetic" or dataset.get("id") == "synthetic"
+        available = bool(is_synthetic or raw_path or token_path)
+        if raw_path:
+            size_bytes = raw_path.stat().st_size
+        elif token_path:
+            size_bytes = token_path.stat().st_size
+        else:
+            size_bytes = int(dataset.get("file_size_bytes") or 0)
+        resolved_path = raw_path or token_path
+        raw_display = raw_path or next((p for p in raw_candidates if str(p)), None)
+        dataset["file_path"] = str(raw_display) if raw_display else str(dataset.get("file_path") or "")
+        dataset["path"] = dataset["file_path"]
+        dataset["resolved_path"] = str(resolved_path) if resolved_path else None
+        dataset["file_exists"] = bool(raw_path)
+        dataset["token_cache_exists"] = bool(token_path)
+        dataset["available"] = available
+        dataset["missing_reason"] = None if available else "Dataset file and token cache are missing from disk"
+        dataset["file_size_bytes"] = size_bytes
+        dataset["size_bytes"] = size_bytes
+        if size_bytes:
+            dataset["size_mb"] = round(size_bytes / (1024 * 1024), 2)
+        elif not dataset.get("size_mb"):
+            dataset["size_mb"] = 0.0
+        if not dataset.get("total_tokens") and dataset.get("token_count"):
+            dataset["total_tokens"] = dataset["token_count"]
+        return dataset
+
+    def find_dataset(self, dataset_id: str, workspace_id: str = "default") -> Optional[Dict[str, Any]]:
+        """Returns one dataset record with availability metadata, or None."""
+        for dataset in self.list_all_datasets(workspace_id=workspace_id):
+            if dataset.get("id") == dataset_id:
+                return dataset
         return None
 
+    def get_dataset_details(self, dataset_id: str, workspace_id: str = "default") -> Optional[Dict[str, Any]]:
+        ds = self.db.get_dataset(dataset_id)
+        if ds:
+            return self._decorate_dataset(dict(ds), workspace_id)
+        preset = self.find_dataset(dataset_id, workspace_id=workspace_id)
+        if not preset:
+            return None
+        cache_p = cache_dir() / f"{dataset_id}_tokens.pt"
+        if not cache_p.exists():
+            cache_p = cache_dir() / f"{dataset_id}_full_tokens.pt"
+        return {
+            "id": preset["id"],
+            "name": preset["name"],
+            "path": preset.get("file_path", ""),
+            "file_path": preset.get("file_path", ""),
+            "size_mb": preset.get("size_mb", 0.0),
+            "file_size_bytes": preset.get("file_size_bytes", 0),
+            "total_tokens": preset.get("total_tokens", 0),
+            "train_tokens": preset.get("train_tokens", 0),
+            "val_tokens": preset.get("val_tokens", 0),
+            "token_count": preset.get("total_tokens", 0),
+            "sample_count": 50000,
+            "format": "raw_text_stream",
+            "cached": cache_p.exists(),
+            "cache_file": str(cache_p) if cache_p.exists() else None,
+            "is_uploaded": False,
+            "available": preset.get("available", False),
+            "file_exists": preset.get("file_exists", False),
+            "token_cache_exists": preset.get("token_cache_exists", False),
+            "missing_reason": preset.get("missing_reason"),
+        }
+
     def list_all_datasets(self, workspace_id: str = "default") -> List[Dict[str, Any]]:
-        presets = []
+        presets: List[Dict[str, Any]] = []
         if workspace_id == "default":
-            presets = [
-                {
+            # Only advertise the legacy corpus when its real file exists. The old
+            # hard-coded preset claimed 115 MB / 48M tokens even on a fresh install
+            # with no backing file, which made training fail after a false success.
+            legacy_path = datasets_dir() / "tech_wiki_ro.txt"
+            if legacy_path.is_file():
+                presets.append({
                     "id": "tech_wiki_ro",
                     "name": "RoCanon Pretrain Corpus (tech_wiki_ro)",
                     "source": "preset",
                     "status": "ready",
-                    "size_mb": 115.4,
-                    "total_tokens": 48419639,
-                    "train_tokens": 48419639,
-                    "val_tokens": 2548402,
+                    "size_mb": round(legacy_path.stat().st_size / (1024 * 1024), 2),
+                    "file_size_bytes": legacy_path.stat().st_size,
+                    "file_path": str(legacy_path),
                     "is_uploaded": False,
-                },
-                {
-                    "id": "synthetic",
-                    "name": "Fast Synthetic Benchmark (synthetic)",
-                    "source": "synthetic",
-                    "status": "ready",
-                    "size_mb": 1.0,
-                    "total_tokens": 100000,
-                    "train_tokens": 80000,
-                    "val_tokens": 20000,
-                    "is_uploaded": False,
-                },
-            ]
+                })
+            presets.append({
+                "id": "synthetic",
+                "name": "Fast Synthetic Benchmark (synthetic)",
+                "source": "synthetic",
+                "status": "ready",
+                "size_mb": 1.0,
+                "total_tokens": 100000,
+                "train_tokens": 80000,
+                "val_tokens": 20000,
+                "is_uploaded": False,
+            })
         uploaded = self.db.list_datasets(workspace_id=workspace_id)
         for u in uploaded:
             u["is_uploaded"] = True
-            if "size_mb" not in u and "file_size_bytes" in u:
-                u["size_mb"] = round(u["file_size_bytes"] / (1024 * 1024), 2)
-            if "total_tokens" not in u and "token_count" in u:
-                u["total_tokens"] = u["token_count"]
-        combined = presets + uploaded
+            u.setdefault("source", "uploaded")
+            u.setdefault("status", "ready")
+        combined = [self._decorate_dataset(dict(d), workspace_id) for d in presets + uploaded]
         return [d for d in combined if d["id"] not in self.deleted_dataset_ids]
 
     def delete_dataset(self, dataset_id: str) -> bool:

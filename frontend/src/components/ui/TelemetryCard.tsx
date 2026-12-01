@@ -58,22 +58,28 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
     );
   }
 
-  const usedMb = telemetry.used_vram_mb ?? (telemetry as any).memory_used_mb ?? telemetry.pytorch_allocated_mb ?? 0;
-  const totalMb = telemetry.total_vram_mb ?? (telemetry as any).memory_total_mb ?? 6144;
-  const vramPct = Math.min(100, Math.round(telemetry.vram_percent ?? (totalMb > 0 ? (usedMb / totalMb) * 100 : 0)));
-  const temp = Math.round(telemetry.temperature_c ?? 0);
+  const isCpu = telemetry.cuda_available === false;
+  const ramTotalMb = telemetry.system_ram_total_mb ?? null;
+  const ramFreeMb = telemetry.system_ram_free_mb ?? null;
+  const ramUsedMb =
+    ramTotalMb != null && ramFreeMb != null ? Math.max(0, ramTotalMb - ramFreeMb) : null;
+  const usedMb = isCpu
+    ? ramUsedMb
+    : telemetry.used_vram_mb ?? (telemetry as any).memory_used_mb ?? telemetry.pytorch_allocated_mb ?? null;
+  const totalMb = isCpu ? ramTotalMb : telemetry.total_vram_mb ?? (telemetry as any).memory_total_mb ?? null;
+  const memoryPct =
+    totalMb != null && usedMb != null && totalMb > 0
+      ? Math.min(100, Math.round(telemetry.vram_percent ?? (usedMb / totalMb) * 100))
+      : 0;
+  const temp = telemetry.temperature_c != null ? Math.round(telemetry.temperature_c) : null;
   const tempColor =
-    temp >= 80 ? "text-[#f87171]" : temp >= 72 ? "text-[#facc15]" : "text-[#A3A3A3]";
+    temp == null ? "text-[#737373]" : temp >= 80 ? "text-[#f87171]" : temp >= 72 ? "text-[#facc15]" : "text-[#A3A3A3]";
   const vramBarColor =
-    vramPct >= 90 ? "bg-[#f87171]" : vramPct >= 80 ? "bg-[#facc15]" : "bg-[#D4D4D4]";
+    memoryPct >= 90 ? "bg-[#f87171]" : memoryPct >= 80 ? "bg-[#facc15]" : "bg-[#D4D4D4]";
   const gpuName = telemetry.device_name || (telemetry as any).gpu_name || "Detected Accelerator";
-  const gpuUtil = telemetry.gpu_util_percent ?? (telemetry as any).gpu_utilization_pct ?? 0;
-  const powerW = telemetry.power_draw_watts ?? (telemetry as any).power_draw_w ?? 0;
-  const coreClock = telemetry.sm_clock_mhz ?? (telemetry as any).core_clock_mhz ?? 0;
-  const ceiling = telemetry.hardware_profile?.max_memory_allocated_gb
-    ? `${telemetry.hardware_profile.max_memory_allocated_gb} GB`
-    : "Auto";
-
+  const gpuUtil = telemetry.gpu_util_percent ?? (telemetry as any).gpu_utilization_pct ?? null;
+  const powerW = telemetry.power_draw_watts ?? (telemetry as any).power_draw_w ?? null;
+  const coreClock = telemetry.sm_clock_mhz ?? (telemetry as any).core_clock_mhz ?? null;
   return (
     <section
       className={cn("panel p-3.5 flex flex-col gap-3 bg-[#202020] border-[#333333]", className)}
@@ -91,7 +97,9 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
         </div>
         <div className="flex items-center gap-1.5 font-mono text-xs text-[#737373] shrink-0">
           <Activity className="w-3.5 h-3.5 text-[#A3A3A3]" aria-hidden="true" />
-          <span className="font-medium text-[#F2F2F2] font-mono-num">{gpuUtil}%</span>
+          <span className="font-medium text-[#F2F2F2] font-mono-num">
+            {gpuUtil != null ? `${Math.round(gpuUtil)}%` : "—"}
+          </span>
           <span className="text-[10px] text-[#525252]">UTIL</span>
         </div>
       </div>
@@ -102,24 +110,25 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
       <div>
         <div className="flex justify-between items-center gap-3 font-mono mb-1">
           <span className="text-[#737373] flex items-center gap-1.5 text-[10px] uppercase tracking-wide shrink-0">
-            <HardDrive className="w-3 h-3 text-[#737373]" aria-hidden="true" /> VRAM
+            <HardDrive className="w-3 h-3 text-[#737373]" aria-hidden="true" /> {isCpu ? "System RAM" : "VRAM"}
           </span>
           <span className="text-[#F2F2F2] text-[11px] font-medium font-mono-num text-right">
-            {usedMb.toFixed(0)} <span className="text-[#525252]">/</span> {totalMb.toFixed(0)} MB
-            <span className="text-[#737373]"> ({vramPct}%)</span>
+            {usedMb != null ? usedMb.toFixed(0) : "—"} <span className="text-[#525252]">/</span>{" "}
+            {totalMb != null ? totalMb.toFixed(0) : "—"} MB
+            {totalMb != null && <span className="text-[#737373]"> ({memoryPct}%)</span>}
           </span>
         </div>
         <div
           className="w-full bg-[#1B1B1B] rounded-full h-1 overflow-hidden border border-[#262626]"
           role="progressbar"
-          aria-valuenow={vramPct}
+          aria-valuenow={memoryPct}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label="VRAM allocation"
+          aria-label={isCpu ? "System RAM usage" : "VRAM allocation"}
         >
           <div
             className={cn("h-full transition-all duration-300 rounded-full", vramBarColor)}
-            style={{ width: `${vramPct}%` }}
+            style={{ width: `${memoryPct}%` }}
           />
         </div>
       </div>
@@ -131,7 +140,7 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
             <Thermometer className="w-3 h-3" aria-hidden="true" /> Temp
           </div>
           <div className={cn("font-medium text-xs font-mono-num", tempColor)}>
-            {temp > 0 ? `${temp}°C` : "—"}
+            {temp != null && temp > 0 ? `${temp}°C` : "—"}
           </div>
         </div>
 
@@ -140,7 +149,7 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
             <Zap className="w-3 h-3" aria-hidden="true" /> Power
           </div>
           <div className="font-medium text-xs text-[#F2F2F2] font-mono-num">
-            {powerW > 0 ? `${powerW.toFixed(0)}W` : "—"}
+            {powerW != null && powerW > 0 ? `${powerW.toFixed(0)}W` : "—"}
           </div>
         </div>
 
@@ -149,15 +158,17 @@ export const TelemetryCard: React.FC<TelemetryCardProps> = ({
             Core clk
           </div>
           <div className="font-medium text-xs text-[#F2F2F2] font-mono-num">
-            {coreClock > 0 ? `${coreClock} MHz` : "—"}
+            {coreClock != null && coreClock > 0 ? `${coreClock} MHz` : "—"}
           </div>
         </div>
 
         <div className="bg-[#1B1B1B] p-2 rounded border border-[#262626]">
           <div className="text-[#737373] text-[10px] mb-0.5 uppercase">
-            Ceiling
+            Backend
           </div>
-          <div className="font-medium text-xs text-[#A3A3A3] font-mono-num">{ceiling}</div>
+          <div className="font-medium text-xs text-[#A3A3A3] font-mono-num">
+            {telemetry.cuda_available ? telemetry.backend_type || "cuda" : "CPU"}
+          </div>
         </div>
       </div>
     </section>

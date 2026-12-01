@@ -22,6 +22,23 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+function datasetSizeBytes(item: DatasetItem): number | null {
+  if (typeof item.file_size_bytes === "number") return item.file_size_bytes;
+  if (typeof item.size_bytes === "number") return item.size_bytes;
+  if (typeof item.size_mb === "number" && item.size_mb > 0) {
+    return item.size_mb * 1024 * 1024;
+  }
+  return null;
+}
+
+function formatDatasetSize(item: DatasetItem): string {
+  const bytes = datasetSizeBytes(item);
+  if (bytes == null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const DatasetsView: React.FC = () => {
   const [datasets, setDatasets] = useState<DatasetItem[]>([]);
   const {
@@ -43,6 +60,8 @@ export const DatasetsView: React.FC = () => {
   const [selectedDataset, setSelectedDataset] = useState<any | null>(null);
   const [datasetToDelete, setDatasetToDelete] = useState<DatasetItem | null>(null);
   const [sftSource, setSftSource] = useState<string>("");
+  const detailsModalRef = useRef<HTMLDivElement>(null);
+  const detailsCloseRef = useRef<HTMLButtonElement>(null);
   const [sftTemplate, setSftTemplate] = useState<string>("chatml");
   const [sftMaxRecords, setSftMaxRecords] = useState<string>("");
   const [sftResult, setSftResult] = useState<any | null>(null);
@@ -53,6 +72,7 @@ export const DatasetsView: React.FC = () => {
     "LLM Maker: A general-purpose local neural network training workstation. Proiectare și antrenare eficientă."
   );
   const [tokenizerResult, setTokenizerResult] = useState<any | null>(null);
+  const [tokenizerError, setTokenizerError] = useState<string | null>(null);
   const [isTokenizing, setIsTokenizing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,11 +131,12 @@ export const DatasetsView: React.FC = () => {
   const handleInspectTokenizer = async () => {
     if (!tokenizerText.trim()) return;
     setIsTokenizing(true);
+    setTokenizerError(null);
     try {
       const res = await api.inspectTokenizer(tokenizerText);
       setTokenizerResult(res);
     } catch (e: any) {
-      console.error(e);
+      setTokenizerError(e?.message || "Tokenizer inspection failed.");
     } finally {
       setIsTokenizing(false);
     }
@@ -218,6 +239,37 @@ export const DatasetsView: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (!selectedDataset) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    detailsCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSelectedDataset(null);
+        return;
+      }
+      if (event.key !== "Tab" || !detailsModalRef.current) return;
+      const focusable = detailsModalRef.current.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
+    };
+  }, [selectedDataset]);
+
   const columns: Column<DatasetItem>[] = [
     {
       header: "DATASET NAME",
@@ -255,19 +307,26 @@ export const DatasetsView: React.FC = () => {
     },
     {
       header: "SIZE",
-      accessorKey: "size_mb",
+      accessorKey: "file_size_bytes",
       sortable: true,
       cell: (item) => (
         <span className="font-mono-num text-[#737373]">
-          {item.size_mb ? `${item.size_mb.toFixed(1)} MB` : "—"}
+          {formatDatasetSize(item)}
         </span>
       ),
     },
     {
       header: "STATUS",
       accessorKey: "status",
-      cell: (item) => (
-        item.status === "Tokenized" ? (
+      cell: (item) =>
+        item.available === false ? (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] text-red-300 font-mono font-medium"
+            title={item.missing_reason || "Dataset file is missing from disk"}
+          >
+            <AlertTriangle className="w-3 h-3 text-red-400" /> Missing file
+          </span>
+        ) : item.status === "Tokenized" ? (
           <span className="inline-flex items-center gap-1 text-[10px] text-[#4ade80] font-mono font-medium">
             <Sparkles className="w-3 h-3 text-[#4ade80]" /> Tokenized
           </span>
@@ -276,7 +335,6 @@ export const DatasetsView: React.FC = () => {
             <CheckCircle2 className="w-3 h-3 text-[#737373]" /> Raw
           </span>
         )
-      ),
     },
     {
       header: "ACTIONS",
@@ -292,9 +350,9 @@ export const DatasetsView: React.FC = () => {
                 run: (jobId) => api.tokenizeDataset(item.id, jobId),
               });
             }}
-            disabled={Boolean(activeOperation("tokenize", item.id))}
+            disabled={item.available === false || Boolean(activeOperation("tokenize", item.id))}
             className="btn btn-secondary btn-sm px-2 text-[10px]"
-            title="Pre-tokenize dataset"
+            title={item.available === false ? item.missing_reason || "Dataset file is missing from disk" : "Pre-tokenize dataset"}
           >
             {activeOperation("tokenize", item.id) ? (
               <RefreshCw className="w-3 h-3 animate-spin" />
@@ -324,9 +382,9 @@ export const DatasetsView: React.FC = () => {
                   ),
               });
             }}
-            disabled={Boolean(activeOperation("clean", item.id))}
+            disabled={item.available === false || Boolean(activeOperation("clean", item.id))}
             className="btn btn-secondary btn-sm px-2 text-[10px]"
-            title="Clean quality, language, PII, and near-duplicates"
+            title={item.available === false ? item.missing_reason || "Dataset file is missing from disk" : "Clean quality, language, PII, and near-duplicates"}
           >
             {activeOperation("clean", item.id) ? (
               <RefreshCw className="w-3 h-3 animate-spin" />
@@ -349,9 +407,9 @@ export const DatasetsView: React.FC = () => {
                 run: (jobId) => api.auditDatasetQuality(item.id, { max_samples: 5000 }, jobId),
               });
             }}
-            disabled={Boolean(activeOperation("quality", item.id))}
+            disabled={item.available === false || Boolean(activeOperation("quality", item.id))}
             className="btn btn-secondary btn-sm px-2 text-[10px]"
-            title="Read-only audit: duplicates, PII, contamination, language, tokenizer fertility"
+            title={item.available === false ? item.missing_reason || "Dataset file is missing from disk" : "Read-only audit: duplicates, PII, contamination, language, tokenizer fertility"}
           >
             {activeOperation("quality", item.id) ? (
               <RefreshCw className="w-3 h-3 animate-spin" />
@@ -416,10 +474,12 @@ export const DatasetsView: React.FC = () => {
           }}
         />
         <label
+          htmlFor="clean-on-import"
           onClick={(e) => e.stopPropagation()}
           className="mb-2 inline-flex items-center gap-1.5 text-[10px] text-[#A3A3A3] cursor-pointer select-none"
         >
           <input
+            id="clean-on-import"
             type="checkbox"
             checked={cleanOnImport}
             onChange={(e) => setCleanOnImport(e.target.checked)}
@@ -764,11 +824,17 @@ export const DatasetsView: React.FC = () => {
           className="w-full bg-[#1B1B1B] border border-[#333333] rounded p-2 text-xs font-mono text-[#F2F2F2] outline-none focus:border-[#737373]"
         />
 
+        {tokenizerError && (
+          <div role="alert" className="text-[10px] text-red-400 font-mono">
+            {tokenizerError}
+          </div>
+        )}
+
         {tokenizerResult && (
           <div className="space-y-1.5 pt-0.5">
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#737373]">
               <span>Tokens: <strong className="text-[#F2F2F2] font-mono-num">{tokenizerResult.token_count || 0}</strong></span>
-              <span>Characters: <strong className="text-[#A3A3A3] font-mono-num">{tokenizerResult.character_count || 0}</strong></span>
+              <span>Characters: <strong className="text-[#A3A3A3] font-mono-num">{tokenizerResult.character_count ?? tokenizerResult.char_count ?? 0}</strong></span>
               <span>Compression: <strong className="text-[#A3A3A3] font-mono-num">{tokenizerResult.compression_ratio ? tokenizerResult.compression_ratio.toFixed(2) : "—"}</strong></span>
             </div>
 
@@ -780,7 +846,7 @@ export const DatasetsView: React.FC = () => {
                   className="px-1.5 py-0.2 rounded text-[10px] font-mono border flex items-center gap-1 bg-[#202020] border-[#333333] text-[#F2F2F2]"
                   title={`Token ID: ${t.id || t}`}
                 >
-                  <span>{typeof t === "object" ? t.text : String(t)}</span>
+                  <span>{typeof t === "object" ? t.token ?? t.text ?? "" : String(t)}</span>
                   {t.id !== undefined && (
                     <span className="text-[9px] text-[#525252]">#{t.id}</span>
                   )}
@@ -793,14 +859,26 @@ export const DatasetsView: React.FC = () => {
 
       {/* Dataset Details Modal */}
       {selectedDataset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-[#202020] border border-[#333333] rounded-lg p-4 max-w-md w-full space-y-3 shadow-xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setSelectedDataset(null)}
+        >
+          <div
+            ref={detailsModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dataset-details-title"
+            onClick={(event) => event.stopPropagation()}
+            className="bg-[#202020] border border-[#333333] rounded-lg p-4 max-w-md w-full space-y-3 shadow-xl"
+          >
             <div className="flex justify-between items-center pb-2 border-b border-[#262626]">
-              <h3 className="text-xs font-semibold text-[#F2F2F2] uppercase">
+              <h3 id="dataset-details-title" className="text-xs font-semibold text-[#F2F2F2] uppercase">
                 {selectedDataset.name || "Dataset Details"}
               </h3>
               <button
+                ref={detailsCloseRef}
                 onClick={() => setSelectedDataset(null)}
+                aria-label="Close dataset details"
                 className="text-[#737373] hover:text-[#F2F2F2]"
               >
                 ✕
@@ -808,9 +886,11 @@ export const DatasetsView: React.FC = () => {
             </div>
 
             <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-3">
                 <span className="text-[#737373]">File Path:</span>
-                <span className="text-[#F2F2F2] truncate max-w-xs">{selectedDataset.file_path || selectedDataset.path || "—"}</span>
+                <span className="text-[#F2F2F2] truncate max-w-xs" title={selectedDataset.file_path || selectedDataset.path}>
+                  {selectedDataset.file_path || selectedDataset.path || "—"}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#737373]">Total Tokens:</span>
@@ -818,11 +898,19 @@ export const DatasetsView: React.FC = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#737373]">Size:</span>
-                <span className="text-[#A3A3A3] font-mono-num">{selectedDataset.size_mb ? `${selectedDataset.size_mb.toFixed(2)} MB` : "—"}</span>
+                <span className="text-[#A3A3A3] font-mono-num">
+                  {formatDatasetSize(selectedDataset)}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#737373]">Cache:</span>
-                <span className="text-[#4ade80]">{selectedDataset.cached ? "Cached (.pt ready)" : "Raw"}</span>
+                <span className={selectedDataset.available === false ? "text-red-300" : "text-[#4ade80]"}>
+                  {selectedDataset.available === false
+                    ? selectedDataset.missing_reason || "Missing from disk"
+                    : selectedDataset.cached || selectedDataset.token_cache_exists
+                    ? "Cached (.pt ready)"
+                    : "Raw"}
+                </span>
               </div>
             </div>
 

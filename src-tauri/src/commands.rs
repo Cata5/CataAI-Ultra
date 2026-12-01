@@ -3,6 +3,7 @@
 
 use crate::database::{DatabaseManager, RunSummary, WorkspaceItem};
 use crate::hardware::{HardwareMonitor, HardwareTelemetry};
+use crate::sweeps::SweepManager;
 use crate::worker::{project_root, WorkerStatus, WorkerSupervisor};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 #[cfg(target_os = "windows")]
@@ -20,9 +21,10 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub struct AppState {
-    pub db: DatabaseManager,
+    pub db: Arc<DatabaseManager>,
     pub hardware: Mutex<HardwareMonitor>,
-    pub supervisor: WorkerSupervisor,
+    pub supervisor: Arc<WorkerSupervisor>,
+    pub sweeps: Arc<SweepManager>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,26 +59,38 @@ pub struct CheckpointItem {
 fn resolve_dataset_dir(db: &DatabaseManager, workspace_id: Option<&str>) -> PathBuf {
     let ws_id = match workspace_id {
         Some(w) if !w.is_empty() => w.to_string(),
-        _ => db.get_active_workspace().map(|w| w.id).unwrap_or_else(|_| "default".to_string()),
+        _ => db
+            .get_active_workspace()
+            .map(|w| w.id)
+            .unwrap_or_else(|_| "default".to_string()),
     };
 
     if ws_id == "default" {
         crate::data_dir().join("data").join("uploads")
     } else {
-        crate::data_dir().join("workspaces").join(ws_id).join("datasets")
+        crate::data_dir()
+            .join("workspaces")
+            .join(ws_id)
+            .join("datasets")
     }
 }
 
 fn resolve_checkpoint_dir(db: &DatabaseManager, workspace_id: Option<&str>) -> PathBuf {
     let ws_id = match workspace_id {
         Some(w) if !w.is_empty() => w.to_string(),
-        _ => db.get_active_workspace().map(|w| w.id).unwrap_or_else(|_| "default".to_string()),
+        _ => db
+            .get_active_workspace()
+            .map(|w| w.id)
+            .unwrap_or_else(|_| "default".to_string()),
     };
 
     if ws_id == "default" {
         crate::data_dir().join("checkpoints")
     } else {
-        crate::data_dir().join("workspaces").join(ws_id).join("checkpoints")
+        crate::data_dir()
+            .join("workspaces")
+            .join(ws_id)
+            .join("checkpoints")
     }
 }
 
@@ -98,7 +112,10 @@ pub fn get_active_workspace(state: State<AppState>) -> Result<WorkspaceItem, Str
 
 #[tauri::command]
 pub fn set_active_workspace(state: State<AppState>, workspace_id: String) -> Result<(), String> {
-    state.db.set_active_workspace(&workspace_id).map_err(|e| e.to_string())
+    state
+        .db
+        .set_active_workspace(&workspace_id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -119,8 +136,14 @@ pub fn delete_workspace(state: State<AppState>, id: String) -> Result<(), String
 }
 
 #[tauri::command]
-pub fn list_runs(state: State<AppState>, workspace_id: Option<String>) -> Result<Vec<RunSummary>, String> {
-    state.db.list_runs(workspace_id.as_deref()).map_err(|e| e.to_string())
+pub fn list_runs(
+    state: State<AppState>,
+    workspace_id: Option<String>,
+) -> Result<Vec<RunSummary>, String> {
+    state
+        .db
+        .list_runs(workspace_id.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -142,10 +165,24 @@ pub fn get_worker_status(state: State<AppState>) -> WorkerStatus {
 }
 
 #[tauri::command]
-pub fn start_training(app: AppHandle, state: State<AppState>, payload_json: String) -> Result<String, String> {
-    let mut payload: serde_json::Value = serde_json::from_str(&payload_json).unwrap_or(serde_json::json!({}));
-    if payload.get("workspace_id").is_none() || payload["workspace_id"].as_str().map(|s| s.trim().is_empty()).unwrap_or(true) {
-        let active_ws = state.db.get_active_workspace().map(|w| w.id).unwrap_or_else(|_| "default".to_string());
+pub fn start_training(
+    app: AppHandle,
+    state: State<AppState>,
+    payload_json: String,
+) -> Result<String, String> {
+    let mut payload: serde_json::Value =
+        serde_json::from_str(&payload_json).unwrap_or(serde_json::json!({}));
+    if payload.get("workspace_id").is_none()
+        || payload["workspace_id"]
+            .as_str()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+    {
+        let active_ws = state
+            .db
+            .get_active_workspace()
+            .map(|w| w.id)
+            .unwrap_or_else(|_| "default".to_string());
         payload["workspace_id"] = serde_json::json!(active_ws);
     }
     state.supervisor.start_training(app, payload.to_string())
@@ -157,7 +194,10 @@ pub fn stop_training(state: State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn pause_run(state: State<AppState>, _run_id: Option<String>) -> Result<serde_json::Value, String> {
+pub fn pause_run(
+    state: State<AppState>,
+    _run_id: Option<String>,
+) -> Result<serde_json::Value, String> {
     state.supervisor.send_command(&serde_json::json!({
         "command_type": "PAUSE_RUN"
     }))?;
@@ -165,7 +205,10 @@ pub fn pause_run(state: State<AppState>, _run_id: Option<String>) -> Result<serd
 }
 
 #[tauri::command]
-pub fn resume_run(state: State<AppState>, _run_id: Option<String>) -> Result<serde_json::Value, String> {
+pub fn resume_run(
+    state: State<AppState>,
+    _run_id: Option<String>,
+) -> Result<serde_json::Value, String> {
     state.supervisor.send_command(&serde_json::json!({
         "command_type": "RESUME_RUN"
     }))?;
@@ -173,7 +216,10 @@ pub fn resume_run(state: State<AppState>, _run_id: Option<String>) -> Result<ser
 }
 
 #[tauri::command]
-pub fn checkpoint_run(state: State<AppState>, _run_id: Option<String>) -> Result<serde_json::Value, String> {
+pub fn checkpoint_run(
+    state: State<AppState>,
+    _run_id: Option<String>,
+) -> Result<serde_json::Value, String> {
     state.supervisor.send_command(&serde_json::json!({
         "command_type": "SAVE_CHECKPOINT"
     }))?;
@@ -187,7 +233,10 @@ pub fn validate_run(state: State<AppState>) -> Result<serde_json::Value, String>
 }
 
 #[tauri::command]
-pub fn update_lr(state: State<AppState>, data: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn update_lr(
+    state: State<AppState>,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     state.supervisor.send_command(&serde_json::json!({
         "command_type": "SET_LR_MULTIPLIER",
         "payload": data
@@ -196,7 +245,10 @@ pub fn update_lr(state: State<AppState>, data: serde_json::Value) -> Result<serd
 }
 
 #[tauri::command]
-pub async fn list_datasets(state: State<'_, AppState>, workspace_id: Option<String>) -> Result<Vec<DatasetItem>, String> {
+pub async fn list_datasets(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<Vec<DatasetItem>, String> {
     let target_dir = resolve_dataset_dir(&state.db, workspace_id.as_deref());
     let db_path = state.db.get_db_path().to_string();
 
@@ -230,23 +282,20 @@ pub async fn list_datasets(state: State<'_, AppState>, workspace_id: Option<Stri
 
                                 let meta = entry.metadata().ok();
                                 let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-                                let size_mb = (size_bytes as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0;
-                                let filename = path.file_name().unwrap().to_string_lossy().to_string();
-                                let is_up = dir.to_string_lossy().contains("uploads") || dir.to_string_lossy().contains("workspaces");
+                                let size_mb =
+                                    (size_bytes as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0;
+                                let filename =
+                                    path.file_name().unwrap().to_string_lossy().to_string();
+                                let is_up = dir.to_string_lossy().contains("uploads")
+                                    || dir.to_string_lossy().contains("workspaces");
 
                                 let db_meta = db.get_dataset_meta(&stem);
                                 let has_cache = cache_dir
                                     .join(format!("{}_full_sft.pt", stem))
                                     .exists()
-                                    || cache_dir
-                                        .join(format!("{}_tokens.pt", stem))
-                                        .exists()
-                                    || cache_dir
-                                        .join(format!("{}_tokens.bin", stem))
-                                        .exists()
-                                    || cache_dir
-                                        .join(format!("{}_full_tokens.bin", stem))
-                                        .exists();
+                                    || cache_dir.join(format!("{}_tokens.pt", stem)).exists()
+                                    || cache_dir.join(format!("{}_tokens.bin", stem)).exists()
+                                    || cache_dir.join(format!("{}_full_tokens.bin", stem)).exists();
 
                                 let (is_tokenized, total_tokens) = if let Some((tc, _)) = db_meta {
                                     (tc > 0, Some(tc))
@@ -265,7 +314,11 @@ pub async fn list_datasets(state: State<'_, AppState>, workspace_id: Option<Stri
                                 datasets.push(DatasetItem {
                                     id: stem,
                                     name: filename,
-                                    source: if is_up { "Uploaded".to_string() } else { "Built-in".to_string() },
+                                    source: if is_up {
+                                        "Uploaded".to_string()
+                                    } else {
+                                        "Built-in".to_string()
+                                    },
                                     status,
                                     size_mb,
                                     total_tokens,
@@ -364,7 +417,10 @@ fn run_clean_worker(
                 if let Some(err) = parsed.get("error").and_then(|e| e.as_str()) {
                     return Err(err.to_string());
                 }
-                if parsed.get("success").and_then(|v| v.as_bool()).unwrap_or(false)
+                if parsed
+                    .get("success")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
                     && output.status.success()
                 {
                     return Ok(parsed);
@@ -524,7 +580,12 @@ pub async fn upload_dataset(
             .to_string();
         clear_token_cache(&stem);
 
-        log::info!("Dataset '{}' saved ({} bytes) in {:?}", safe_name, size_bytes, target_dir);
+        log::info!(
+            "Dataset '{}' saved ({} bytes) in {:?}",
+            safe_name,
+            size_bytes,
+            target_dir
+        );
 
         Ok(serde_json::json!({
             "success": true,
@@ -567,13 +628,7 @@ pub async fn tokenize_dataset(
         cmd.env("PYTHONIOENCODING", "utf-8");
         cmd.env("PYTHONUNBUFFERED", "1");
         cmd.env("LLMMAKER_DATA_DIR", &data_dir);
-        cmd.args(&[
-            "-m",
-            "src.worker.dataset_ops",
-            "tokenize",
-            "--dataset",
-            &id,
-        ]);
+        cmd.args(&["-m", "src.worker.dataset_ops", "tokenize", "--dataset", &id]);
         cmd.arg("--workspace").arg(&workspace);
         if let Some(job_id) = job_id {
             cmd.arg("--job-id").arg(job_id);
@@ -591,7 +646,10 @@ pub async fn tokenize_dataset(
                     if let Some(err) = parsed.get("error").and_then(|e| e.as_str()) {
                         return Err(err.to_string());
                     }
-                    if parsed.get("success").and_then(|v| v.as_bool()).unwrap_or(false)
+                    if parsed
+                        .get("success")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
                         && output.status.success()
                     {
                         let tc = parsed
@@ -607,8 +665,9 @@ pub async fn tokenize_dataset(
                             .and_then(|v| v.as_i64())
                             .unwrap_or(tc - tr);
                         let db = DatabaseManager::new(&db_path).map_err(|e| e.to_string())?;
-                        db.mark_dataset_tokenized(&id, tc, tr, vl)
-                            .map_err(|e| format!("Tokenization succeeded but metadata update failed: {e}"))?;
+                        db.mark_dataset_tokenized(&id, tc, tr, vl).map_err(|e| {
+                            format!("Tokenization succeeded but metadata update failed: {e}")
+                        })?;
                         return Ok(parsed);
                     }
                 }
@@ -696,7 +755,10 @@ pub async fn curate_dataset(
                     if let Some(err) = parsed.get("error").and_then(|e| e.as_str()) {
                         return Err(err.to_string());
                     }
-                    if parsed.get("success").and_then(|v| v.as_bool()).unwrap_or(false)
+                    if parsed
+                        .get("success")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
                         && output.status.success()
                     {
                         return Ok(parsed);
@@ -747,6 +809,60 @@ pub async fn list_models(state: State<'_, AppState>) -> Result<serde_json::Value
     })
     .await
     .map_err(|e| format!("Model listing task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn save_checkpoint_model(
+    state: State<'_, AppState>,
+    checkpoint_path: String,
+    name: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let data_dir = state.supervisor.data_dir();
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = Command::new(&python);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.current_dir(&project);
+        cmd.env("PYTHONPATH", &project);
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        cmd.env("PYTHONUNBUFFERED", "1");
+        cmd.env("LLMMAKER_DATA_DIR", &data_dir);
+        cmd.args([
+            "-m",
+            "src.worker.model_ops",
+            "save-checkpoint",
+            "--checkpoint",
+        ]);
+        cmd.arg(&checkpoint_path);
+        if let Some(name) = name.as_deref().filter(|n| !n.trim().is_empty()) {
+            cmd.args(["--name", name]);
+        }
+        let output = cmd
+            .output()
+            .map_err(|err| format!("Could not launch {:?}: {err}", python))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    if let Some(error) = parsed.get("error").and_then(|v| v.as_str()) {
+                        return Err(error.to_string());
+                    }
+                    return Ok(parsed);
+                }
+            }
+        }
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if detail.is_empty() {
+            "Saving the checkpoint as a model produced no result".to_string()
+        } else {
+            detail
+        })
+    })
+    .await
+    .map_err(|e| format!("Save model task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -842,12 +958,10 @@ pub fn get_dataset_operation(
     if !path.is_file() {
         return Ok(serde_json::Value::Null);
     }
-    let raw = fs::read_to_string(&path)
-        .map_err(|e| format!("Could not read dataset operation: {e}"))?;
-    serde_json::from_str(&raw)
-        .map_err(|e| format!("Invalid dataset operation status: {e}"))
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("Could not read dataset operation: {e}"))?;
+    serde_json::from_str(&raw).map_err(|e| format!("Invalid dataset operation status: {e}"))
 }
-
 
 #[tauri::command]
 pub async fn clean_dataset(
@@ -1057,7 +1171,11 @@ pub fn inspect_tokenizer(text: String) -> serde_json::Value {
         id += 1;
     }
     let token_count = tokens.len();
-    let compression = if token_count > 0 { char_count as f64 / token_count as f64 } else { 1.0 };
+    let compression = if token_count > 0 {
+        char_count as f64 / token_count as f64
+    } else {
+        1.0
+    };
     serde_json::json!({
         "token_count": token_count,
         "character_count": char_count,
@@ -1090,7 +1208,11 @@ fn scan_checkpoint_entries(
             }
             if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
                 if ext == "pt" || ext == "safetensors" || ext == "bin" {
-                    let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let filename = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
                     if filename.starts_with(".tmp") {
                         continue;
                     }
@@ -1101,10 +1223,16 @@ fn scan_checkpoint_entries(
                     seen_paths.insert(norm_path);
 
                     let meta = entry.metadata().ok();
-                    let size_mb = meta.map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                    let size_mb = meta
+                        .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+                        .unwrap_or(0.0);
                     let mut is_best = filename.contains("best");
                     let is_saved_model = path.to_string_lossy().contains("models");
-                    let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                    let stem = path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
 
                     let mut step = stem
                         .split('_')
@@ -1136,10 +1264,18 @@ fn scan_checkpoint_entries(
                     if let Some(cj) = companion {
                         if let Ok(content) = fs::read_to_string(&cj) {
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                                if let Some(s) = val.get("step").or(val.get("global_step")).and_then(|v| v.as_i64()) {
+                                if let Some(s) = val
+                                    .get("step")
+                                    .or(val.get("global_step"))
+                                    .and_then(|v| v.as_i64())
+                                {
                                     step = s;
                                 }
-                                if let Some(vl) = val.get("val_loss").or(val.get("best_val_loss")).and_then(|v| v.as_f64()) {
+                                if let Some(vl) = val
+                                    .get("val_loss")
+                                    .or(val.get("best_val_loss"))
+                                    .and_then(|v| v.as_f64())
+                                {
                                     val_loss = Some((vl * 10000.0).round() / 10000.0);
                                 }
                                 if let Some(rid) = val.get("run_id").and_then(|v| v.as_str()) {
@@ -1148,7 +1284,12 @@ fn scan_checkpoint_entries(
                                 if let Some(b) = val.get("is_best").and_then(|v| v.as_bool()) {
                                     is_best = is_best || b;
                                 }
-                                if let Some(mn) = val.get("model_name").or(val.get("custom_name")).or(val.get("name")).and_then(|v| v.as_str()) {
+                                if let Some(mn) = val
+                                    .get("model_name")
+                                    .or(val.get("custom_name"))
+                                    .or(val.get("name"))
+                                    .and_then(|v| v.as_str())
+                                {
                                     model_name = Some(mn.to_string());
                                 }
                                 if let Some(ts) = val.get("timestamp").and_then(|v| v.as_f64()) {
@@ -1178,7 +1319,10 @@ fn scan_checkpoint_entries(
 }
 
 #[tauri::command]
-pub fn list_checkpoints(state: State<AppState>, workspace_id: Option<String>) -> Result<Vec<CheckpointItem>, String> {
+pub fn list_checkpoints(
+    state: State<AppState>,
+    workspace_id: Option<String>,
+) -> Result<Vec<CheckpointItem>, String> {
     let mut checkpoints = Vec::new();
     let mut seen_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -1204,10 +1348,16 @@ pub fn list_checkpoints(state: State<AppState>, workspace_id: Option<String>) ->
             if !seen_paths.contains(&norm_path) && p.exists() {
                 seen_paths.insert(norm_path);
                 let meta = p.metadata().ok();
-                let size_mb = meta.map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                let size_mb = meta
+                    .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+                    .unwrap_or(0.0);
                 let is_best = rec.id.contains("best") || rec.file_path.contains("best");
                 let is_saved_model = rec.file_path.contains("models");
-                let filename = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let filename = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
 
                 checkpoints.push(CheckpointItem {
                     id: rec.id,
@@ -1226,9 +1376,7 @@ pub fn list_checkpoints(state: State<AppState>, workspace_id: Option<String>) ->
         }
     }
 
-    checkpoints.sort_by(|a, b| {
-        b.is_best.cmp(&a.is_best).then_with(|| b.step.cmp(&a.step))
-    });
+    checkpoints.sort_by(|a, b| b.is_best.cmp(&a.is_best).then_with(|| b.step.cmp(&a.step)));
 
     Ok(checkpoints)
 }
@@ -1246,7 +1394,9 @@ pub fn delete_checkpoint(
     search_dirs.push(PathBuf::from("models"));
 
     fn remove_in_dir(dir: &Path, target: &str) {
-        if !dir.exists() { return; }
+        if !dir.exists() {
+            return;
+        }
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -1287,7 +1437,10 @@ pub fn delete_checkpoint(
 }
 
 #[tauri::command]
-pub fn list_networks(_state: State<AppState>, _workspace_id: Option<String>) -> Result<Vec<serde_json::Value>, String> {
+pub fn list_networks(
+    _state: State<AppState>,
+    _workspace_id: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
     let mut networks = Vec::new();
     let reg_dir = Path::new("networks/registry");
     if reg_dir.exists() {
@@ -1313,7 +1466,8 @@ pub fn get_network(id: String) -> Result<serde_json::Value, String> {
     let file = reg_dir.join(format!("{}.json", id));
     if file.exists() {
         let content = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-        let parsed = serde_json::from_str::<serde_json::Value>(&content).map_err(|e| e.to_string())?;
+        let parsed =
+            serde_json::from_str::<serde_json::Value>(&content).map_err(|e| e.to_string())?;
         return Ok(parsed);
     }
     Err(format!("Network '{}' not found", id))
@@ -1356,7 +1510,11 @@ pub fn get_network_templates() -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn clone_network(orig_id: String, new_id: String, new_name: String) -> Result<serde_json::Value, String> {
+pub fn clone_network(
+    orig_id: String,
+    new_id: String,
+    new_name: String,
+) -> Result<serde_json::Value, String> {
     let reg_dir = Path::new("networks/registry");
     let src = reg_dir.join(format!("{}.json", orig_id));
     if !src.exists() {
@@ -1414,19 +1572,35 @@ pub fn estimate_network(
     let cfg = raw.get("config").unwrap_or(&raw);
     let d_model = cfg.get("d_model").and_then(|v| v.as_i64()).unwrap_or(512);
     let n_layers = cfg.get("n_layers").and_then(|v| v.as_i64()).unwrap_or(12);
-    let vocab_size = cfg.get("vocab_size").and_then(|v| v.as_i64()).unwrap_or(12288);
-    let max_seq_len = cfg.get("max_seq_len").and_then(|v| v.as_i64()).unwrap_or(2048);
-    let batch_size = cfg.get("batch_size").or_else(|| raw.get("micro_batch_size")).and_then(|v| v.as_i64()).unwrap_or(4);
+    let vocab_size = cfg
+        .get("vocab_size")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(12288);
+    let max_seq_len = cfg
+        .get("max_seq_len")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(2048);
+    let batch_size = cfg
+        .get("batch_size")
+        .or_else(|| raw.get("micro_batch_size"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(4);
     let n_q = cfg.get("n_q").and_then(|v| v.as_i64()).unwrap_or(8).max(1);
     let n_kv = cfg.get("n_kv").and_then(|v| v.as_i64()).unwrap_or(2).max(1);
-    let d_ff = cfg.get("d_ff").and_then(|v| v.as_i64()).unwrap_or(d_model * 2).max(1);
-    let tied_embeddings = cfg.get("tied_embeddings")
+    let d_ff = cfg
+        .get("d_ff")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(d_model * 2)
+        .max(1);
+    let tied_embeddings = cfg
+        .get("tied_embeddings")
         .or_else(|| cfg.get("tie_word_embeddings"))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
     // If explicit verified total_parameters was already computed and saved, use it directly
-    let explicit_params = cfg.get("parameters")
+    let explicit_params = cfg
+        .get("parameters")
         .and_then(|p| p.get("total_parameters").or_else(|| p.get("total_params")))
         .or_else(|| cfg.get("total_parameters"))
         .or_else(|| cfg.get("total_params"))
@@ -1438,7 +1612,11 @@ pub fn estimate_network(
         } else {
             let d_h = (d_model / n_q).max(1);
             let embed_params = vocab_size * d_model;
-            let head_params = if tied_embeddings { 0 } else { vocab_size * d_model };
+            let head_params = if tied_embeddings {
+                0
+            } else {
+                vocab_size * d_model
+            };
             let q_p = d_model * (n_q * d_h);
             let k_p = d_model * (n_kv * d_h);
             let v_p = d_model * (n_kv * d_h);
@@ -1452,7 +1630,11 @@ pub fn estimate_network(
     } else {
         let d_h = (d_model / n_q).max(1);
         let embed_params = vocab_size * d_model;
-        let head_params = if tied_embeddings { 0 } else { vocab_size * d_model };
+        let head_params = if tied_embeddings {
+            0
+        } else {
+            vocab_size * d_model
+        };
         let q_p = d_model * (n_q * d_h);
         let k_p = d_model * (n_kv * d_h);
         let v_p = d_model * (n_kv * d_h);
@@ -1469,7 +1651,8 @@ pub fn estimate_network(
     let weights_mb = (total_params as f64 * 2.0) / (1024.0 * 1024.0);
     let opt_mb = (total_params as f64 * 8.0) / (1024.0 * 1024.0);
     let grad_mb = weights_mb;
-    let act_mb = (batch_size as f64 * max_seq_len as f64 * d_model as f64 * n_layers as f64 * 4.0) / (1024.0 * 1024.0);
+    let act_mb = (batch_size as f64 * max_seq_len as f64 * d_model as f64 * n_layers as f64 * 4.0)
+        / (1024.0 * 1024.0);
     let total_vram = weights_mb + opt_mb + grad_mb + act_mb;
 
     let safety_status = if total_vram <= 4800.0 {
@@ -1523,7 +1706,10 @@ pub fn validate_network(config: serde_json::Value) -> serde_json::Value {
     if n_heads <= 0 {
         issues.push("Attention heads (n_heads / n_q) must be greater than 0".to_string());
     } else if d_model > 0 && d_model % n_heads != 0 {
-        issues.push(format!("d_model ({}) must be divisible by attention heads ({})", d_model, n_heads));
+        issues.push(format!(
+            "d_model ({}) must be divisible by attention heads ({})",
+            d_model, n_heads
+        ));
     }
 
     if let Some(n_layers) = cfg.get("n_layers").and_then(|v| v.as_i64()) {
@@ -1615,16 +1801,28 @@ pub fn get_foundation_presets() -> serde_json::Value {
 #[tauri::command]
 pub fn get_compute_topology() -> serde_json::Value {
     let master_addr = std::env::var("MASTER_ADDR").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let master_port: u16 = std::env::var("MASTER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(29500);
-    let world_size: usize = std::env::var("WORLD_SIZE").ok().and_then(|w| w.parse().ok()).unwrap_or(1);
-    let rank: usize = std::env::var("RANK").ok().and_then(|r| r.parse().ok()).unwrap_or(0);
+    let master_port: u16 = std::env::var("MASTER_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(29500);
+    let world_size: usize = std::env::var("WORLD_SIZE")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(1);
+    let rank: usize = std::env::var("RANK")
+        .ok()
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(0);
     let is_cluster = world_size > 1 || (master_addr != "127.0.0.1" && master_addr != "localhost");
 
     let mut devices = Vec::new();
     #[cfg(target_os = "windows")]
     {
         if let Ok(output) = Command::new("nvidia-smi")
-            .args(&["--query-gpu=index,name,memory.total", "--format=csv,noheader,nounits"])
+            .args(&[
+                "--query-gpu=index,name,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
             .output()
         {
             let s = String::from_utf8_lossy(&output.stdout);
@@ -1691,25 +1889,108 @@ pub fn save_settings(state: State<AppState>, settings: serde_json::Value) -> Res
 }
 
 #[tauri::command]
-pub fn save_local_model(data: serde_json::Value) -> Result<serde_json::Value, String> {
-    let model_name = data.get("custom_name").and_then(|v| v.as_str()).unwrap_or("exported_model");
-    let export_dir = Path::new("models/export");
-    let _ = fs::create_dir_all(export_dir);
-    Ok(serde_json::json!({
-        "success": true,
-        "model_name": model_name,
-        "export_path": format!("models/export/{}", model_name)
-    }))
+pub async fn save_local_model(
+    state: State<'_, AppState>,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let data_dir = state.supervisor.data_dir();
+    let model_id = data
+        .get("model_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("rocanon_48m")
+        .to_string();
+    let custom_name = data
+        .get("custom_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let save_mode = data
+        .get("save_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("best")
+        .to_string();
+    if save_mode != "best" && save_mode != "current" {
+        return Err(format!("Unsupported save mode: {save_mode}"));
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = Command::new(&python);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.current_dir(&project);
+        cmd.env("PYTHONPATH", &project);
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        cmd.env("PYTHONUNBUFFERED", "1");
+        cmd.env("LLMMAKER_DATA_DIR", &data_dir);
+        cmd.args([
+            "-m",
+            "src.worker.model_ops",
+            "save-model",
+            "--model-id",
+            &model_id,
+            "--mode",
+            &save_mode,
+        ]);
+        if let Some(name) = custom_name.as_deref() {
+            cmd.args(["--name", name]);
+        }
+        let output = cmd
+            .output()
+            .map_err(|err| format!("Could not launch {:?}: {err}", python))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    if let Some(error) = parsed.get("error").and_then(|v| v.as_str()) {
+                        return Err(error.to_string());
+                    }
+                    return Ok(parsed);
+                }
+            }
+        }
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if detail.is_empty() {
+            "Saving the model package produced no result".to_string()
+        } else {
+            detail
+        })
+    })
+    .await
+    .map_err(|e| format!("Save model task failed: {}", e))?
 }
 
 #[tauri::command]
 pub fn get_scheduler_curve(params: serde_json::Value) -> serde_json::Value {
-    let schedule_type = params.get("schedule_type").and_then(|v| v.as_str()).unwrap_or("wsd").to_lowercase();
-    let total_steps = params.get("total_steps").and_then(|v| v.as_i64()).unwrap_or(1000).max(10);
-    let warmup_steps = params.get("warmup_steps").and_then(|v| v.as_i64()).unwrap_or(200);
-    let stable_steps = params.get("stable_steps").and_then(|v| v.as_i64()).unwrap_or(600);
-    let peak_lr = params.get("peak_lr").and_then(|v| v.as_f64()).unwrap_or(0.003);
-    let min_lr = params.get("min_lr").and_then(|v| v.as_f64()).unwrap_or(0.0001);
+    let schedule_type = params
+        .get("schedule_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("wsd")
+        .to_lowercase();
+    let total_steps = params
+        .get("total_steps")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1000)
+        .max(10);
+    let warmup_steps = params
+        .get("warmup_steps")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(200);
+    let stable_steps = params
+        .get("stable_steps")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(600);
+    let peak_lr = params
+        .get("peak_lr")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.003);
+    let min_lr = params
+        .get("min_lr")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0001);
 
     let num_points = 200.min(total_steps as usize).max(20);
     let step_interval = (total_steps as f64 / num_points as f64).max(1.0);
@@ -1735,15 +2016,21 @@ pub fn get_scheduler_curve(params: serde_json::Value) -> serde_json::Value {
                 if decay_span <= 0 {
                     min_lr
                 } else {
-                    let progress = ((step - decay_start) as f64 / decay_span as f64).clamp(0.0, 1.0);
-                    min_lr + 0.5 * (peak_lr - min_lr) * (1.0 + (std::f64::consts::PI * progress).cos())
+                    let progress =
+                        ((step - decay_start) as f64 / decay_span as f64).clamp(0.0, 1.0);
+                    min_lr
+                        + 0.5 * (peak_lr - min_lr) * (1.0 + (std::f64::consts::PI * progress).cos())
                 }
             }
         } else if schedule_type == "cosine" {
-            let progress = ((step - warmup_steps) as f64 / (total_steps - warmup_steps).max(1) as f64).clamp(0.0, 1.0);
+            let progress = ((step - warmup_steps) as f64
+                / (total_steps - warmup_steps).max(1) as f64)
+                .clamp(0.0, 1.0);
             min_lr + 0.5 * (peak_lr - min_lr) * (1.0 + (std::f64::consts::PI * progress).cos())
         } else if schedule_type == "linear" {
-            let progress = ((step - warmup_steps) as f64 / (total_steps - warmup_steps).max(1) as f64).clamp(0.0, 1.0);
+            let progress = ((step - warmup_steps) as f64
+                / (total_steps - warmup_steps).max(1) as f64)
+                .clamp(0.0, 1.0);
             min_lr + (peak_lr - min_lr) * (1.0 - progress)
         } else {
             peak_lr
@@ -1763,7 +2050,11 @@ pub async fn generate_evaluation(params: serde_json::Value) -> Result<serde_json
         } else {
             PathBuf::from(".venv/bin/python")
         };
-        let python_path = if venv_py.exists() { venv_py } else { PathBuf::from("python") };
+        let python_path = if venv_py.exists() {
+            venv_py
+        } else {
+            PathBuf::from("python")
+        };
 
         #[cfg(target_os = "windows")]
         let mut cmd = Command::new(&python_path);
@@ -1778,13 +2069,17 @@ pub async fn generate_evaluation(params: serde_json::Value) -> Result<serde_json
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn inference runner: {}", e))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn inference runner: {}", e))?;
         if let Some(mut stdin) = child.stdin.take() {
             let input = serde_json::to_string(&params).map_err(|e| e.to_string())?;
             let _ = stdin.write_all(input.as_bytes());
         }
 
-        let output = child.wait_with_output().map_err(|e| format!("Inference wait failed: {}", e))?;
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Inference wait failed: {}", e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines().rev() {
             let trimmed = line.trim();
@@ -1809,7 +2104,11 @@ pub async fn compare_evaluation(params: serde_json::Value) -> Result<serde_json:
         } else {
             PathBuf::from(".venv/bin/python")
         };
-        let python_path = if venv_py.exists() { venv_py } else { PathBuf::from("python") };
+        let python_path = if venv_py.exists() {
+            venv_py
+        } else {
+            PathBuf::from("python")
+        };
 
         #[cfg(target_os = "windows")]
         let mut cmd = Command::new(&python_path);
@@ -1824,13 +2123,17 @@ pub async fn compare_evaluation(params: serde_json::Value) -> Result<serde_json:
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn comparison runner: {}", e))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn comparison runner: {}", e))?;
         if let Some(mut stdin) = child.stdin.take() {
             let input = serde_json::to_string(&params).map_err(|e| e.to_string())?;
             let _ = stdin.write_all(input.as_bytes());
         }
 
-        let output = child.wait_with_output().map_err(|e| format!("Comparison wait failed: {}", e))?;
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Comparison wait failed: {}", e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines().rev() {
             let trimmed = line.trim();
@@ -1848,13 +2151,27 @@ pub async fn compare_evaluation(params: serde_json::Value) -> Result<serde_json:
 }
 
 #[tauri::command]
-pub fn get_alerts(state: State<AppState>, run_id: Option<String>, limit: Option<i64>) -> Result<Vec<serde_json::Value>, String> {
-    state.db.list_alerts(run_id.as_deref(), limit.unwrap_or(50)).map_err(|e| e.to_string())
+pub fn get_alerts(
+    state: State<AppState>,
+    run_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<serde_json::Value>, String> {
+    state
+        .db
+        .list_alerts(run_id.as_deref(), limit.unwrap_or(50))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn list_benchmarks(state: State<AppState>, run_id: Option<String>, limit: Option<i64>) -> Result<Vec<serde_json::Value>, String> {
-    state.db.list_benchmarks(run_id.as_deref(), limit.unwrap_or(100)).map_err(|e| e.to_string())
+pub fn list_benchmarks(
+    state: State<AppState>,
+    run_id: Option<String>,
+    limit: Option<i64>,
+) -> Result<Vec<serde_json::Value>, String> {
+    state
+        .db
+        .list_benchmarks(run_id.as_deref(), limit.unwrap_or(100))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1866,7 +2183,11 @@ pub async fn run_benchmark_suite(state: State<'_, AppState>) -> Result<serde_jso
         } else {
             PathBuf::from(".venv/bin/python")
         };
-        let python_path = if venv_py.exists() { venv_py } else { PathBuf::from("python") };
+        let python_path = if venv_py.exists() {
+            venv_py
+        } else {
+            PathBuf::from("python")
+        };
 
         #[cfg(target_os = "windows")]
         let mut cmd = Command::new(&python_path);
@@ -1876,15 +2197,11 @@ pub async fn run_benchmark_suite(state: State<'_, AppState>) -> Result<serde_jso
         #[cfg(not(target_os = "windows"))]
         let mut cmd = Command::new(&python_path);
 
-        cmd.args(&[
-            "-m",
-            "src.eval.runner",
-            "benchmark",
-            "--db-path",
-            &db_path,
-        ]);
+        cmd.args(&["-m", "src.eval.runner", "benchmark", "--db-path", &db_path]);
 
-        let output = cmd.output().map_err(|e| format!("Failed to spawn benchmark runner: {}", e))?;
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed to spawn benchmark runner: {}", e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines().rev() {
             let trimmed = line.trim();
@@ -1902,18 +2219,72 @@ pub async fn run_benchmark_suite(state: State<'_, AppState>) -> Result<serde_jso
 }
 
 #[tauri::command]
+pub fn list_sweeps(state: State<AppState>) -> Vec<serde_json::Value> {
+    state.sweeps.list()
+}
+
+#[tauri::command]
+pub fn get_sweep(state: State<AppState>, id: String) -> Option<serde_json::Value> {
+    state.sweeps.get(&id)
+}
+
+#[tauri::command]
+pub fn create_sweep(
+    app: AppHandle,
+    state: State<AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let workspace = state
+        .db
+        .get_active_workspace()
+        .map(|workspace| workspace.id)
+        .unwrap_or_else(|_| "default".to_string());
+    state.sweeps.create(payload, &workspace, app)
+}
+
+#[tauri::command]
+pub fn start_sweep(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    state.sweeps.start(&id, app)
+}
+
+#[tauri::command]
+pub fn stop_sweep(state: State<AppState>, id: String) -> Result<bool, String> {
+    state.sweeps.stop(&id)
+}
+
+#[tauri::command]
+pub fn delete_sweep(state: State<AppState>, id: String) -> Result<bool, String> {
+    state.sweeps.delete(&id)
+}
+
+#[tauri::command]
 pub fn list_pipelines(state: State<AppState>) -> Result<Vec<serde_json::Value>, String> {
     state.db.list_pipelines().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn get_pipeline(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
-    state.db.get_pipeline(&id).map_err(|e| e.to_string())?.ok_or_else(|| format!("Pipeline '{}' not found", id))
+    state
+        .db
+        .get_pipeline(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Pipeline '{}' not found", id))
 }
 
 #[tauri::command]
-pub fn create_pipeline(state: State<AppState>, name: String, phases: serde_json::Value) -> Result<serde_json::Value, String> {
-    state.db.create_pipeline(&name, &phases).map_err(|e| e.to_string())
+pub fn create_pipeline(
+    state: State<AppState>,
+    name: String,
+    phases: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state
+        .db
+        .create_pipeline(&name, &phases)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1925,7 +2296,11 @@ pub fn get_custom_modules() -> serde_json::Value {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("py") {
-                    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                    let stem = p
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
                     if !stem.starts_with("__") {
                         modules.push(serde_json::json!({
                             "module_name": stem,
@@ -1961,8 +2336,18 @@ pub fn recommend_budget(target_params: i64) -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn import_foundation_model(hf_repo_id: String, model_name: Option<String>, default_task: Option<String>) -> Result<serde_json::Value, String> {
-    let name = model_name.unwrap_or_else(|| hf_repo_id.split('/').last().unwrap_or(&hf_repo_id).to_string());
+pub fn import_foundation_model(
+    hf_repo_id: String,
+    model_name: Option<String>,
+    default_task: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let name = model_name.unwrap_or_else(|| {
+        hf_repo_id
+            .split('/')
+            .last()
+            .unwrap_or(&hf_repo_id)
+            .to_string()
+    });
     let task = default_task.unwrap_or_else(|| "causal_lm".to_string());
     Ok(serde_json::json!({
         "success": true,
@@ -1974,7 +2359,10 @@ pub fn import_foundation_model(hf_repo_id: String, model_name: Option<String>, d
 }
 
 #[tauri::command]
-pub fn export_ollama(model_id: String, _options: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+pub fn export_ollama(
+    model_id: String,
+    _options: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     Err(format!(
         "Ollama cannot load RoCanon model {}: its Canon convolutions are not representable in stock llama.cpp. Export a custom GGUF from the dashboard or use safetensors for PyTorch inference.",
         model_id
@@ -1982,7 +2370,10 @@ pub fn export_ollama(model_id: String, _options: Option<serde_json::Value>) -> R
 }
 
 #[tauri::command]
-pub async fn test_notification(state: State<'_, AppState>, data: serde_json::Value) -> Result<serde_json::Value, String> {
+pub async fn test_notification(
+    state: State<'_, AppState>,
+    data: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     // Persist settings immediately in SQLite database
     let _ = state.db.save_settings(&data);
 
@@ -1993,7 +2384,11 @@ pub async fn test_notification(state: State<'_, AppState>, data: serde_json::Val
         } else {
             PathBuf::from(".venv/bin/python")
         };
-        let python_path = if venv_py.exists() { venv_py } else { PathBuf::from("python") };
+        let python_path = if venv_py.exists() {
+            venv_py
+        } else {
+            PathBuf::from("python")
+        };
 
         #[cfg(target_os = "windows")]
         let mut cmd = Command::new(&python_path);
@@ -2029,7 +2424,9 @@ print(json.dumps(res))
         let payload_str = data.to_string();
         cmd.arg("-c").arg(script).arg(&payload_str).arg(&db_path);
 
-        let output = cmd.output().map_err(|e| format!("Failed to dispatch notification: {}", e))?;
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed to dispatch notification: {}", e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let trimmed = stdout.trim();
         for line in trimmed.lines().rev() {
@@ -2044,7 +2441,9 @@ print(json.dumps(res))
             "telegram": false,
             "errors": [String::from_utf8_lossy(&output.stderr).to_string()]
         }))
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -2059,8 +2458,14 @@ pub struct SystemLogEntry {
 
 fn parse_log_line(line: &str) -> (String, String, String, String) {
     let lower = line.to_lowercase();
-    
-    let level = if lower.contains("error") || lower.contains("traceback") || lower.contains("exception") || lower.contains("[panic]") || line.contains("RuntimeError") || line.contains("Error:") {
+
+    let level = if lower.contains("error")
+        || lower.contains("traceback")
+        || lower.contains("exception")
+        || lower.contains("[panic]")
+        || line.contains("RuntimeError")
+        || line.contains("Error:")
+    {
         "ERROR"
     } else if lower.contains("warn") || lower.contains("rejected") {
         "WARN"
@@ -2070,11 +2475,17 @@ fn parse_log_line(line: &str) -> (String, String, String, String) {
         "INFO"
     };
 
-    let source = if line.contains("[PYTHON STDERR]") || line.contains("[PYTHON STDOUT]") || lower.contains("worker") || lower.contains("pytorch") || lower.contains("cuda") {
+    let source = if line.contains("[PYTHON STDERR]")
+        || line.contains("[PYTHON STDOUT]")
+        || lower.contains("worker")
+        || lower.contains("pytorch")
+        || lower.contains("cuda")
+    {
         "WORKER"
     } else if lower.contains("database") || lower.contains("sqlite") {
         "DATABASE"
-    } else if lower.contains("hardware") || lower.contains("telemetry") || lower.contains("system") {
+    } else if lower.contains("hardware") || lower.contains("telemetry") || lower.contains("system")
+    {
         "SYSTEM"
     } else {
         "TAURI"
@@ -2096,14 +2507,22 @@ fn parse_log_line(line: &str) -> (String, String, String, String) {
         message = message[idx + 8..].to_string();
     }
 
-    (source.to_string(), level.to_string(), message.trim().to_string(), timestamp)
+    (
+        source.to_string(),
+        level.to_string(),
+        message.trim().to_string(),
+        timestamp,
+    )
 }
 
 #[tauri::command]
 pub fn get_system_logs(limit: Option<usize>) -> Vec<SystemLogEntry> {
     let mut raw_lines = Vec::new();
     let log_dir = crate::data_dir().join("logs");
-    let log_files = [log_dir.join("tauri_debug.prev.log"), log_dir.join("tauri_debug.log")];
+    let log_files = [
+        log_dir.join("tauri_debug.prev.log"),
+        log_dir.join("tauri_debug.log"),
+    ];
 
     for file_path in &log_files {
         if let Ok(content) = fs::read_to_string(file_path) {
@@ -2143,7 +2562,10 @@ pub fn get_system_logs(limit: Option<usize>) -> Vec<SystemLogEntry> {
 pub fn clear_system_logs() -> Result<(), String> {
     let log_dir = crate::data_dir().join("logs");
     let _ = fs::remove_file(log_dir.join("tauri_debug.prev.log"));
-    let _ = fs::write(log_dir.join("tauri_debug.log"), "[TRACE] Logs cleared by user\n");
+    let _ = fs::write(
+        log_dir.join("tauri_debug.log"),
+        "[TRACE] Logs cleared by user\n",
+    );
     Ok(())
 }
 
@@ -2182,7 +2604,8 @@ pub fn verify_runtime(state: State<AppState>) -> Result<String, String> {
     state.supervisor.preflight()
 }
 
-static SETUP_CHILD: std::sync::OnceLock<Mutex<Option<std::process::Child>>> = std::sync::OnceLock::new();
+static SETUP_CHILD: std::sync::OnceLock<Mutex<Option<std::process::Child>>> =
+    std::sync::OnceLock::new();
 static SETUP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn setup_slot() -> &'static Mutex<Option<std::process::Child>> {
@@ -2197,7 +2620,11 @@ fn setup_base_python() -> Result<PathBuf, String> {
         }
     }
     let root = crate::worker::project_root();
-    let exe_name = if cfg!(windows) { "python.exe" } else { "bin/python3" };
+    let exe_name = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "bin/python3"
+    };
     let bundled_candidates = [
         root.parent().unwrap_or(&root).join("python").join(exe_name),
         root.join("resources").join("python").join(exe_name),
@@ -2208,7 +2635,11 @@ fn setup_base_python() -> Result<PathBuf, String> {
             return Ok(bundled);
         }
     }
-    let venv_python = root.join(".venv").join(if cfg!(windows) { "Scripts/python.exe" } else { "bin/python" });
+    let venv_python = root.join(".venv").join(if cfg!(windows) {
+        "Scripts/python.exe"
+    } else {
+        "bin/python"
+    });
     if venv_python.is_file() {
         return Ok(venv_python);
     }
@@ -2287,29 +2718,46 @@ pub fn run_setup(app: AppHandle, cpu_only: bool, cuda: Option<String>) -> Result
     let stderr = child.stderr.take();
     *setup_slot().lock().unwrap() = Some(child);
 
-    let stream = |pipe: Option<Box<dyn std::io::Read + Send>>, channel: &'static str, app: AppHandle| {
-        if let Some(pipe) = pipe {
-            std::thread::spawn(move || {
-                use std::io::BufRead;
-                let reader = std::io::BufReader::new(pipe);
-                for line in reader.lines().map_while(Result::ok) {
-                    let _ = app.emit("setup-log", serde_json::json!({ "stream": channel, "line": line }));
-                }
-            });
-        }
-    };
-    stream(stdout.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), "stdout", app.clone());
-    stream(stderr.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), "stderr", app.clone());
+    let stream =
+        |pipe: Option<Box<dyn std::io::Read + Send>>, channel: &'static str, app: AppHandle| {
+            if let Some(pipe) = pipe {
+                std::thread::spawn(move || {
+                    use std::io::BufRead;
+                    let reader = std::io::BufReader::new(pipe);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let _ = app.emit(
+                            "setup-log",
+                            serde_json::json!({ "stream": channel, "line": line }),
+                        );
+                    }
+                });
+            }
+        };
+    stream(
+        stdout.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        "stdout",
+        app.clone(),
+    );
+    stream(
+        stderr.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+        "stderr",
+        app.clone(),
+    );
 
     std::thread::spawn(move || {
         let status = loop {
             let mut slot = setup_slot().lock().unwrap();
-            let Some(child) = slot.as_mut() else { break None };
+            let Some(child) = slot.as_mut() else {
+                break None;
+            };
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) => {}
                 Err(err) => {
-                    let _ = app.emit("setup-log", serde_json::json!({ "stream": "stderr", "line": err.to_string() }));
+                    let _ = app.emit(
+                        "setup-log",
+                        serde_json::json!({ "stream": "stderr", "line": err.to_string() }),
+                    );
                     break None;
                 }
             }
@@ -2342,8 +2790,13 @@ mod tests {
     fn checkpoint_paths_drop_windows_extended_prefix() {
         let extended = Path::new(r"\\?\D:\CataAI\checkpoints\Best_Model.PT");
         let plain = Path::new(r"D:\CataAI\checkpoints\Best_Model.PT");
-        assert_eq!(normalize_checkpoint_path(extended), normalize_checkpoint_path(plain));
-        assert_eq!(normalize_checkpoint_path(plain), "d:/cataai/checkpoints/best_model.pt");
+        assert_eq!(
+            normalize_checkpoint_path(extended),
+            normalize_checkpoint_path(plain)
+        );
+        assert_eq!(
+            normalize_checkpoint_path(plain),
+            "d:/cataai/checkpoints/best_model.pt"
+        );
     }
 }
-

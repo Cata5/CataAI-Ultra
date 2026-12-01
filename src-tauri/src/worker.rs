@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,11 +21,21 @@ use tauri::{AppHandle, Emitter};
 pub fn project_root() -> PathBuf {
     if let Ok(env_root) = std::env::var("LLMMAKER_PROJECT_ROOT") {
         let candidate = PathBuf::from(env_root);
-        if candidate.join("src").join("worker").join("standalone_runner.py").is_file() {
+        if candidate
+            .join("src")
+            .join("worker")
+            .join("standalone_runner.py")
+            .is_file()
+        {
             return candidate.canonicalize().unwrap_or(candidate);
         }
         let packaged = candidate.join("resources").join("app");
-        if packaged.join("src").join("worker").join("standalone_runner.py").is_file() {
+        if packaged
+            .join("src")
+            .join("worker")
+            .join("standalone_runner.py")
+            .is_file()
+        {
             return packaged.canonicalize().unwrap_or(packaged);
         }
     }
@@ -41,14 +52,24 @@ pub fn project_root() -> PathBuf {
         // Installed builds keep the staged Python app under resources/app next
         // to the executable. Check that layout before walking parents.
         for packaged in [start.join("resources").join("app"), start.join("app")] {
-            if packaged.join("src").join("worker").join("standalone_runner.py").is_file() {
+            if packaged
+                .join("src")
+                .join("worker")
+                .join("standalone_runner.py")
+                .is_file()
+            {
                 return packaged.canonicalize().unwrap_or(packaged);
             }
         }
         let mut cursor = Some(start);
         for _ in 0..8 {
             let Some(dir) = cursor else { break };
-            if dir.join("src").join("worker").join("standalone_runner.py").is_file() {
+            if dir
+                .join("src")
+                .join("worker")
+                .join("standalone_runner.py")
+                .is_file()
+            {
                 return dir.canonicalize().unwrap_or(dir);
             }
             cursor = dir.parent().map(|p| p.to_path_buf());
@@ -158,13 +179,19 @@ impl WorkerSupervisor {
         // use a venv, runtime.json or LLMMAKER_PYTHON, otherwise a poisoned PATH
         // can select a different interpreter (AUD-034).
         #[cfg(debug_assertions)]
-        candidates.push(PathBuf::from(if cfg!(target_os = "windows") { "python" } else { "python3" }));
+        candidates.push(PathBuf::from(if cfg!(target_os = "windows") {
+            "python"
+        } else {
+            "python3"
+        }));
 
         let python_path = candidates
             .into_iter()
             .find(|p| !p.is_absolute() || p.exists())
             .unwrap_or_else(|| {
-                log::error!("No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path");
+                log::error!(
+                    "No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path"
+                );
                 PathBuf::from("<python-not-found>")
             });
 
@@ -216,13 +243,27 @@ impl WorkerSupervisor {
             .lines()
             .find(|line| line.starts_with("LLMMAKER_PREFLIGHT="))
             .ok_or_else(|| "Python preflight returned no result".to_string())?;
-        let value: serde_json::Value = serde_json::from_str(line.trim_start_matches("LLMMAKER_PREFLIGHT="))
-            .map_err(|err| format!("Invalid preflight output: {err}"))?;
-        let version = value.get("python").and_then(|v| v.as_str()).unwrap_or("unknown");
-        let major = version.split('.').next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-        let minor = version.split('.').nth(1).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+        let value: serde_json::Value =
+            serde_json::from_str(line.trim_start_matches("LLMMAKER_PREFLIGHT="))
+                .map_err(|err| format!("Invalid preflight output: {err}"))?;
+        let version = value
+            .get("python")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let major = version
+            .split('.')
+            .next()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        let minor = version
+            .split('.')
+            .nth(1)
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
         if (major, minor) < (3, 11) {
-            return Err(format!("Python {version} is too old; 3.11+ is required. Run the setup wizard."));
+            return Err(format!(
+                "Python {version} is too old; 3.11+ is required. Run the setup wizard."
+            ));
         }
         if let Some(error) = value.get("error").and_then(|v| v.as_str()) {
             return Err(format!(
@@ -230,9 +271,15 @@ impl WorkerSupervisor {
                 self.python_path
             ));
         }
-        let torch = value.get("torch").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let torch = value
+            .get("torch")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
         let cuda = value.get("cuda").and_then(|v| v.as_bool()).unwrap_or(false);
-        Ok(format!("Python {version}, torch {torch}, CUDA {}", if cuda { "available" } else { "CPU" }))
+        Ok(format!(
+            "Python {version}, torch {torch}, CUDA {}",
+            if cuda { "available" } else { "CPU" }
+        ))
     }
 
     pub fn get_status(&self) -> WorkerStatus {
@@ -263,10 +310,20 @@ impl WorkerSupervisor {
     pub fn send_command(&self, cmd: &serde_json::Value) -> Result<(), String> {
         let mut stdin_guard = self.stdin.lock().unwrap();
         if let Some(ref mut stdin) = *stdin_guard {
-            let line = format!("{}\n", serde_json::to_string(cmd).map_err(|e| e.to_string())?);
-            stdin.write_all(line.as_bytes()).map_err(|e| format!("Failed to write to worker stdin: {}", e))?;
-            stdin.flush().map_err(|e| format!("Failed to flush worker stdin: {}", e))?;
-            crate::log_trace(&format!("Dispatched command to Python worker: {}", line.trim()));
+            let line = format!(
+                "{}\n",
+                serde_json::to_string(cmd).map_err(|e| e.to_string())?
+            );
+            stdin
+                .write_all(line.as_bytes())
+                .map_err(|e| format!("Failed to write to worker stdin: {}", e))?;
+            stdin
+                .flush()
+                .map_err(|e| format!("Failed to flush worker stdin: {}", e))?;
+            crate::log_trace(&format!(
+                "Dispatched command to Python worker: {}",
+                line.trim()
+            ));
             log::info!("Dispatched command to Python worker: {}", line.trim());
             Ok(())
         } else {
@@ -274,11 +331,7 @@ impl WorkerSupervisor {
         }
     }
 
-    pub fn start_training(
-        &self,
-        app: AppHandle,
-        payload_json: String,
-    ) -> Result<String, String> {
+    pub fn start_training(&self, app: AppHandle, payload_json: String) -> Result<String, String> {
         crate::log_trace("start_training command invoked in WorkerSupervisor");
         self.preflight()?;
 
@@ -294,21 +347,46 @@ impl WorkerSupervisor {
             }
         }
 
-        let run_id = format!(
-            "run_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
-        );
+        // Millisecond precision plus a process-local sequence: sweeps can start
+        // consecutive trials faster than the old one-second timestamp, which
+        // produced duplicate run ids and overwrote the previous trial's row.
+        static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let sequence = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let run_id = format!("run_{:x}_{:x}_{:x}", millis, std::process::id(), sequence);
 
-        crate::log_trace(&format!("Starting Python training worker for run {}", run_id));
+        crate::log_trace(&format!(
+            "Starting Python training worker for run {}",
+            run_id
+        ));
         log::info!("Starting Python training worker for run {}", run_id);
 
         // Resolve project root directory (works from src-tauri/target and packaged layouts)
         let project_dir = self.project_root.clone();
 
-        crate::log_trace(&format!("Project root directory resolved to: {:?}", project_dir));
+        crate::log_trace(&format!(
+            "Project root directory resolved to: {:?}",
+            project_dir
+        ));
+
+        // Use the Rust-generated run id in the Python payload as well. Otherwise
+        // the supervisor reports one id while SQLite/WebSocket events use another,
+        // so the UI cannot load the run it just started.
+        let payload_json = match serde_json::from_str::<serde_json::Value>(&payload_json) {
+            Ok(mut value) => {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert(
+                        "run_id".to_string(),
+                        serde_json::Value::String(run_id.clone()),
+                    );
+                }
+                value.to_string()
+            }
+            Err(_) => payload_json,
+        };
 
         // Write payload to a temporary file to prevent Windows CLI argument escaping issues.
         // The install directory may be read-only, so use the writable data root.
@@ -316,7 +394,7 @@ impl WorkerSupervisor {
         if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
             return Err(format!("Failed to create worker temp directory: {e}"));
         }
-        let payload_file = tmp_dir.join(format!("run_{}.json", run_id));
+        let payload_file = tmp_dir.join(format!("{}.json", run_id));
         if let Err(e) = std::fs::write(&payload_file, &payload_json) {
             crate::log_trace(&format!("Failed to write payload file: {}", e));
             return Err(format!("Failed to write run payload file: {}", e));
@@ -352,13 +430,19 @@ impl WorkerSupervisor {
 
         let mut child = cmd.spawn().map_err(|e| {
             let _ = std::fs::remove_file(&payload_file);
-            let err_msg = format!("Failed to spawn Python worker with {:?}: {}", self.python_path, e);
+            let err_msg = format!(
+                "Failed to spawn Python worker with {:?}: {}",
+                self.python_path, e
+            );
             crate::log_trace(&err_msg);
             err_msg
         })?;
 
         let stdin = child.stdin.take();
-        let stdout = child.stdout.take().ok_or("Failed to capture worker stdout")?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("Failed to capture worker stdout")?;
         let stderr = child.stderr.take();
 
         *self.stdin.lock().unwrap() = stdin;
@@ -398,19 +482,27 @@ impl WorkerSupervisor {
                         crate::log_trace(&format!("[PYTHON STDERR] {}", line));
                         log::warn!("[PYTHON STDERR] {}", line);
                         let lower = line.to_lowercase();
-                        let level = if lower.contains("error") || lower.contains("traceback") || lower.contains("exception") || line.contains("RuntimeError") || line.contains("Error:") {
+                        let level = if lower.contains("error")
+                            || lower.contains("traceback")
+                            || lower.contains("exception")
+                            || line.contains("RuntimeError")
+                            || line.contains("Error:")
+                        {
                             "ERROR"
                         } else if lower.contains("warn") {
                             "WARN"
                         } else {
                             "INFO"
                         };
-                        let _ = app_err.emit("tauri://system-log", serde_json::json!({
-                            "level": level,
-                            "source": "WORKER",
-                            "message": line.clone(),
-                            "raw": format!("[PYTHON STDERR] {}", line),
-                        }));
+                        let _ = app_err.emit(
+                            "tauri://system-log",
+                            serde_json::json!({
+                                "level": level,
+                                "source": "WORKER",
+                                "message": line.clone(),
+                                "raw": format!("[PYTHON STDERR] {}", line),
+                            }),
+                        );
                     }
                 }
             });
@@ -426,7 +518,8 @@ impl WorkerSupervisor {
         thread::spawn(move || {
             // A previous worker's reader thread may finish after a new run started;
             // only mutate status that still belongs to this run id.
-            let is_current = |st: &WorkerStatus| st.run_id.as_deref() == Some(reader_run_id.as_str());
+            let is_current =
+                |st: &WorkerStatus| st.run_id.as_deref() == Some(reader_run_id.as_str());
             let reader = BufReader::new(stdout);
             for line_res in reader.lines() {
                 if let Ok(line) = line_res {
@@ -437,17 +530,27 @@ impl WorkerSupervisor {
                                 if let Ok(mut st) = status_arc.lock() {
                                     if is_current(&st) {
                                         st.current_step = step;
-                                        st.current_loss = val.get("loss").or_else(|| val.get("train_loss")).and_then(|l| l.as_f64());
-                                        st.current_lr = val.get("learning_rate").or_else(|| val.get("lr")).and_then(|l| l.as_f64());
+                                        st.current_loss = val
+                                            .get("loss")
+                                            .or_else(|| val.get("train_loss"))
+                                            .and_then(|l| l.as_f64());
+                                        st.current_lr = val
+                                            .get("learning_rate")
+                                            .or_else(|| val.get("lr"))
+                                            .and_then(|l| l.as_f64());
                                         st.state = "RUNNING".to_string();
                                         st.is_running = true;
                                     }
                                 }
                             }
-                            let event_type = val.get("event_type").or_else(|| val.get("type")).and_then(|s| s.as_str());
+                            let event_type = val
+                                .get("event_type")
+                                .or_else(|| val.get("type"))
+                                .and_then(|s| s.as_str());
                             if let Some(et) = event_type {
                                 if et == "STATE_CHANGED" || et == "RUN_STARTED" {
-                                    let new_state = val.get("payload")
+                                    let new_state = val
+                                        .get("payload")
                                         .and_then(|p| p.get("state").or_else(|| p.get("new_state")))
                                         .and_then(|s| s.as_str())
                                         .unwrap_or("RUNNING");
@@ -457,7 +560,10 @@ impl WorkerSupervisor {
                                             st.is_running = new_state == "RUNNING";
                                         }
                                     }
-                                } else if et == "RUN_COMPLETED" || et == "RUN_STOPPED" || et == "RUN_FAILED" {
+                                } else if et == "RUN_COMPLETED"
+                                    || et == "RUN_STOPPED"
+                                    || et == "RUN_FAILED"
+                                {
                                     if let Ok(mut st) = status_arc.lock() {
                                         if is_current(&st) {
                                             st.state = if et == "RUN_COMPLETED" {
@@ -477,12 +583,15 @@ impl WorkerSupervisor {
                         }
                     } else if !trimmed.is_empty() {
                         crate::log_trace(&format!("[PYTHON STDOUT] {}", line));
-                        let _ = app.emit("tauri://system-log", serde_json::json!({
-                            "level": "INFO",
-                            "source": "WORKER",
-                            "message": line.clone(),
-                            "raw": format!("[PYTHON STDOUT] {}", line),
-                        }));
+                        let _ = app.emit(
+                            "tauri://system-log",
+                            serde_json::json!({
+                                "level": "INFO",
+                                "source": "WORKER",
+                                "message": line.clone(),
+                                "raw": format!("[PYTHON STDOUT] {}", line),
+                            }),
+                        );
                     }
                 }
             }
@@ -563,10 +672,30 @@ impl WorkerSupervisor {
         // Only clear status that still belongs to the run we stopped; a new run may
         // have been started while this command was waiting for the old process.
         let mut st = self.status.lock().unwrap();
-        if st.run_id == stopping_run_id {
+        let stopped_current = st.run_id == stopping_run_id;
+        if stopped_current {
             st.state = "IDLE".to_string();
             st.is_running = false;
             st.run_id = None;
+        }
+        drop(st);
+
+        // A killed worker cannot flush its own terminal row. Persist STOPPED so
+        // the run never remains RUNNING after the app stopped it.
+        if stopped_current {
+            if let Some(run_id) = stopping_run_id.as_deref() {
+                match crate::database::DatabaseManager::new(&self.db_path.to_string_lossy()) {
+                    Ok(db) => {
+                        if let Err(e) = db.mark_run_stopped(
+                            run_id,
+                            "Stopped by user; progress after the last checkpoint may be lost.",
+                        ) {
+                            log::warn!("Could not mark run {} stopped: {}", run_id, e);
+                        }
+                    }
+                    Err(e) => log::warn!("Could not open DB to mark run stopped: {}", e),
+                }
+            }
         }
         Ok(())
     }

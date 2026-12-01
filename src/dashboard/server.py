@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -57,6 +58,54 @@ from ..workspace.manager import WorkspaceManager
 from .state import STATE, MetricPoint
 
 logger = logging.getLogger(__name__)
+
+
+class _DashboardLogRing(logging.Handler):
+    """Keeps recent Python/worker log records available to the Logs view.
+
+    In desktop mode the Rust supervisor mirrors worker stderr into a file. In
+    browser mode the aiohttp process owns the worker, so without this ring the
+    worker tracebacks never reach /api/logs.
+    """
+
+    def __init__(self, capacity: int = 2000) -> None:
+        super().__init__(level=logging.INFO)
+        self.capacity = capacity
+        self.records: List[Dict[str, Any]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+            if record.exc_info:
+                message = f"{message}\n{self.format(record)}"
+            name = record.name or ""
+            if name.startswith("src.worker") or "worker" in name or "training" in name:
+                source = "WORKER"
+            elif "database" in name or "sqlite" in name:
+                source = "DATABASE"
+            elif "telemetry" in name or "hardware" in name:
+                source = "SYSTEM"
+            else:
+                source = "BACKEND"
+            self.records.append(
+                {
+                    "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+                    "level": record.levelname,
+                    "source": source,
+                    "message": message.strip(),
+                    "raw": f"[{record.levelname}] {name}: {message.strip()}",
+                }
+            )
+            if len(self.records) > self.capacity:
+                del self.records[: len(self.records) - self.capacity]
+        except Exception:
+            self.handleError(record)
+
+
+_DASHBOARD_LOG_RING = _DashboardLogRing()
+logging.getLogger("src").setLevel(logging.INFO)
+logging.getLogger("src").addHandler(_DASHBOARD_LOG_RING)
+_DASHBOARD_LOG_RING.setFormatter(logging.Formatter("%(name)s: %(message)s"))
 
 # Singletons for backend control plane
 DB = StudioDatabase()
@@ -158,12 +207,16 @@ async def handle_system_status(request: web.Request) -> web.Response:
                 metrics["val_status"] = "awaiting"
 
     state_val = WORKER_MGR.current_state.value
-    if WORKER_MGR.current_run_id and state_val == "STOPPING":
+    if WORKER_MGR.current_run_id:
         db_run = DB.get_run(WORKER_MGR.current_run_id)
+        # SQLite is the durable authority once a run reaches a terminal state.
+        # Without this, a killed/reaped worker left the control plane reporting
+        # RUNNING or STOPPING forever even though the run row was already closed.
         if db_run and db_run.get("status") in ("STOPPED", "COMPLETED", "FAILED"):
             state_val = db_run["status"]
             try:
                 WORKER_MGR.current_state = RunState(state_val)
+                WORKER_MGR.state_machine.force_state(WORKER_MGR.current_state)
             except Exception:
                 pass
 
@@ -175,12 +228,21 @@ async def handle_system_status(request: web.Request) -> web.Response:
             saved_dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
             active_net = saved_dirs[0].name
 
+    last_run = None
+    try:
+        recent = DB.list_runs(limit=1, workspace_id=get_request_workspace_id(request))
+        if recent:
+            last_run = _with_started_at(recent[0])
+    except Exception:
+        last_run = None
+
     return web.json_response({
         "state": state_val,
         "run_id": WORKER_MGR.current_run_id,
         "active_network": active_net or "rocanon_48m",
         "latest_metrics": metrics,
         "alerts_count": len(WORKER_MGR.latest_alerts),
+        "last_run": last_run,
         "timestamp": time.time(),
     })
 
@@ -212,11 +274,21 @@ def get_request_workspace_id(request: web.Request) -> str:
     return active_ws.get("id", "default") if active_ws else "default"
 
 
+def _with_started_at(run: Dict[str, Any]) -> Dict[str, Any]:
+    """Adds the ISO timestamp alias every HTTP run payload exposes."""
+    created = run.get("created_at")
+    if isinstance(created, (int, float)):
+        run["started_at"] = datetime.fromtimestamp(created, tz=timezone.utc).isoformat()
+    else:
+        run["started_at"] = created
+    return run
+
+
 async def handle_list_runs(request: web.Request) -> web.Response:
     """Lists runs from database filtered by active workspace."""
     limit = int(request.query.get("limit", 50))
     ws_id = get_request_workspace_id(request)
-    runs = DB.list_runs(limit=limit, workspace_id=ws_id)
+    runs = [_with_started_at(run) for run in DB.list_runs(limit=limit, workspace_id=ws_id)]
     return web.json_response(runs)
 
 
@@ -267,6 +339,29 @@ async def handle_create_run(request: web.Request) -> web.Response:
     if "workspace_id" not in data:
         data["workspace_id"] = ws_id
 
+    # Validate the selected dataset before accepting the run. The worker used to
+    # silently fall back to "tech_wiki_ro" when the id was missing or stale, so the
+    # UI reported a successful start for a corpus that did not exist on disk.
+    dataset_id = str(data.get("dataset_id") or data.get("dataset_source") or "").strip()
+    if not dataset_id:
+        return web.json_response(
+            {"error": "Select a dataset before starting training."}, status=400
+        )
+    dataset = DATASET_MGR.find_dataset(dataset_id, workspace_id=ws_id)
+    if not dataset:
+        return web.json_response(
+            {"error": f"Dataset '{dataset_id}' is not registered in workspace '{ws_id}'."},
+            status=400,
+        )
+    if not dataset.get("available", False):
+        reason = dataset.get("missing_reason") or "its source file is missing from disk"
+        return web.json_response(
+            {"error": f"Dataset '{dataset_id}' is unavailable: {reason}."}, status=400
+        )
+    # Canonicalise both fields so the worker and the run row cannot disagree.
+    data["dataset_id"] = dataset_id
+    data["dataset_source"] = dataset_id
+
     # A resume continues the original run so its SQLite metrics (loss, LR,
     # gradient norm, tokens) remain attached to the charts. If the checkpoint
     # has no originating run, fall back to a fresh id.
@@ -280,7 +375,7 @@ async def handle_create_run(request: web.Request) -> web.Response:
 
     success = WORKER_MGR.start_run(data)
     if success:
-        return web.json_response({"status": "started", "payload": data})
+        return web.json_response({"status": "accepted", "run_id": data["run_id"], "payload": data})
     else:
         return web.json_response({"error": "Failed to start run; worker busy or invalid state"}, status=409)
 
@@ -643,7 +738,7 @@ async def handle_list_datasets(request: web.Request) -> web.Response:
 
 async def handle_get_dataset_stats(request: web.Request) -> web.Response:
     ds_id = request.match_info.get("id")
-    ds = DATASET_MGR.get_dataset_details(ds_id)
+    ds = DATASET_MGR.get_dataset_details(ds_id, workspace_id=get_request_workspace_id(request))
     if not ds:
         return web.json_response({"error": "Dataset not found"}, status=404)
     return web.json_response(ds)
@@ -2023,6 +2118,13 @@ async def handle_get_logs(request: web.Request) -> web.Response:
             "message": msg.strip(),
             "raw": line,
         })
+
+    # Browser mode has no tauri_debug.log to mirror worker stderr into. Merge
+    # the in-process Python ring so tracebacks from the training worker appear.
+    entries.extend(dict(record) for record in list(_DASHBOARD_LOG_RING.records)[-limit:])
+    entries = entries[-limit:]
+    for index, entry in enumerate(entries, start=1):
+        entry["id"] = index
     return web.json_response(entries)
 
 
@@ -2037,6 +2139,7 @@ async def handle_clear_logs(request: web.Request) -> web.Response:
             f.write("[TRACE] Logs cleared by user\n")
     except Exception:
         pass
+    _DASHBOARD_LOG_RING.records.clear()
     return web.json_response({"success": True})
 
 
@@ -2116,6 +2219,14 @@ def create_app() -> web.Application:
         global MAIN_EVENT_LOOP
         MAIN_EVENT_LOOP = asyncio.get_running_loop()
         STATE.set_event_loop(MAIN_EVENT_LOOP)
+        # No worker is alive yet: any run left active belongs to a previous
+        # process. Persist a terminal status instead of showing a ghost RUNNING.
+        try:
+            recovered = DB.reconcile_stale_runs()
+            if recovered:
+                logger.warning("Reconciled %d stale active run(s) on startup.", recovered)
+        except Exception as exc:
+            logger.error("Could not reconcile stale runs on startup: %s", exc)
 
     app.on_startup.append(_on_startup)
 
