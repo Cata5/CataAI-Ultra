@@ -223,9 +223,17 @@ const mergedExperimentalChanges: ChangeEntry[] = [
   },
 ];
 
-// Both branches point at the same tree after the 0.1.0 release, so nothing is
+// Both branches point at the same tree after the 0.1.1 release, so nothing is
 // left in the experimental channel. Move entries back here when it diverges.
 export const releaseChanges: ChangeEntry[] = [
+  {
+    date: "2026-12-01",
+    title: "0.1.1 fixes first-launch detection and portable storage",
+    summary:
+      "The shell now finds the bundled Python and distinguishes a missing interpreter from missing PyTorch, so the first launch no longer reports a false negative. Writable state defaults to <install>/data with checkpoints in <install>/checkpoints, and Settings can move checkpoints to another drive. Checkpoints keep best_<phase>.pt and final_<phase>.pt anchors, startup has a painted splash and recovery screen, new warnings chime in-app, dataset imports can be cleaned or tokenized up front, and numeric fields no longer clamp while typing.",
+    kind: "Fix",
+    sha: "a7815d3",
+  },
   {
     date: "2026-12-01",
     title: "0.1.0 unsigned Windows installer published",
