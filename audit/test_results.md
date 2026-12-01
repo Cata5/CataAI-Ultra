@@ -185,7 +185,7 @@ Run on Windows with `.venv` (Python 3.14, torch 2.11.0+cu128). CUDA exists on th
 | Frontend production build | `npx next build` | succeeded; 13 pages exported as 15 HTML files (incl. 404 and not-found) |
 | Frontend lint | `npx eslint src` | 1 error (LogsView React Compiler skip, AUD-037), 324 warnings. Before this pass: 2 errors; the `api.ts` `module` error is fixed |
 | Rust compile | `cargo check` (src-tauri) | finished, no errors |
-| Windows NSIS installer | `tauri build --bundles nsis`, then `scripts/verify_installer.ps1` | **LLM Maker_0.1.0_x64-setup.exe** (37,849,536 bytes); payload check OK; SHA-256 `ad2ce787a3bc7b8b2e426cef281c00151f2938e28f2f362b9d8c0f5893de33c5` stored beside the exe |
+| Windows NSIS installer | `tauri build --bundles nsis`, then `scripts/verify_installer.ps1` | **LLM Maker_0.1.0_x64-setup.exe** (37,849,536 bytes); payload check OK; SHA-256 `ad2ce787a3bc7b8b2e426cef281c00151f2938e28f2f362b9d8c0f5893de33c5`; published unsigned at `desktop-v0.1.0` and re-downloaded from GitHub with a matching hash |
 | Rust tests | `scripts/test_rust.ps1` (`cargo test`) | **6 passed**, 0 failed: 5 unit tests (secrets, sweeps, checkpoint path normalization) + 1 integration test (`data_dir`). ENV-001 fixed: `scripts/test_rust.ps1` links the Common-Controls v6 manifest that test binaries lacked. |
 | HTTP contract | static script, see `api_endpoint_inventory.md` | 0 frontend calls without a route |
 | IPC contract | static script | 0 `invoke` names missing from `generate_handler!` |

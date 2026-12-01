@@ -166,6 +166,11 @@ unsigned: no Authenticode certificate is purchased or required for local use.
 Windows SmartScreen will warn on a downloaded copy; verify the SHA-256 published
 next to the artifact before running it.
 
+The current build is published at
+[Releases: desktop-v0.1.0](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.0)
+(`LLM Maker_0.1.0_x64-setup.exe`, 37,849,536 bytes, SHA-256
+`ad2ce787a3bc7b8b2e426cef281c00151f2938e28f2f362b9d8c0f5893de33c5`).
+
 Build it with a pinned `python-build-standalone` archive (the archive must
 contain `python.exe`, `venv` and `pip`):
 
