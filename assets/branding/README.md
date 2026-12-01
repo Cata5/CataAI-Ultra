@@ -11,8 +11,9 @@ site copies are generated from these files.
 | `NeuralFoundry Futuristic Emblem.png` | Application logo, icons, favicons, installer/executable artwork |
 | `NeuralFoundry_ Futuristic AI Branding.png` | README banner and social preview artwork |
 
-The emblem and banner are used exactly as supplied. No substitute logo, recoloring
-or hand-drawn vector was introduced.
+The banner is used exactly as supplied. The emblem is the supplied artwork with
+only a rounded alpha crop applied to create the transparent application icon. No
+substitute logo, recoloring or hand-drawn vector was introduced.
 
 ## Files
 
@@ -42,9 +43,10 @@ was available, so a traced or approximate SVG was deliberately not created.
 ## Web and packaging copies
 
 `frontend/public/branding/`, `frontend/src/app/{icon.png,apple-icon.png,favicon.ico}`,
-`website/public/branding/`, `website/app/{icon.png,apple-icon.png}`, and
-`src-tauri/icons/` are generated copies. Update the masters in this directory
-first, then regenerate the copies; do not edit the copies independently.
+`website/public/branding/`, `website/app/{icon.png,apple-icon.png,favicon.ico}`,
+`website/public/favicon.ico`, and `src-tauri/icons/` are generated copies. Update
+the masters in this directory first, then regenerate the copies; do not edit the
+copies independently.
 
 ## Reuse
 
