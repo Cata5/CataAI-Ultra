@@ -185,6 +185,7 @@ Run on Windows with `.venv` (Python 3.14, torch 2.11.0+cu128). CUDA exists on th
 | Frontend production build | `npx next build` | succeeded; 13 pages exported as 15 HTML files (incl. 404 and not-found) |
 | Frontend lint | `npx eslint src` | 1 error (LogsView React Compiler skip, AUD-037), 324 warnings. Before this pass: 2 errors; the `api.ts` `module` error is fixed |
 | Rust compile | `cargo check` (src-tauri) | finished, no errors |
+| Windows NSIS installer | `tauri build --bundles nsis`, then `scripts/verify_installer.ps1` | **LLM Maker_0.1.0_x64-setup.exe** (37,856,893 bytes); payload check OK; SHA-256 `22855023d140ac212e951e70bdf1f0d934e1cf6355bd2fa16c24dd128465e316` stored beside the exe |
 | Rust unit tests | `cargo test --lib` | **blocked**: test binary exits 0xc0000139 before running (ENV-001). 0 Rust tests executed |
 | HTTP contract | static script, see `api_endpoint_inventory.md` | 0 frontend calls without a route |
 | IPC contract | static script | 0 `invoke` names missing from `generate_handler!` |
