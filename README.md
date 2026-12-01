@@ -215,7 +215,7 @@ unsigned installer when signing secrets are absent.
 
 ## Running the Test Suite
 
-LLM Maker includes 412 automated tests verifying neural layer arithmetic, tokenizer parity, dataset pipelines, VRAM estimators, checkpoint resumption, GGUF export, and IPC commands:
+LLM Maker includes 427 automated Python tests, 14 frontend tests and 6 Rust tests, verifying neural layer arithmetic, tokenizer parity, dataset pipelines, VRAM estimators, checkpoint resumption, GGUF export, the Save Model dialog, and IPC commands:
 
 ```bash
 # Run the complete test suite
@@ -225,6 +225,13 @@ pytest
 pytest tests/unit/test_architecture.py
 pytest tests/unit/test_optimizer.py
 pytest tests/e2e/test_product_generalization.py
+
+# Frontend component tests
+cd frontend && npx vitest run
+
+# Rust tests (Windows: keeps artifacts outside paths with spaces and links
+# the Common-Controls manifest that test binaries need)
+powershell -ExecutionPolicy Bypass -File scripts/test_rust.ps1
 ```
 
 ---
@@ -299,7 +306,7 @@ llm-maker/
 │
 ├── networks/registry/         # Exported model architecture configs (JSON)
 ├── datasets/                  # Datasets & pre-tokenized memmap binaries (.bin/.meta.json)
-└── tests/                     # 412 unit and end-to-end tests
+└── tests/                     # 427 unit and end-to-end tests
 ```
 
 ---

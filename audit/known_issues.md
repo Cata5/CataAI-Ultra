@@ -8,11 +8,10 @@ Each entry states the evidence, the impact, a workaround, and the recommended fi
 
 | ID | Severity | Component | Title |
 | --- | --- | --- | --- |
-| AUD-022 | Medium | Build config | `.cargo/config.toml` hardcodes a user target dir and the GNU target |
-| AUD-027 | Medium | Frontend | No automated frontend tests |
+| AUD-027 | Medium | Frontend | No end-to-end frontend tests (component coverage exists) |
 
-**Resolved since this list was written:** AUD-020, AUD-021, AUD-023, AUD-029, AUD-030, AUD-032, AUD-033,
-AUD-034. Details below; see `audit/pillar_1_2_status.md` for the tests that cover them.
+**Resolved since this list was written:** AUD-020, AUD-021, AUD-022, AUD-023, AUD-029, AUD-030,
+AUD-032, AUD-033, AUD-034. Details below; see `audit/pillar_1_2_status.md` for the tests that cover them.
 
 ---
 
@@ -31,25 +30,27 @@ AUD-034. Details below; see `audit/pillar_1_2_status.md` for the tests that cove
 
 ---
 
-## AUD-022 — Cargo config pins a machine-specific target directory
+## AUD-022 — Cargo config pinned a machine-specific target directory (fixed)
 
-* **Evidence:** `.cargo/config.toml` sets `target-dir = "C:/Users/Cata/.cargo/target_llm_maker"` and
-  `target = "x86_64-pc-windows-gnu"`.
-* **Impact:** a fresh clone on another machine writes build output to a non-existent path (or fails
-  outright), and the MSVC default toolchain breaks `windres` on repository paths containing spaces.
-* **Workaround:** keep the file on this machine; delete it on machines without a space in the path, or set
-  `CARGO_TARGET_DIR` and pass `--target x86_64-pc-windows-msvc`.
-* **Fix:** move the redirection into a machine-local `config.toml` outside the repo (or a documented
-  `scripts/setup-windows.ps1`), and build release artifacts into `src-tauri/target`.
-* **Status:** CI overrides both settings, but the local clone still depends on this file;
-  `scripts/bootstrap.ps1` inherits it. Not fixed.
+* **Evidence (before):** `.cargo/config.toml` set `target-dir = "C:/Users/Cata/.cargo/target_llm_maker"`
+  and `target = "x86_64-pc-windows-gnu"`.
+* **Impact:** a fresh clone on another machine wrote build output to a non-existent path (or failed
+  outright), and the pinned GNU target broke `windres` on repository paths containing spaces.
+* **Fix:** both `.cargo/config.toml` and `src-tauri/.cargo/config.toml` are comment-only now. Cargo uses
+  the host default and `src-tauri/target`; CI and `scripts/build_installer.ps1` set `CARGO_TARGET_DIR`
+  explicitly when they need out-of-tree output.
+* **Verification:** `cargo build` and `cargo test` run without any repository-local target or toolchain
+  setting. On a GNU toolchain with a space in the checkout path, `windres` still needs an out-of-tree
+  target dir; `scripts/test_rust.ps1` sets one.
+* **Status:** fixed.
 
 ## AUD-027 — No automated frontend tests
 
-* **Evidence:** `frontend/package.json` has no test runner; CI relies on `tsc` and `next build`.
+* **Evidence:** Vitest and Testing Library now cover 14 component/view tests, including the Save Model
+dialog. The Playwright suite in `frontend/e2e` is still not wired into CI.
 * **Impact:** UI regressions (for example the silent `validateRun` no-op) can only be caught by a human.
-* **Fix:** add Vitest + Testing Library for hooks/views and Playwright for the three core flows
-  (start → stop, dataset upload → tokenize, network save → start).
+* **Fix (remaining):** run the three core Playwright flows (start → stop, dataset upload → tokenize,
+  network save → start) in CI. Component-level coverage is in place.
 
 ---
 
@@ -72,10 +73,10 @@ AUD-034. Details below; see `audit/pillar_1_2_status.md` for the tests that cove
 | --- | --- | --- | --- | --- |
 | AUD-036 | Low | Desktop (Tauri) | `getSystemStatus` returned `alerts_count: 0` on every call in desktop mode | Open; no UI consumer |
 | AUD-037 | Low | Frontend | React Compiler skips `LogsView.tsx` (memoization could not be preserved) | Open; performance only |
-| ENV-001 | Blocked | Rust tests | `cargo test --lib` binary exits `0xc0000139` (STATUS_ENTRYPOINT_NOT_FOUND) before running any test | Environment; not a code assertion failure |
+| ENV-001 | Resolved | Rust tests | `cargo test --lib` binary exited `0xc0000139` (STATUS_ENTRYPOINT_NOT_FOUND) before running any test | Fixed in `src-tauri/build.rs`; 6 tests pass |
 
 **AUD-036 detail.** `frontend/src/services/api.ts` builds the desktop `SystemStatus` from `get_worker_status`, which has no alert count. The HTTP path counts the in-memory `latest_alerts` list in `worker_manager.py`. Nothing in the frontend reads `alerts_count`, so the value is harmless now, but it would mislead a future consumer. Recommended fix: either add `alerts_count` to the Rust `WorkerStatus` (fed from the same alert events) or drop the field from the desktop type.
 
-**ENV-001 detail.** `cargo check` and `cargo test --no-run` succeed. The test executable crashes at process start on this Windows machine, which is typical of Tauri test binaries that load WebView2 and related DLLs. No Rust assertion runs, so Rust unit tests in `commands.rs` and `secrets.rs` are unverified. Recommended next step: run `cargo test` with `--no-run` plus a manifest check, or run the tests on a Linux CI runner.
+**ENV-001 detail (resolved).** `cargo check` always succeeded; the test executable died at process start. The import table showed `comctl32.dll!TaskDialogIndirect` (via `tao`/`tray-icon`), but `tauri_build` attaches the Common-Controls v6 manifest only to application binaries. Without that manifest Windows loaded the legacy comctl32 v5, which has no `TaskDialogIndirect`, and the loader aborted with `STATUS_ENTRYPOINT_NOT_FOUND`. `scripts/test_rust.ps1` compiles a Common-Controls v6 manifest with `windres`, adds it to `RUSTFLAGS` for the test invocation, and keeps test artifacts outside the spaced checkout path (GNU `windres` cannot handle spaces). `cargo test` runs 5 unit tests and 1 integration test. Run tests through the script; plain `cargo test` still links no manifest.
 
 **Fixed in this pass (for traceability):** AUD-035 (security), and the desktop learning-rate gap, which had `learning_rate: 0` hardcoded in the Tauri status path. `WorkerStatus` now carries `current_lr`, parsed from the worker's step events, and the frontend uses it. See `desktop_integration_audit.md`.

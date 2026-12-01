@@ -189,13 +189,17 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
                 >
                   <div className="flex items-center gap-1.5 font-medium text-xs">
                     <Layers className="w-3 h-3 text-[#A3A3A3]" />
-                    <span>Current Step</span>
+                    <span>Latest Checkpoint</span>
                   </div>
                   <span className="text-[10px] text-[#525252] block mt-0.5">
-                    Active state
+                    Newest checkpoint on disk
                   </span>
                 </button>
               </div>
+              <span className="text-[10px] text-[#525252] mt-1 block">
+                Training runs in a separate worker process, so packages use the newest
+                checkpoint it has written to disk.
+              </span>
             </div>
 
             {/* Package Contents Explanation */}

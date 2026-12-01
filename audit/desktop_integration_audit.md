@@ -117,21 +117,22 @@ against the real database.
 
 ## 6. Remaining desktop limitations
 
-1. `.cargo/config.toml` pins `target-dir` to `C:/Users/Cata/.cargo/target_llm_maker` and the GNU target
-   triple (AUD-022). Removing it is not safe on this machine because `windres` fails on paths containing
-   spaces, which is why the redirect exists.
+1. ~~`.cargo/config.toml` pins a machine-specific target dir and the GNU triple.~~ Fixed (AUD-022):
+   both Cargo config files are comment-only, so the host default applies. The GNU `windres` limitation
+   remains for checkout paths containing spaces; `scripts/test_rust.ps1` and `scripts/build_installer.ps1`
+   set `CARGO_TARGET_DIR` outside that path.
 2. Launching the binary from a directory without a detectable project root falls back to the CWD and can
    create a fresh `studio.db` there. `LLMMAKER_PROJECT_ROOT` overrides this.
 3. The shell does not verify that the spawned Python matches the expected version/dependencies; a
    missing `torch` surfaces as a worker that exits immediately with a stderr trace in `tauri_debug.log`
    only after the first start attempt.
-4. No automated Rust tests exist; `cargo check`/`cargo build` and the manual startup smoke test are the
-   current safety net.
+4. Rust tests are thin: 6 tests cover secrets, sweeps and checkpoint path normalization
+   (ENV-001 fixed the harness). The supervisor and run-id routing still rely on code review.
 
 ## Verification pass (2026-11-27): Tauri status path
 
 * **Finding:** `frontend/src/services/api.ts` `getSystemStatus` (desktop branch) returned `latest_metrics.learning_rate: 0` on every call, while the HTTP branch returns the real learning rate. The Rust `WorkerStatus` had no learning-rate field.
 * **Fix:** `src-tauri/src/worker.rs` adds `current_lr: Option<f64>`, parses `learning_rate` (or `lr`) from the same step events that set `current_step` and `current_loss`, and clears it on run start. The frontend returns `ws.current_lr ?? 0`.
-* **Verification:** `cargo check` passes. `tsc --noEmit`, `next build`, and 11 Vitest tests pass. The end-to-end desktop flow has not been run (see `known_issues.md` ENV-001 and AUD-036).
+* **Verification:** `cargo check` and `cargo test` (6 tests) pass. `tsc --noEmit`, `next build`, and 14 Vitest tests pass. The end-to-end desktop flow has not been run (see `known_issues.md` AUD-036).
 * **Also fixed:** `api.ts` used `const module = await import(...)`, which fails lint (`@next/next/no-assign-module-variable`). Renamed to `tauriCore`.
 * **Behavior to know:** every desktop IPC call falls back silently to HTTP after a `console.warn`. If the HTTP server is down too, the UI shows the HTTP error, but the original IPC error is only in the console.

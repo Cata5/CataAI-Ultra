@@ -85,7 +85,7 @@ storage, frontend test coverage), not in the training engine.
 | AUD-019 | Medium | Checkpoint deletion | Fixed |
 | AUD-020 | Medium | `create_run` semantics | Fixed |
 | AUD-021 | Medium | Python default DB path | Fixed |
-| AUD-022 | Medium | Cargo target config | Open |
+| AUD-022 | Medium | Cargo target config | Fixed |
 | AUD-023 | Medium | Token accounting (SFT) | Fixed |
 | AUD-024 | Low | Duplicate dependency | Fixed |
 | AUD-025 | Low | Dead loss accounting | Fixed |
@@ -99,8 +99,8 @@ storage, frontend test coverage), not in the training engine.
 | AUD-033 | Medium | Plaintext secrets | Fixed |
 | AUD-034 | Low | `PATH` interpreter fallback | Fixed |
 
-Totals: 32 fixed, 2 open, 0 accepted. The two open items (AUD-022 Cargo target pin, AUD-027 frontend
-tests) are documented with evidence and a recommended fix in `known_issues.md`.
+Totals: 33 fixed, 1 open, 0 accepted. The remaining open item (AUD-027, frontend tests) is
+documented with evidence and a recommended fix in `known_issues.md`.
 
 ## 4. Critical findings (all fixed)
 
@@ -407,15 +407,19 @@ Every entry keeps the same fields; open items cross-reference `known_issues.md`.
   migrations.
 * **Test result:** PASS.
 
-### AUD-022 — Cargo config pins a machine-specific target (Medium, open)
+### AUD-022 — Cargo config pinned a machine-specific target (Medium, fixed)
 
-* **Repro:** build on another machine; output goes to `C:/Users/Cata/...` or the build fails.
-* **Root cause:** `.cargo/config.toml` `target-dir` and GNU triple, added to work around `windres` on a
-  path containing spaces.
-* **Files modified:** none.
-* **Fix (recommended):** move to a machine-local config or a setup script.
-* **Verification:** not implemented; see `known_issues.md` AUD-022.
-* **Test result:** N/A (documented).
+* **Repro:** build on another machine; output went to `C:/Users/Cata/...` or the build failed.
+* **Root cause:** `.cargo/config.toml` set `target-dir` and the GNU triple, added to work around `windres`
+  on a path containing spaces. That made a fresh checkout depend on one machine's layout.
+* **Files modified:** `.cargo/config.toml`, `src-tauri/.cargo/config.toml`.
+* **Fix:** both files are now comment-only. No `target`, `target-dir` or toolchain is pinned, so Cargo
+  uses the host default and `src-tauri/target`; CI and `scripts/build_installer.ps1` set
+  `CARGO_TARGET_DIR` explicitly when they need out-of-tree output.
+* **Verification:** `cargo build`, `cargo check` and `cargo test` run with no repository-local target or
+  toolchain setting; `cargo test` passes when the checkout path contains no space or when
+  `CARGO_TARGET_DIR` points outside it (see ENV-001).
+* **Test result:** PASS.
 
 ### AUD-023 — Token accounting counts masked positions (Medium, fixed)
 
@@ -534,10 +538,27 @@ Every entry keeps the same fields; open items cross-reference `known_issues.md`.
   best-model fallback, missing weights and invalid modes. A real CLI run in a temp data directory
   produced both weight files, both checksums and `metadata.json` for steps 42 and 77. `cargo check`,
   `tsc --noEmit`, `next build` and the full Python suite pass.
-* **Limitation:** desktop "Current Step" packages the newest persisted checkpoint. The live training
-  weights belong to a separate Python worker process, so in-flight weights are only available after
-  the worker writes a checkpoint.
+* **Limitation (addressed by AUD-039):** desktop "Current Step" packages the newest persisted
+  checkpoint. The live training weights belong to a separate Python worker process, so in-flight weights
+  are only available after the worker writes a checkpoint. The dialog now says so.
 * **Test result:** PASS.
+
+### AUD-039 — Save Model dialog described a live state it cannot package (Low, fixed)
+
+* **Repro:** start training, open Save Model, pick "Current Step". The option was subtitled "Active state",
+  implying the in-memory model, but the package always contains the newest checkpoint the worker has
+  written to disk.
+* **Root cause:** the dialog copy was written before the packaging path existed. The separate training
+  worker owns the live tensors, so the desktop can only package persisted checkpoints.
+* **Files modified:** `frontend/src/components/ui/SaveModelModal.tsx`,
+  `frontend/src/components/ui/SaveModelModal.test.tsx`.
+* **Fix:** the option is now "Latest Checkpoint / Newest checkpoint on disk"; the dialog states that
+  packages use the newest checkpoint written to disk, and the success panel still reports the packaged
+  step. A Vitest suite drives the dialog: it clicks Save in best and current modes, asserts the IPC
+  payload, and asserts that backend errors are surfaced instead of success.
+* **Verification:** `npx vitest run` (14 tests) and `npx tsc --noEmit` pass.
+* **Test result:** PASS.
+
 ## 7. Root-cause analysis
 
 The 34 findings are not 34 independent mistakes; they cluster into six causes. Fixing the cause is what
@@ -655,12 +676,17 @@ benchmark. A 48.5 M-parameter run on a real dataset is the missing measurement (
 ## 11. Remaining limitations
 
 1. **No interactive GUI verification.** The Tauri webview was not clicked through; frontend confidence
-   comes from type check, production build and tracing every call to its command/route.
-2. **Debug build only.** No installer/release bundle or upgrade path was tested.
+   comes from the type check, the production build, 14 Vitest tests (including a click-through of the
+   Save Model dialog with a mocked IPC layer) and tracing every call to its command/route.
+2. **Installer not exercised end to end.** The NSIS bundle builds and its payload verifies locally, but
+   it was not launched on a clean machine and the upgrade path was not tested.
 3. **Large-model performance unknown.** 1.9 M parameters, synthetic data.
-4. **Open medium issues:** the Cargo target pin (AUD-022) and missing frontend component tests
-   (AUD-027). The data-safety issues are fixed and covered in `tests/unit/test_data_safety.py`.
-5. **No Rust unit tests** and only code-review coverage for the run-id routing fix.
+4. **Open medium issue:** missing end-to-end frontend tests (AUD-027). Vitest now covers the shared
+   components and the Save Model dialog, but Playwright flows are still absent. The data-safety issues
+   are fixed and covered in `tests/unit/test_data_safety.py`.
+5. **Rust tests are thin:** `cargo test` runs 5 unit tests (secrets, sweeps, checkpoint path
+   normalization) and 1 integration test; the supervisor and run-id routing remain code-review only
+   (ENV-001 fixed the harness that previously blocked every run).
 6. **Legacy dataset fallback** (`D:\proiecte\LLM from Scratch\data`) is retained and logged; it is a
    compatibility path, not a requirement.
 7. **Two databases by design** (desktop `studio.db` vs browser `data/rocanon_studio.db`); they were not
@@ -670,9 +696,9 @@ benchmark. A 48.5 M-parameter run on a real dataset is the missing measurement (
 
 | Priority | Action |
 | --- | --- |
-| P1 | Add Vitest + Playwright for the three core flows (AUD-027) |
+| P1 | Add Playwright for the three core flows (AUD-027); Vitest already covers components and the Save Model dialog |
 | P2 | Benchmark a 48.5 M-parameter model on a real corpus; publish tokens/s and VRAM |
-| P3 | Move Cargo target redirection out of the repo (AUD-022) |
+| P3 | Move the remaining loader/import playbooks from code review to executable tests |
 | P3 | Add Rust tests for the supervisor (spawn, stop timeout, stale events) |
 | P3 | Run the new Pages workflow on GitHub and confirm the project-site base path |
 
@@ -701,7 +727,7 @@ overlap (notably BUG-01, whose incomplete fix is analysed in AUD-001).
 **Scope of this pass:** static review and CPU-only runs. The GPU was deliberately not used, per your instruction. The pass verified the claims in the earlier audit against the current code, not a full re-audit.
 
 **Re-checked and confirmed:**
-* 427 Python tests pass on CPU (412 before the audit, 414 after the first regression tests, 418 after the save-checkpoint-as-model feature and 427 after the save-model packaging fix).
+* 427 Python tests pass on CPU (412 before the audit, 414 after the first regression tests, 418 after the save-checkpoint-as-model feature and 427 after the save-model packaging fix). 14 Vitest tests and 6 Rust tests pass as well.
 * HTTP contract: every frontend call maps to a registered route. IPC contract: every `invoke` name is registered in Rust.
 * CORS and host checks in `server.py` are as previously described (local origins only, `127.0.0.1` bind by default).
 * Checkpoints load through `safe_torch_load` (restricted unpickling) on the main paths.
@@ -714,8 +740,9 @@ overlap (notably BUG-01, whose incomplete fix is analysed in AUD-001).
 | AUD-036 | Low | Open | Desktop status returns `alerts_count: 0` always. No UI consumer. |
 | AUD-037 | Low | Open | React Compiler skips `LogsView.tsx`. Performance only. |
 | AUD-038 | High | Fixed | Desktop Save Model was a stub returning success without writing weights. It now packages `best_model.pt` or the newest checkpoint through `model_ops save-model`, with real files, checksums and metadata. |
+| AUD-039 | Low | Fixed | The dialog's "Active state" option implied live weights; it is now "Latest Checkpoint" and says packages use the newest checkpoint on disk. Vitest drives the dialog in both modes and on failure. |
 | — | Medium | Fixed | Desktop `learning_rate` was hardcoded to 0. Now parsed in Rust from step events. |
 | — | Low | Fixed | `api.ts` lint error from `const module = ...`. |
-| ENV-001 | — | Blocked | Rust unit-test binary crashes at startup on this machine. No Rust tests have run. |
+| ENV-001 | — | Fixed | Rust test binaries lacked the Common-Controls v6 manifest, so `TaskDialogIndirect` failed to resolve at process start. `scripts/test_rust.ps1` links the manifest into test binaries; `cargo test` runs 6 tests. |
 
 **Not re-audited in this pass:** the training-engine math, the frontend functional walkthrough, the performance measurements, and the desktop end-to-end run. Their earlier reports in this folder still describe the state as of their dates, and they should be re-run when the GPU is available. Full status is in `test_results.md`.
