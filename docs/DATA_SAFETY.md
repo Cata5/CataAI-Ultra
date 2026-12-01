@@ -113,8 +113,8 @@ sensitive: do not attach them to bug reports or share them publicly.
 ## What is not automated yet
 
 - No scheduled/offsite backup. Copy the live database, the `.secrets.key` beside
-  it (and the matching `-wal`/`-shm` files while closed), `checkpoints_v2/`, and
-  `workspaces/`.
+  it (and the matching `-wal`/`-shm` files while closed), the configured
+  checkpoints folder, and `workspaces/`.
 - No automatic restore UI; recovery is the file copy above.
 - Workspace archives cover one workspace. A full-database archive is not exposed;
   use the snapshot or a closed-app copy for that.

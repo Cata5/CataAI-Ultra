@@ -729,7 +729,7 @@ overlap (notably BUG-01, whose incomplete fix is analysed in AUD-001).
 **Scope of this pass:** static review and CPU-only runs. The GPU was deliberately not used, per your instruction. The pass verified the claims in the earlier audit against the current code, not a full re-audit.
 
 **Re-checked and confirmed:**
-* 427 Python tests pass on CPU (412 before the audit, 414 after the first regression tests, 418 after the save-checkpoint-as-model feature and 427 after the save-model packaging fix). 14 Vitest tests and 6 Rust tests pass as well.
+* 432 Python tests pass on CPU (412 before the audit, 414 after the first regression tests, 418 after the save-checkpoint-as-model feature, 427 after the save-model packaging fix and 432 after the storage/phase-checkpoint tests). 18 Vitest tests and 6 Rust tests pass as well.
 * HTTP contract: every frontend call maps to a registered route. IPC contract: every `invoke` name is registered in Rust.
 * CORS and host checks in `server.py` are as previously described (local origins only, `127.0.0.1` bind by default).
 * Checkpoints load through `safe_torch_load` (restricted unpickling) on the main paths.

@@ -177,17 +177,18 @@ Run on Windows with `.venv` (Python 3.14, torch 2.11.0+cu128). CUDA exists on th
 | --- | --- | --- |
 | Python, full suite (includes `tests/e2e`) | `pytest -o addopts="" -q` | **414 passed**, 0 failed (412 before + 3 new regression tests, minus 1 removed) |
 | Python, full suite after Checkpoints "Save model" feature | `pytest tests -rN` | **418 passed**, 0 failed (414 + 4 new tests in `tests/unit/test_save_checkpoint_model.py`) |
-| Python, full suite after the desktop Save Model fix (AUD-038) | `pytest tests -rN` | **427 passed**, 0 failed (422 + 5 new tests in `tests/unit/test_save_local_model.py`) |
+| Python, full suite for 0.1.1 | `python -m pytest -q` | **432 passed**, 0 failed (427 + 5 storage/phase-checkpoint tests) |
 | Save-model CLI end to end (temp data dir) | `python -m src.worker.model_ops save-model --mode best|current` | both runs wrote `*_full.pt`, `*_stripped.pt`, `.sha256` sidecars and `metadata.json`; steps 42 and 77 |
 | Regression file after AUD-035 | `pytest tests/unit/test_audit_regressions.py` | 11 passed |
 | Frontend typecheck | `npx tsc --noEmit` | exit 0 |
-| Frontend unit tests | `npx vitest run` | 14 passed (6 files), including 3 Save Model dialog tests (AUD-039) |
-| Frontend production build | `npx next build` | succeeded; 13 pages exported as 15 HTML files (incl. 404 and not-found) |
+| Frontend unit tests | `npx vitest run` | **18 passed** (7 files), including NumberField commit/blur, Save Model and checkpoint bulk-action tests |
+| Frontend production build | `TAURI_BUILD=true npm run build` | succeeded; 14 routes exported for the desktop bundle |
 | Frontend lint | `npx eslint src` | 1 error (LogsView React Compiler skip, AUD-037), 324 warnings. Before this pass: 2 errors; the `api.ts` `module` error is fixed |
 | Rust compile | `cargo check` (src-tauri) | finished, no errors |
-| Windows NSIS installer | `tauri build --bundles nsis`, then `scripts/verify_installer.ps1` | **LLM Maker_0.1.0_x64-setup.exe** (37,849,536 bytes); payload check OK; SHA-256 `ad2ce787a3bc7b8b2e426cef281c00151f2938e28f2f362b9d8c0f5893de33c5`; published unsigned at `desktop-v0.1.0` and re-downloaded from GitHub with a matching hash |
+| Windows NSIS installer | `tauri build --bundles nsis`, then `scripts/verify_installer.ps1` | **LLM Maker_0.1.1_x64-setup.exe** (37,875,655 bytes); installed and launched; SHA-256 `b4a76088eb3164dbf229f0b309bc58f444fc479993fe83ac8c0265b0dea82ab2`; published unsigned at `desktop-v0.1.1` and re-downloaded from GitHub with a matching hash |
+| Installed-app smoke test (0.1.1) | silent NSIS install to `%TEMP%`, launch with CDP, Continue without runtime, open Training | bundled Python detected under `<install>\resources\python`; data/checkpoints resolved under the install; Runtime Setup gate rendered; shell and Training route loaded with no console errors |
 | Rust tests | `scripts/test_rust.ps1` (`cargo test`) | **6 passed**, 0 failed: 5 unit tests (secrets, sweeps, checkpoint path normalization) + 1 integration test (`data_dir`). ENV-001 fixed: `scripts/test_rust.ps1` links the Common-Controls v6 manifest that test binaries lacked. |
 | HTTP contract | static script, see `api_endpoint_inventory.md` | 0 frontend calls without a route |
 | IPC contract | static script | 0 `invoke` names missing from `generate_handler!` |
 
-**Not executed (deferred or blocked):** GPU training and resume on CUDA, DDP, WDDM and NVML telemetry, the Playwright e2e suite in `frontend/e2e`, and a click-through of the installed app on a clean machine.
+**Not executed (deferred or blocked):** GPU training and resume on CUDA, DDP, WDDM and NVML telemetry, the Playwright e2e suite in `frontend/e2e`, and a clean-VM install. The 0.1.1 installer was smoke-tested on the development machine, not on a fresh Windows image.
