@@ -97,6 +97,15 @@ export default function GuidePage() {
               <code>%LOCALAPPDATA%\LLM Maker</code>, needs no admin rights and bundles its own
               CPython runtime, so a clean machine does not need Python or Node.
             </p>
+            <p>
+              Writable state stays beside the app: the database, models, datasets and logs
+              default to <code>data</code>, and checkpoints default to <code>checkpoints</code>,
+              both inside the folder that contains <code>llm-maker.exe</code>. Settings can move
+              checkpoints to another drive; <code>LLMMAKER_DATA_DIR</code> and{" "}
+              <code>LLMMAKER_CHECKPOINTS_DIR</code> override both roots. If the install folder is
+              read-only, the app falls back to <code>%LOCALAPPDATA%\LLMMaker</code> and warns in
+              Settings.
+            </p>
             <p>Verify the download before you run it:</p>
             <pre className="guide-code">
               <code>{`Get-FileHash ".\\${RELEASE_ASSET_NAME}" -Algorithm SHA256\n# expected: ${RELEASE_SHA256}`}</code>
