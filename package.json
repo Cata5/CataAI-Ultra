@@ -2,6 +2,7 @@
   "name": "llm-maker",
   "version": "2.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "NeuralFoundry — Local Neural Network & LLM Training Platform",
   "scripts": {
     "dev": "npm --prefix frontend run dev -- -p 8080",
