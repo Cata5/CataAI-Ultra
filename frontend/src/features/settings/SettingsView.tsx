@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { api } from "@/services/api";
+import { api, isTauri } from "@/services/api";
 import { StorageInfo } from "@/types/api";
 import { Button } from "@/components/ui/Button";
 import { InlineAlert } from "@/components/ui/InlineAlert";
@@ -20,7 +20,43 @@ import {
   AlertCircle,
   Download,
   Upload,
+  RefreshCw,
+  RotateCcw,
 } from "lucide-react";
+import {
+  checkForUpdate,
+  downloadPendingUpdate,
+  getAppVersion,
+  installPendingUpdate,
+  updateErrorMessage,
+  type AvailableUpdate,
+  type UpdateDownloadProgress,
+} from "@/services/updater";
+
+type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "current"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "installing"
+  | "error";
+
+const ACTIVE_RUN_STATES = new Set(["STARTING", "RUNNING", "PAUSED", "STOPPING"]);
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatReleaseDate(value?: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<Record<string, any>>({
@@ -57,6 +93,11 @@ export const SettingsView: React.FC = () => {
     telegram: boolean;
     errors: string[];
   } | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [updateInfo, setUpdateInfo] = useState<AvailableUpdate | null>(null);
+  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress | null>(null);
 
   const fetchSettingsAndAlerts = async () => {
     try {
@@ -84,6 +125,19 @@ export const SettingsView: React.FC = () => {
 
   useEffect(() => {
     fetchSettingsAndAlerts();
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    getAppVersion()
+      .then((version) => {
+        if (!cancelled && version) setAppVersion(version);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const secretPayload = () => {
@@ -190,7 +244,68 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const handleSave = async () => {
+  const handleCheckForUpdates = async () => {
+  setUpdateError(null);
+  setUpdateInfo(null);
+  setDownloadProgress(null);
+  setUpdatePhase("checking");
+  try {
+    const info = await checkForUpdate();
+    if (info) {
+      setUpdateInfo(info);
+      setUpdatePhase("available");
+    } else {
+      setUpdatePhase("current");
+    }
+  } catch (error) {
+    setUpdateError(updateErrorMessage(error));
+    setUpdatePhase("error");
+  }
+};
+
+const handleDownloadUpdate = async () => {
+  if (!updateInfo) return;
+  setUpdateError(null);
+  setDownloadProgress({ downloaded: 0, total: null, percent: null, finished: false });
+  setUpdatePhase("downloading");
+  try {
+    await downloadPendingUpdate(setDownloadProgress);
+    setUpdatePhase("ready");
+  } catch (error) {
+    setUpdateError(updateErrorMessage(error));
+    setUpdatePhase("error");
+  }
+};
+
+const handleInstallUpdate = async () => {
+  if (!updateInfo || updatePhase !== "ready") return;
+  setUpdateError(null);
+  setUpdatePhase("installing");
+  try {
+    const status = await api.getSystemStatus();
+    if (ACTIVE_RUN_STATES.has(status.state)) {
+      setUpdatePhase("ready");
+      setUpdateError("Stop the active training run before installing an update. The installer will replace the worker and restart the app.");
+      return;
+    }
+  } catch {
+    setUpdatePhase("ready");
+    setUpdateError("Could not verify that training is stopped. Stop any active run and try again.");
+    return;
+  }
+
+  try {
+    await installPendingUpdate();
+  } catch (error) {
+    setUpdateError(updateErrorMessage(error));
+    setUpdatePhase("error");
+  }
+};
+
+const releaseDate = formatReleaseDate(updateInfo?.date);
+const isBusy = updatePhase === "checking" || updatePhase === "downloading" || updatePhase === "installing";
+
+const handleSave = async () => {
     setIsSaving(true);
     try {
       await api.saveSettings({ ...settings, ...secretPayload() });
@@ -362,7 +477,127 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Storage locations */}
+      {/* Application updates */}
+<div className="panel p-4 bg-[#202020] border-[#333333] space-y-3">
+  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#333333]">
+    <h4 className="text-xs font-semibold text-[#F2F2F2] uppercase tracking-wider flex items-center gap-1.5">
+      <RefreshCw className="w-3.5 h-3.5 text-[#A3A3A3]" /> APPLICATION UPDATES
+    </h4>
+    <span className="px-2 py-0.5 rounded bg-[#141414] text-[#A3A3A3] border border-[#333333] text-[10px] font-mono">
+      v{appVersion || "—"} · DESKTOP
+    </span>
+  </div>
+
+  <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-4 items-start">
+    <div className="space-y-2 min-w-0">
+      <p className="text-[11px] text-[#A3A3A3] leading-relaxed">
+        Signed releases are fetched from GitHub only when you ask. NeuralFoundry never checks for updates on startup, and no update data is sent to a telemetry service.
+      </p>
+
+      {updatePhase === "current" && (
+        <p className="flex items-center gap-1.5 text-[11px] text-[#10B981]">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> You are on the latest available version.
+        </p>
+      )}
+
+      {updateInfo && updatePhase !== "checking" && (
+        <div className="rounded border border-[#333333] bg-[#181818] p-3 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+            <span className="text-[#F2F2F2] font-semibold">NeuralFoundry {updateInfo.version}</span>
+            {releaseDate && <span className="text-[#737373]">Released {releaseDate}</span>}
+          </div>
+          {updateInfo.body && (
+            <div className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-[#A3A3A3]">
+              {updateInfo.body}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(updatePhase === "downloading" || updatePhase === "ready") && downloadProgress && (
+        <div className="space-y-1" role="status" aria-live="polite">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-[#A3A3A3]">
+            <span>{updatePhase === "ready" ? "Download complete. Ready to install." : "Downloading signed installer…"}</span>
+            <span className="font-mono text-[#737373]">
+              {downloadProgress.percent !== null ? `${downloadProgress.percent}%` : formatBytes(downloadProgress.downloaded)}
+            </span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-[#141414] border border-[#333333]">
+            <div
+              className="h-full bg-[#10B981] transition-[width] duration-300"
+              style={{ width: `${downloadProgress.percent ?? (updatePhase === "ready" ? 100 : 0)}%` }}
+            />
+          </div>
+          {downloadProgress.total && (
+            <p className="text-[10px] text-[#737373] font-mono">
+              {formatBytes(downloadProgress.downloaded)} / {formatBytes(downloadProgress.total)}
+            </p>
+          )}
+        </div>
+      )}
+
+      {updatePhase === "installing" && (
+        <p className="text-[11px] text-[#A3A3A3]" role="status" aria-live="polite">
+          Installer launched. NeuralFoundry will close and reopen when the update finishes.
+        </p>
+      )}
+
+      {updateError && (
+        <div className="flex items-start gap-2 rounded border border-[#EF4444]/30 bg-[#EF4444]/10 px-2.5 py-2 text-[11px] text-[#F2F2F2]" role="alert">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[#EF4444] mt-0.5" />
+          <p className="min-w-0 flex-1 leading-relaxed">{updateError}</p>
+          <button
+            type="button"
+            onClick={() => setUpdateError(null)}
+            className="text-[10px] text-[#A3A3A3] hover:text-[#F2F2F2] underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <p className="text-[10px] text-[#737373] leading-relaxed">
+        Installers are cryptographically signed and verified before execution. Stop active training before installing. Updates replace the app in place; keep the previous installer if you need a manual rollback.
+      </p>
+    </div>
+
+    <div className="flex min-w-[180px] flex-col gap-2">
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={handleCheckForUpdates}
+        loading={updatePhase === "checking"}
+        disabled={!isTauri() || isBusy}
+        icon={<RefreshCw className="w-3.5 h-3.5" />}
+      >
+        {updatePhase === "checking" ? "Checking…" : "Check for updates"}
+      </Button>
+
+      {updateInfo && updatePhase === "available" && (
+        <Button variant="primary" size="sm" onClick={handleDownloadUpdate} icon={<Download className="w-3.5 h-3.5" />}>
+          Download {updateInfo.version}
+        </Button>
+      )}
+
+      {updateInfo && updatePhase === "ready" && (
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={handleInstallUpdate}
+          icon={<RotateCcw className="w-3.5 h-3.5" />}
+        >
+          Install and restart
+        </Button>
+      )}
+
+      {!isTauri() && (
+        <span className="text-[10px] text-[#737373]">Open the desktop app to update.</span>
+      )}
+    </div>
+  </div>
+</div>
+
+{/* Storage locations */}
       <div className="panel p-4 bg-[#202020] border-[#333333] space-y-3">
         <div className="flex items-center justify-between pb-2 border-b border-[#333333]">
           <h4 className="text-xs font-semibold text-[#F2F2F2] uppercase tracking-wider flex items-center gap-1.5">
@@ -383,7 +618,7 @@ export const SettingsView: React.FC = () => {
 
         {!storage ? (
           <p className="text-[11px] text-[#737373]">
-            Storage paths are available in the desktop app. Browser mode uses the API server's project folder.
+            Storage paths are available in the desktop app. Browser mode uses the API server&apos;s project folder.
           </p>
         ) : (
           <div className="space-y-3">

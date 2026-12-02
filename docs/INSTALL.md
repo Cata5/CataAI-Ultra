@@ -2,8 +2,8 @@
 
 NeuralFoundry is a Windows-first desktop application (Tauri shell + Python training
 engine + Next.js UI). This page describes the supported portable install and the
-unsigned per-user installer. No Authenticode-signed installer is published; see
-"Current limits".
+Authenticode-unsigned per-user installer. The in-app update package has a
+separate Tauri minisign signature; see "Installer and updates".
 
 ## Requirements
 
@@ -127,7 +127,7 @@ final loss and one checkpoint.
   install. To replace an existing CUDA build, uninstall `torch` and
   `torchvision` from `.venv`, then re-run with `-CpuOnly`.
 
-## Unsigned installer
+## Installer and updates
 
 The per-user NSIS build bundles a private CPython runtime and the app sources:
 
@@ -142,15 +142,30 @@ It writes to
 `%LOCALAPPDATA%\LLMMaker\cargo-target\release\bundle\nsis`, writes a
 `.sha256` beside it, and installs per-user into
 `%LOCALAPPDATA%\NeuralFoundry`, with `uninstall.exe` beside the app.
-The installer is unsigned, so SmartScreen warns on a downloaded copy; verify the
-artifact SHA-256 before running it. PyTorch is still installed by the first-run
-wizard, not by NSIS.
+The installer has no Authenticode signature by default, so SmartScreen may warn
+on a downloaded copy; verify the artifact SHA-256 before running it. PyTorch is
+still installed by the first-run wizard, not by NSIS.
+
+Starting with 0.1.3, **Settings → Application Updates** checks GitHub Releases on
+demand, downloads the signed updater package, verifies its Tauri minisign
+signature, and blocks installation while training is active. Nothing is checked
+at startup. 0.1.2 and older have no updater code, so 0.1.3 must be installed
+manually once. See `docs/UPDATES.md` for the release procedure and key handling.
+
+Building an updater-enabled installer locally requires the Tauri signing key:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content C:\keys\neuralfoundry.key -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content C:\keys\neuralfoundry.password -Raw
+```
 
 ## Current limits
 
-- No Authenticode-signed installer or auto-updater is published. The unsigned
-  installer is reproducible locally and from the release workflow; see
-  `docs/INSTALLER.md` for the packaging design and signing fallback.
+- No Authenticode-signed installer is published by default. Updates are signed
+  with the Tauri minisign key and verified in-app; 0.1.3 is the first release with
+  the updater, so older builds need one manual upgrade. The installer is
+reproducible locally and from the release workflow; see `docs/INSTALLER.md` for
+the packaging design and `docs/UPDATES.md` for update operations.
 - The portable `.venv` flow still needs a system Python. Only the NSIS payload
   bundles CPython.
 - CI (`.github/workflows/ci.yml`) has not been executed on GitHub-hosted

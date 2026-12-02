@@ -267,6 +267,7 @@ pub fn run() {
 
     log_trace("Building Tauri application...");
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let img = tauri::image::Image::new(ICON_RGBA_128, 128, 128);

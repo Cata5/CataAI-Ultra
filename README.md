@@ -161,17 +161,34 @@ Open **[http://localhost:8080](http://localhost:8080)** in your browser. All req
 
 ---
 
-## Unsigned Windows Installer
+## Windows Installer & In-App Updates
 
-The NSIS installer is per-user, does not need admin rights, and is intentionally
-unsigned: no Authenticode certificate is purchased or required for local use.
-Windows SmartScreen will warn on a downloaded copy; verify the SHA-256 published
-next to the artifact before running it.
+The NSIS installer is per-user and does not need admin rights. It remains
+Authenticode-unsigned by default: no code-signing certificate is required for
+local use, and Windows SmartScreen may warn on a downloaded copy. Verify the
+SHA-256 published next to the artifact before running it. Update packages carry a
+separate Tauri minisign signature that the app verifies before launching the
+installer.
 
 The current build is published at
 [Releases: desktop-v0.1.2](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.2)
 (`NeuralFoundry_0.1.2_x64-setup.exe`, 38,402,216 bytes, SHA-256
 `f0fa422b11ddfaeea0410e5b945201a8bec7e792ae0ceda7e939d50d4a6c2622`).
+
+### In-app updates
+
+The in-app updater ships starting with 0.1.3. Because 0.1.2 and older do not
+include the updater code, the first 0.1.3 install is manual; later releases can
+be installed from **Settings → Application Updates**.
+
+The check is manual and runs only after you press **Check for updates**; there is
+no startup phone-home. The app downloads the signed NSIS package from GitHub
+Releases, verifies its minisign signature, refuses to install while a training
+run is active, then launches the installer and restarts. The update signing key
+is kept outside the repository; release builds require
+`TAURI_SIGNING_PRIVATE_KEY` and optionally
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. See `docs/UPDATES.md` for the release and
+key-handling procedure.
 
 By default the shell keeps writable state beside the installation:
 `<install>\data` holds the SQLite database, models, datasets, uploads, caches
@@ -194,12 +211,24 @@ npm ci --prefix frontend
 The script stages the private Python runtime and app sources, builds the static
 frontend, and writes the installer under
 `%LOCALAPPDATA%\LLMMaker\cargo-target\release\bundle\nsis` and writes a
-`.sha256` beside it. It installs
-per-user into `%LOCALAPPDATA%\NeuralFoundry` (0.1.1 and older installed under
-`%LOCALAPPDATA%\LLM Maker`); `uninstall.exe` is written there. Run
-`scripts\verify_installer.ps1` first if you only want to check the staged
-payload. The release workflow uses the same build and publishes an explicitly
-unsigned installer when signing secrets are absent.
+`.sha256` beside it. It installs per-user into `%LOCALAPPDATA%\NeuralFoundry`
+(0.1.1 and older installed under `%LOCALAPPDATA%\LLM Maker`); `uninstall.exe` is
+written there. Run `scripts\verify_installer.ps1` first if you only want to check
+the staged payload.
+
+For a local updater-enabled bundle, expose the private key generated with
+`tauri signer generate`; the build writes the installer signature beside the
+`.exe`:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content C:\keys\neuralfoundry.key -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content C:\keys\neuralfoundry.password -Raw
+```
+
+The release workflow uses the same build, re-signs the updater artifact after
+optional Authenticode signing, generates `latest.json`, and publishes a
+non-draft GitHub release. Authenticode signing remains optional when certificate
+secrets are absent; the Tauri updater signature is mandatory.
 
 ---
 
@@ -329,4 +358,6 @@ llm-maker/
 
 ## License
 
-This project is open-source under the Apache License 2.0.
+This project is open-source under the [Apache License 2.0](LICENSE).
+
+Copyright 2026 Cata5. Third-party dependencies and assets remain under their respective licenses.

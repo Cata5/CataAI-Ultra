@@ -6,9 +6,10 @@ installer. The detection and PyTorch installation engine exists in
 verified by `scripts/verify_installer.ps1`. The first-run wizard is wired in
 `src-tauri/src/commands.rs` and `frontend/src/components/onboarding/RuntimeSetupGate.tsx`.
 
-**Shipped status:** an unsigned, per-user NSIS installer builds locally from a
-pinned CPython archive and SHA-256; no signed installer or auto-updater is
-published. Signing is optional and is skipped when no certificate is configured.
+**Shipped status:** an Authenticode-unsigned, per-user NSIS installer builds
+locally from a pinned CPython archive and SHA-256. Starting with 0.1.3 the app
+has a signed in-app updater; Authenticode signing remains optional and is skipped
+when no certificate is configured.
 
 ## Decision: two phases, not one NSIS script
 
@@ -198,9 +199,10 @@ an explicit manual reset; the app never deletes them on uninstall.
 
 ## Security and operations
 
-- The installer is unsigned by default: publish its SHA-256 and document the
-  SmartScreen warning. Sign both `llm-maker.exe` and the NSIS installer only if a
-  certificate becomes available.
+- The installer is Authenticode-unsigned by default: publish its SHA-256 and
+  document the SmartScreen warning. Sign both `llm-maker.exe` and the NSIS
+  installer only if a certificate becomes available. This is independent of the
+mandatory Tauri updater signature.
 - Install per-user; the wizard needs no administrator rights.
 - Download only from `https://download.pytorch.org/whl/<channel>` and PyPI over
   HTTPS. Do not accept an arbitrary index URL from the UI.
@@ -235,18 +237,22 @@ Implemented in this repository:
 3. `RuntimeSetupGate` + `run_setup` stream installer output and cancel.
 4. The worker re-reads `runtime.json` on every spawn, so setup needs no restart.
 5. `scripts/verify_installer.ps1` checks the staged payload, and
-   `.github/workflows/release.yml` builds/uploads the NSIS artifact and signs it
-   when signing secrets are configured.
+   `.github/workflows/release.yml` builds/uploads the NSIS artifact, signs the
+   updater package, writes `latest.json`, and publishes the release. Authenticode
+signing is applied when certificate secrets are configured.
 6. `scripts/build_installer.ps1` writes the bundle under
    `%LOCALAPPDATA%\LLMMaker\cargo-target\release\bundle\nsis` so Git for
-   Windows' `windres` never sees a space in the target path.
+   Windows' `windres` never sees a space in the target path. See
+`docs/UPDATES.md` for the updater endpoint, release procedure, and key custody.
 
 External prerequisites still required for a shipped build:
 
 1. A pinned `python-build-standalone` URL + SHA-256 in repository variables.
-2. Optional: an Authenticode certificate and password in repository secrets.
-   Without them the release workflow publishes an explicitly **unsigned**
-   installer, which is the supported path for this repository.
+2. The Tauri updater private key in `TAURI_SIGNING_PRIVATE_KEY` (required), plus
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when encrypted. An Authenticode certificate
+   and password are optional; without them the release workflow publishes an
+   Authenticode-**unsigned** installer, which is the supported path for this
+repository.
 3. An end-to-end run on clean Windows 10/11 machines, including no-GPU and
    no-system-Python cases.
 4. A per-channel requirements lock and the offline CPU-wheel ZIP.
