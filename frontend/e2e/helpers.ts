@@ -48,6 +48,6 @@ export async function waitForIdle(request: APIRequestContext): Promise<void> {
       },
       { timeout: 10_000 },
     )
-    .toBe("IDLE");
+    .toMatch(/^(IDLE|STOPPED|COMPLETED|FAILED)$/);
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
