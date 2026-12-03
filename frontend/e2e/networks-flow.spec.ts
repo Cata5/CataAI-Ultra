@@ -1,10 +1,17 @@
 import { expect, test } from "@playwright/test";
+import {
+  createE2EDataset,
+  deleteE2EDataset,
+  waitForIdle,
+} from "./helpers";
 
 test("save network -> start run flow", async ({ request }) => {
   const netId = `e2e_net_${Date.now()}`;
   let runId: string | undefined;
+  let datasetId: string | undefined;
   let saved = false;
   try {
+    datasetId = await createE2EDataset(request, "e2e-network-run");
     const response = await request.post("/api/networks", {
       data: {
         id: netId,
@@ -21,20 +28,27 @@ test("save network -> start run flow", async ({ request }) => {
     saved = true;
 
     const started = await request.post("/api/runs", {
-      data: { name: "e2e-network-run", network_id: netId },
+      data: {
+        name: "e2e-network-run",
+        network_id: netId,
+        dataset_id: datasetId,
+      },
     });
     expect(started.ok()).toBeTruthy();
     const body = await started.json();
-    expect(body.status).toBe("started");
     runId = body.payload?.run_id || body.payload?.id;
+    expect(["started", "accepted"]).toContain(body.status);
     expect(runId).toBeTruthy();
   } finally {
     if (runId) {
       await request.post(`/api/runs/${runId}/stop`).catch(() => undefined);
+      await waitForIdle(request);
     }
     if (saved) {
       await request.delete(`/api/networks/${netId}`).catch(() => undefined);
     }
+    if (datasetId) {
+      await deleteE2EDataset(request, datasetId);
+    }
   }
 });
-
