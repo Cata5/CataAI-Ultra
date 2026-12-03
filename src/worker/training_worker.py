@@ -482,6 +482,47 @@ class TrainingWorkerProcess:
             checkpoint_to_load = None
         else:
             checkpoint_to_load = str(resume_chk).strip()
+
+        # A checkpoint carries its architecture (and, for newer exports, its
+        # training config). When a run is resumed on another machine the
+        # selected network may be missing or may not match the saved weights.
+        # The checkpoint is the source of truth for every parameter-shape
+        # setting so the model can be rebuilt without manual configuration.
+        if checkpoint_to_load:
+            # Pin the resume file to this run's workspace before detection.
+            # Otherwise a bare filename could resolve against another
+            # workspace's checkpoints (or the process default) and recover
+            # the wrong architecture.
+            resume_path = Path(checkpoint_to_load)
+            if not resume_path.is_file():
+                resume_workspace = str(payload.get("workspace_id") or "default")
+                if resume_workspace != "default":
+                    workspace_candidate = workspaces_dir() / resume_workspace / "checkpoints" / resume_path.name
+                    if workspace_candidate.is_file():
+                        checkpoint_to_load = str(workspace_candidate.resolve())
+            try:
+                detected = self.checkpoint_manager.detect_architecture(checkpoint_to_load)
+                detected_cfg = detected.get("config") if isinstance(detected, dict) else None
+                if isinstance(detected_cfg, dict) and detected_cfg:
+                    config_arch = {**config_arch, **detected_cfg}
+                    logger.info(
+                        "Resume architecture detected from %s (%s): %sd x %sL, %sQ/%sKV, d_h=%s, d_ff=%s",
+                        checkpoint_to_load,
+                        detected.get("source"),
+                        detected_cfg.get("d_model"),
+                        detected_cfg.get("n_layers"),
+                        detected_cfg.get("n_q"),
+                        detected_cfg.get("n_kv"),
+                        detected_cfg.get("d_h"),
+                        detected_cfg.get("d_ff"),
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Could not auto-detect architecture from resume checkpoint %s: %s",
+                    checkpoint_to_load,
+                    exc,
+                )
+
         duration_mode = str(payload.get("duration_mode", "steps")).lower()
         target_epochs = int(payload.get("target_epochs") or payload.get("epochs") or 3)
         target_steps = int(payload.get("total_steps") or payload.get("target_steps") or 1000)

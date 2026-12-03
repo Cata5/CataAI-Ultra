@@ -41,7 +41,8 @@ def is_main_process() -> bool:
 
 def unwrap_model(model: nn.Module) -> nn.Module:
     """Returns the underlying module for DDP/DataParallel/compile wrappers."""
-    return getattr(model, "module", model)
+    inner = getattr(model, "module", model)
+    return getattr(inner, "_orig_mod", inner)
 
 
 def file_sha256(path: Union[str, Path]) -> str:
@@ -99,6 +100,264 @@ def safe_torch_load(path: Union[str, Path], map_location: str = "cpu") -> Any:
         ) from exc
 
 
+# Architecture fields that can be round-tripped through checkpoint metadata.
+_MODEL_CONFIG_FIELDS = (
+    "architecture_family",
+    "architecture_type",
+    "architecture",
+    "default_task",
+    "vocab_size",
+    "d_model",
+    "n_layers",
+    "n_q",
+    "n_kv",
+    "d_h",
+    "d_ff",
+    "kernel_size",
+    "rms_norm_eps",
+    "rope_theta",
+    "max_seq_len",
+    "initializer_range",
+    "tie_word_embeddings",
+    "use_local_conv",
+    "qk_norm",
+    "residual_scale",
+    "activation",
+    "norm_type",
+    "pos_encoding",
+    "layers_config",
+)
+
+_INT_CONFIG_FIELDS = (
+    "vocab_size",
+    "d_model",
+    "n_layers",
+    "n_q",
+    "n_kv",
+    "d_h",
+    "d_ff",
+    "kernel_size",
+)
+
+
+def _coerce_architecture_config(raw: Any) -> Dict[str, Any]:
+    """Extracts model-shape fields from a flat or nested checkpoint config."""
+    if not isinstance(raw, dict):
+        return {}
+    cfg: Dict[str, Any] = {}
+    for nested_key in ("arch", "config_arch", "model_config", "architecture_config"):
+        nested = raw.get(nested_key)
+        if isinstance(nested, dict):
+            cfg.update(_coerce_architecture_config(nested))
+    for field in _MODEL_CONFIG_FIELDS:
+        if field in raw and raw[field] is not None:
+            cfg[field] = raw[field]
+    return cfg
+
+
+def _checkpoint_architecture_metadata(payload: Any) -> Dict[str, Any]:
+    """Returns the architecture stored alongside a checkpoint, if any."""
+    if not isinstance(payload, dict):
+        return {}
+    cfg: Dict[str, Any] = {}
+    for key in ("config_arch", "model_config", "architecture_config"):
+        cfg.update(_coerce_architecture_config(payload.get(key)))
+    cfg.update(_coerce_architecture_config(payload.get("training_config")))
+    # Some exports store architecture fields at the top level.
+    cfg.update(_coerce_architecture_config(payload))
+    return cfg
+
+
+def _find_state_tensor(state_dict: Dict[str, Any], suffix: str) -> Optional[torch.Tensor]:
+    """Finds a tensor by suffix, tolerating torch.compile/DDP/HF prefixes."""
+    for key, value in state_dict.items():
+        if not isinstance(value, torch.Tensor):
+            continue
+        if key == suffix or key.endswith("." + suffix):
+            return value
+    return None
+
+
+def _infer_architecture_from_weights(state_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Infers the model shape from tensor shapes when no config was saved.
+
+    This supports bare state_dict checkpoints and older exports. Parameter-free
+    choices such as residual scaling, RoPE theta, and max sequence length cannot
+    be recovered from weights; checkpoint metadata is preferred for those.
+    """
+    embed = _find_state_tensor(state_dict, "embed_tokens.weight")
+    q_proj = _find_state_tensor(state_dict, "q_proj.weight")
+    k_proj = _find_state_tensor(state_dict, "k_proj.weight")
+    v_proj = _find_state_tensor(state_dict, "v_proj.weight")
+    gate_proj = _find_state_tensor(state_dict, "gate_proj.weight")
+    up_proj = _find_state_tensor(state_dict, "up_proj.weight")
+    down_proj = _find_state_tensor(state_dict, "down_proj.weight")
+    if embed is None or embed.dim() != 2 or q_proj is None:
+        return {}
+
+    cfg: Dict[str, Any] = {
+        "vocab_size": int(embed.shape[0]),
+        "d_model": int(embed.shape[1]),
+        "architecture_family": "decoder_only",
+        "architecture_type": "decoder_only",
+        "architecture": "transformer",
+        "default_task": "causal_lm",
+    }
+
+    layer_ids = sorted({
+        int(match.group(1))
+        for key in state_dict
+        for match in [re.search(r"(?:^|\.)layers\.(\d+)\.", key)]
+        if match
+    })
+    if layer_ids:
+        cfg["n_layers"] = layer_ids[-1] + 1
+
+    q_dim = int(q_proj.shape[0])
+    kv_dim = int((k_proj if k_proj is not None else v_proj).shape[0]) if (k_proj is not None or v_proj is not None) else None
+    d_h: Optional[int] = None
+    for probe in ("q_norm.weight", "k_norm.weight"):
+        tensor = _find_state_tensor(state_dict, probe)
+        if tensor is not None and tensor.dim() == 1 and tensor.shape[0] > 0:
+            d_h = int(tensor.shape[0])
+            break
+    if d_h is None:
+        # Prefer conventional head widths that divide both projections. Without
+        # QK-norm this is the only safe reconstruction for a bare state dict.
+        for candidate in (64, 128, 96, 80, 48, 32):
+            if q_dim % candidate == 0 and (kv_dim is None or kv_dim % candidate == 0):
+                d_h = candidate
+                break
+    if d_h is None or q_dim % d_h != 0:
+        return cfg
+    n_q = q_dim // d_h
+    cfg["n_q"] = n_q
+    cfg["d_h"] = d_h
+    if kv_dim is not None and kv_dim % d_h == 0:
+        cfg["n_kv"] = kv_dim // d_h
+
+    if gate_proj is not None and gate_proj.dim() == 2:
+        cfg["d_ff"] = int(gate_proj.shape[0])
+    elif up_proj is not None and up_proj.dim() == 2:
+        cfg["d_ff"] = int(up_proj.shape[0])
+    elif down_proj is not None and down_proj.dim() == 2:
+        cfg["d_ff"] = int(down_proj.shape[1])
+
+    cfg["use_local_conv"] = any(".attn_conv.conv.weight" in key for key in state_dict)
+    cfg["qk_norm"] = any(key.endswith(".q_norm.weight") or key.endswith(".k_norm.weight") for key in state_dict)
+    if any(key.endswith("attn_norm.bias") or key.endswith("norm.bias") for key in state_dict):
+        cfg["norm_type"] = "layernorm"
+    else:
+        cfg["norm_type"] = "rmsnorm"
+    cfg["activation"] = "swiglu" if (gate_proj is not None and up_proj is not None) else "gelu"
+    cfg["pos_encoding"] = "rope"
+    # Residual scaling has no weights. App checkpoints are recognisable by
+    # their LocalConv/QK-norm modules and use scaled residuals by default;
+    # plain Llama-style imports do not.
+    cfg["residual_scale"] = bool(cfg["use_local_conv"] or cfg["qk_norm"])
+    conv = _find_state_tensor(state_dict, "attn_conv.conv.weight")
+    if conv is not None and conv.dim() == 3:
+        cfg["kernel_size"] = int(conv.shape[-1])
+    lm_head = _find_state_tensor(state_dict, "lm_head.weight")
+    tied = lm_head is None or (
+        lm_head.shape == embed.shape and lm_head.data_ptr() == embed.data_ptr()
+    )
+    if not tied and lm_head is not None and lm_head.shape == embed.shape:
+        # safetensors and some exporters clone tied tensors, so storage
+        # identity is not enough. Only compare reasonably sized matrices.
+        if embed.numel() <= 50_000_000:
+            try:
+                tied = bool(torch.equal(embed, lm_head))
+            except Exception:
+                tied = False
+    cfg["tie_word_embeddings"] = tied
+    return cfg
+
+
+def architecture_from_checkpoint(path: Union[str, Path]) -> Dict[str, Any]:
+    """Loads a checkpoint and returns its architecture plus the detection source."""
+    checkpoint_path = Path(path)
+
+    metadata_cfg: Dict[str, Any] = {}
+    sidecar = checkpoint_path.with_suffix(".json")
+    if not sidecar.is_file() and (checkpoint_path.parent / "metadata.json").is_file():
+        sidecar = checkpoint_path.parent / "metadata.json"
+    if sidecar.is_file():
+        try:
+            with open(sidecar, "r", encoding="utf-8") as handle:
+                metadata_cfg.update(_checkpoint_architecture_metadata(json.load(handle)))
+        except Exception as exc:
+            logger.warning("Could not read checkpoint metadata %s: %s", sidecar, exc)
+
+    required_shape_fields = (
+        "vocab_size",
+        "d_model",
+        "n_layers",
+        "n_q",
+        "n_kv",
+        "d_h",
+        "d_ff",
+        "kernel_size",
+        "use_local_conv",
+        "qk_norm",
+        "tie_word_embeddings",
+    )
+    if all(field in metadata_cfg for field in required_shape_fields):
+        # Complete companion metadata avoids a second full checkpoint read
+        # (and the associated peak memory) on resume.
+        source = "metadata"
+        config = dict(metadata_cfg)
+        inferred_cfg: Dict[str, Any] = {}
+    else:
+        if checkpoint_path.suffix == ".safetensors":
+            from safetensors.torch import load_file
+
+            state_dict = load_file(str(checkpoint_path), device="cpu")
+            payload: Dict[str, Any] = {"model_state_dict": state_dict}
+        else:
+            payload = safe_torch_load(checkpoint_path, map_location="cpu")
+            state_dict = payload.get("model_state_dict", payload) if isinstance(payload, dict) else {}
+        if not isinstance(state_dict, dict):
+            state_dict = {}
+
+        metadata_cfg.update(_checkpoint_architecture_metadata(payload))
+        inferred_cfg = _infer_architecture_from_weights(state_dict)
+        config = dict(inferred_cfg)
+        config.update(metadata_cfg)
+        if metadata_cfg and inferred_cfg:
+            source = "metadata+weights"
+        elif metadata_cfg:
+            source = "metadata"
+        elif inferred_cfg:
+            source = "weights"
+        else:
+            source = "unknown"
+
+    for field in _INT_CONFIG_FIELDS:
+        if field in config:
+            try:
+                config[field] = int(config[field])
+            except (TypeError, ValueError):
+                config.pop(field, None)
+    if "rms_norm_eps" in config:
+        try:
+            config["rms_norm_eps"] = float(config["rms_norm_eps"])
+        except (TypeError, ValueError):
+            config.pop("rms_norm_eps", None)
+    if "rope_theta" in config:
+        try:
+            config["rope_theta"] = float(config["rope_theta"])
+        except (TypeError, ValueError):
+            config.pop("rope_theta", None)
+
+    return {
+        "config": config,
+        "source": source,
+        "metadata_fields": sorted(metadata_cfg),
+        "inferred_fields": sorted(inferred_cfg),
+    }
+
+
 class CheckpointManager:
     """Manages atomic saving, loading, validation, comparison, and deletion of checkpoints."""
 
@@ -141,8 +400,10 @@ class CheckpointManager:
         Writes to a temporary file first, flushes, and renames atomically to prevent corrupted files.
         """
         if training_config is None:
-            model_cfg = getattr(model, "config", None)
-            if model_cfg is not None:
+            model_cfg = getattr(unwrap_model(model), "config", None)
+            if isinstance(model_cfg, dict):
+                training_config = dict(model_cfg)
+            elif model_cfg is not None:
                 try:
                     training_config = dict(vars(model_cfg))
                 except TypeError:
@@ -380,6 +641,11 @@ class CheckpointManager:
                     return found.resolve()
 
         raise FileNotFoundError(f"Checkpoint not found on disk: {checkpoint_path}")
+
+    def detect_architecture(self, checkpoint_path: Union[str, Path]) -> Dict[str, Any]:
+        """Recovers the model architecture from checkpoint metadata or tensor shapes."""
+        path = self.resolve_checkpoint_path(checkpoint_path)
+        return architecture_from_checkpoint(path)
 
     def load_checkpoint(
         self,
