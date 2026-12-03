@@ -228,9 +228,9 @@ const mergedExperimentalChanges: ChangeEntry[] = [
 export const releaseChanges: ChangeEntry[] = [
 {
 date: "2026-12-03",
-title: "0.1.4 removes the legacy RoCanon identity and adds a parameter budget planner",
+title: "0.1.4 removes the remaining legacy identity and adds a parameter budget planner",
 summary:
-"The app is now architecture-agnostic: every RoCanon module, file, checkpoint and tokenizer reference is gone, and the General Causal LM template presents as a neutral Causal LM. Network Studio can solve for a target parameter count while keeping the selected architecture fixed. MQA always stays at one KV head, and pinned local-conv, QK-norm and tied-embedding settings are preserved. The signed in-app updater remains mandatory; 0.1.3 installs update in place.",
+"The app is now architecture-agnostic: every legacy module, file, checkpoint and tokenizer reference is gone, and the General Causal LM template presents as a neutral Causal LM. Network Studio can solve for a target parameter count while keeping the selected architecture fixed. MQA always stays at one KV head, and pinned local-conv, QK-norm and tied-embedding settings are preserved. The signed in-app updater remains mandatory; 0.1.3 installs update in place.",
 kind: "Feature",
 sha: "b43a213",
 },
