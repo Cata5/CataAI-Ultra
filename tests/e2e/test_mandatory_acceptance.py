@@ -25,12 +25,12 @@ from src.checkpoints.manager import CheckpointManager
 from src.data.custom_loader import CustomDatasetEngine
 from src.db.database import StudioDatabase
 from src.eval.inference import InferenceEngine
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 from src.networks.estimator import ParameterCalculator
 from src.networks.factory import ModelFactory
 from src.networks.registry import NetworkRegistry
 from src.networks.validator import ArchitectureValidator
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.tokenizer.tokenizer import ModelTokenizer
 from src.training.optimizer import configure_optimizers
 from src.training.scheduler import WSDScheduler
 from src.training.task_adapter import TaskAdapterFactory
@@ -42,7 +42,7 @@ class TestMandatoryAcceptance:
 
     @pytest.fixture(autouse=True)
     def setup_sandbox(self):
-        self.tmp_dir = Path(tempfile.mkdtemp(prefix="rocanon_mandatory_test_"))
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="general_causal_mandatory_test_"))
         self.db_path = self.tmp_dir / "test_studio.db"
         self.db = StudioDatabase(self.db_path)
         self.chk_mgr = CheckpointManager(checkpoint_dir=self.tmp_dir / "checkpoints", db=self.db)
@@ -60,7 +60,7 @@ class TestMandatoryAcceptance:
         restore into a clean model/optimizer/scheduler, and verify step continuity,
         momentum restoration, and progression on resumed steps.
         """
-        cfg = RoCanonConfig(
+        cfg = ModelConfig(
             vocab_size=256,
             d_model=64,
             n_layers=2,
@@ -71,7 +71,7 @@ class TestMandatoryAcceptance:
             kernel_size=4,
             max_seq_len=64,
         )
-        model1 = RoCanonForCausalLM(cfg).to(device="cpu")
+        model1 = CausalLM(cfg).to(device="cpu")
         muon_opt1, adamw_opt1 = configure_optimizers(
             model=model1,
             muon_lr=0.01,
@@ -120,7 +120,7 @@ class TestMandatoryAcceptance:
         )
 
         # Fresh model & optimizers
-        model2 = RoCanonForCausalLM(cfg).to(device="cpu")
+        model2 = CausalLM(cfg).to(device="cpu")
         muon_opt2, adamw_opt2 = configure_optimizers(
             model=model2,
             muon_lr=0.01,
@@ -176,7 +176,7 @@ class TestMandatoryAcceptance:
     # ------------------------------------------------------------------
     def test_2_custom_model_training_mlp_and_cnn(self):
         """
-        Verify that generic non-RoCanon architectures (Deep MLP and Conv1D CNN)
+        Verify that generic non-General Causal LM architectures (Deep MLP and Conv1D CNN)
         can be instantiated, paired with ClassificationTaskAdapter, and trained
         with valid forward, backward, and weight updates.
         """
@@ -245,10 +245,10 @@ class TestMandatoryAcceptance:
         Verify that an uploaded dataset with distinctive text is accurately resolved
         via SQLite registry and loaded without synthetic fallback or token corruption.
         """
-        tokenizer = RoCanonTokenizer()
+        tokenizer = ModelTokenizer()
         engine = CustomDatasetEngine(tokenizer=tokenizer, db=self.db, cache_dir=self.tmp_dir / "cache")
 
-        canary_sentence = "CANARY_TOKEN_ROCANON_VERIFICATION_PROMPT_123456789 "
+        canary_sentence = "CANARY_TOKEN_NEURALFOUNDRY_VERIFICATION_PROMPT_123456789 "
         file_path = self.tmp_dir / "canary_dataset.txt"
         file_path.write_text(canary_sentence * 50, encoding="utf-8")
 
@@ -274,7 +274,7 @@ class TestMandatoryAcceptance:
 
         # Decode tokens back to string
         decoded_text = tokenizer.decode(train_in[:60].tolist())
-        assert "CANARY_TOKEN_ROCANON" in decoded_text, f"Decoded batch must contain canary token, got: {decoded_text}"
+        assert "CANARY_TOKEN_NEURALFOUNDRY" in decoded_text, f"Decoded batch must contain canary token, got: {decoded_text}"
 
     # ------------------------------------------------------------------
     # Test 4: Checkpoint-Based Inference
@@ -284,7 +284,7 @@ class TestMandatoryAcceptance:
         Verify that InferenceEngine accurately loads a specified checkpoint,
         executes text generation with those weights, and respects GPU single-owner arbitration.
         """
-        cfg = RoCanonConfig(
+        cfg = ModelConfig(
             vocab_size=12288,
             d_model=512,
             n_layers=16,
@@ -295,7 +295,7 @@ class TestMandatoryAcceptance:
             kernel_size=4,
             max_seq_len=256,
         )
-        base_model = RoCanonForCausalLM(cfg).to(device="cpu")
+        base_model = CausalLM(cfg).to(device="cpu")
         saved_path = self.chk_mgr.save_checkpoint(
             model=base_model,
             step=777,
@@ -314,7 +314,7 @@ class TestMandatoryAcceptance:
         assert meta["val_loss"] == 1.85
 
         res = engine.generate(
-            prompt="RoCanon este un",
+            prompt="General Causal LM este un",
             max_new_tokens=10,
             temperature=0.0,  # greedy
         )
@@ -355,7 +355,7 @@ class TestMandatoryAcceptance:
             "activation": "swiglu",
             "pos_encoding": "rope",
             "max_seq_len": 128,
-            "has_conv1d": True,
+            "use_local_conv": True,
             "conv_kernel_size": 4,
             "qk_norm": True,
             "pre_norm": True,

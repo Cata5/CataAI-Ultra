@@ -1,5 +1,5 @@
 """
-Hybrid Optimizer implementation for RoCanon-48.5M.
+Hybrid Optimizer implementation for General Causal LM 48.5M.
 
 Partitions model parameters into:
 1. Muon: 112 2D hidden layer linear weight matrices (41,943,040 params, 86.42%)
@@ -7,7 +7,7 @@ Partitions model parameters into:
 2. AdamW: Remaining 6,588,928 params (13.58%):
    - Tied token embeddings: wd = 0.01
    - 1D RMSNorm scale parameters: wd = 0.0
-   - 3D Canon Conv1d filters: wd = 0.0
+   - 3D LocalConv Conv1d filters: wd = 0.0
    (lr=6e-4, betas=(0.9, 0.95), eps=1e-8, fused=True on CUDA).
 """
 
@@ -243,13 +243,13 @@ def partition_parameters(
 ) -> tuple[list[Tensor], list[Tensor], list[Tensor]]:
     """
     Partitions model parameters into:
-    1. muon_params: 2D hidden layer linear weight matrices (41,943,040 params in RoCanon-48.5M).
+    1. muon_params: 2D hidden layer linear weight matrices (41,943,040 params in General Causal LM 48.5M).
     2. adamw_decay_params: Tied token embeddings (6,291,456 params, wd=0.01).
     3. adamw_no_decay_params: 1D RMSNorm scales (18,944 params, wd=0.0) and
-       3D Canon Conv1d filters (278,528 params, wd=0.0).
+       3D LocalConv Conv1d filters (278,528 params, wd=0.0).
 
     Args:
-        model: PyTorch model instance (e.g. RoCanonForCausalLM).
+        model: PyTorch model instance (e.g. CausalLM).
 
     Returns:
         Tuple of (muon_params, adamw_decay_params, adamw_no_decay_params).
@@ -273,8 +273,8 @@ def partition_parameters(
         elif param.ndim == 1:
             # RMSNorm scales, 1D biases
             adamw_no_decay_params.append(param)
-        elif param.ndim == 3 or "canon" in name:
-            # Canon depthwise 1D conv filters [C, 1, K]
+        elif param.ndim == 3 or "conv" in name:
+            # LocalConv depthwise 1D conv filters [C, 1, K]
             adamw_no_decay_params.append(param)
         elif param.ndim == 2:
             # 2D hidden layer linear projections (W_Q, W_K, W_V, W_O, W_gate, W_up, W_down)
@@ -297,18 +297,18 @@ def configure_optimizers(
     fused: bool = True,
 ) -> tuple[Optimizer, Optimizer]:
     """
-    Configures and instantiates the hybrid (Muon + AdamW) optimizer pair for RoCanon-48.5M.
+    Configures and instantiates the hybrid (Muon + AdamW) optimizer pair for General Causal LM 48.5M.
 
     - Muon: 112 2D hidden linear weights totaling exactly 41,943,040 parameters (86.42%).
       Uses torch.optim.Muon if available, with automatic fallback to authentic Muon implementation.
     - AdamW: non-2D hidden parameters totaling 6,588,928 parameters (13.58%):
       * Embeddings: weight_decay = adamw_wd (0.01)
       * RMSNorm scales: weight_decay = 0.0
-      * Canon Conv1d filters: weight_decay = 0.0
+      * LocalConv Conv1d filters: weight_decay = 0.0
       Uses fused=True on CUDA when supported, with graceful fallback to CPU AdamW.
 
     Args:
-        model: Target PyTorch model (e.g. RoCanonForCausalLM).
+        model: Target PyTorch model (e.g. CausalLM).
         muon_lr: Learning rate for Muon (default: 3e-3).
         muon_wd: Weight decay for Muon (default: 0.01, overriding PyTorch default 0.1).
         adamw_lr: Learning rate for AdamW (default: 6e-4).
@@ -329,7 +329,7 @@ def configure_optimizers(
     adamw_total_count = adamw_decay_count + adamw_no_decay_count
     total_count = muon_count + adamw_total_count
 
-    # If initializing on standard RoCanon-48.5M architecture, enforce strict parameter counts
+    # If initializing on standard General Causal LM 48.5M architecture, enforce strict parameter counts
     if total_count == 48531968:
         assert muon_count == 41943040, (
             f"Muon parameter count mismatch: expected 41,943,040, got {muon_count}"

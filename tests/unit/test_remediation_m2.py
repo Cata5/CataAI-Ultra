@@ -15,7 +15,7 @@ from src.data.custom_loader import CustomDatasetEngine
 from src.db.database import StudioDatabase
 from src.networks.factory import ModelFactory
 from src.networks.registry import NetworkRegistry
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.tokenizer.tokenizer import ModelTokenizer
 
 
 class TestMilestone2Remediation:
@@ -43,7 +43,7 @@ class TestMilestone2Remediation:
         """BUG-04: Uploaded dataset is resolved by ID from DB and distinctive content is loaded."""
         db = StudioDatabase(tmp_path / "studio.db")
         dm = DatasetManager(upload_dir=tmp_path / "uploads", db=db)
-        tokenizer = RoCanonTokenizer()
+        tokenizer = ModelTokenizer()
 
         # Create a distinctive dataset text
         distinctive_text = (
@@ -51,10 +51,10 @@ class TestMilestone2Remediation:
             "Verificam ca tokenii din acest text unic ajung in mod real in tensorii de antrenare.\n"
             "Niciun fel de text sintetic generic nu trebuie sa inlocuiasca aceste date reale.\n"
         )
-        test_file = tmp_path / "distinctive_rocanon_test.txt"
+        test_file = tmp_path / "distinctive_general_causal_test.txt"
         test_file.write_text(distinctive_text, encoding="utf-8")
 
-        reg_res = dm.register_uploaded_file(test_file, name="distinctive_rocanon_test.txt")
+        reg_res = dm.register_uploaded_file(test_file, name="distinctive_general_causal_test.txt")
         assert reg_res["success"] is True
         dataset_id = reg_res["dataset_id"]
 
@@ -116,7 +116,7 @@ class TestMilestone2Remediation:
         )
 
         engine = CustomDatasetEngine(
-            tokenizer=RoCanonTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
+            tokenizer=ModelTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
         )
         train_in, train_lbl, _, _ = engine.load_dataset(
             dataset_source="alpaca_ro", phase="chat_sft", device=torch.device("cpu")
@@ -147,7 +147,7 @@ class TestMilestone2Remediation:
         )
 
         engine = CustomDatasetEngine(
-            tokenizer=RoCanonTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
+            tokenizer=ModelTokenizer(), cache_dir=str(tmp_path / "cache"), db=db
         )
         train_in, train_lbl, _, _ = engine.load_dataset(
             dataset_source="alpaca_data", phase="chat_sft", device=torch.device("cpu")

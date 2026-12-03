@@ -1,6 +1,6 @@
 """
 src/pipeline/runner.py
-Automated Multi-Stage Pipeline Runner for RoCanon-48.5M.
+Automated Multi-Stage Pipeline Runner for General Causal LM 48.5M.
 Executes sequential training phases (Pretrain -> Midtrain -> Chat SFT -> Persona Refinement),
 verifies phase boundaries, restores checkpoints safely, and manages phase transitions.
 """

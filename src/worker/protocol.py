@@ -1,6 +1,6 @@
 """
 src/worker/protocol.py
-Commands, events, and state definitions for the decoupled RoCanon-48.5M training worker.
+Commands, events, and state definitions for the decoupled General Causal LM 48.5M training worker.
 """
 
 from __future__ import annotations

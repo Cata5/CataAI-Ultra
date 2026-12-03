@@ -11,7 +11,7 @@ import tempfile
 import torch
 import pytest
 
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 from src.checkpoints.manager import CheckpointManager
 from src.db.database import StudioDatabase
 
@@ -25,8 +25,8 @@ def test_checkpoint_resume_weights_applied():
         mgr = CheckpointManager(db=db, checkpoint_dir=chk_dir)
 
         # Create model 1 and modify weights to known values
-        cfg = RoCanonConfig(n_layers=2, d_model=128, n_q=2, n_kv=1, d_h=64, d_ff=256, vocab_size=512)
-        model1 = RoCanonForCausalLM(cfg)
+        cfg = ModelConfig(n_layers=2, d_model=128, n_q=2, n_kv=1, d_h=64, d_ff=256, vocab_size=512)
+        model1 = CausalLM(cfg)
         with torch.no_grad():
             for p in model1.parameters():
                 p.fill_(0.42)
@@ -43,7 +43,7 @@ def test_checkpoint_resume_weights_applied():
         assert Path(chk_path).exists()
 
         # Create model 2 with random/zero weights
-        model2 = RoCanonForCausalLM(cfg)
+        model2 = CausalLM(cfg)
         with torch.no_grad():
             for p in model2.parameters():
                 p.fill_(0.0)
@@ -72,8 +72,8 @@ def test_checkpoint_resume_relative_path_resolution():
         chk_dir.mkdir(parents=True, exist_ok=True)
         mgr = CheckpointManager(db=db, checkpoint_dir=chk_dir)
 
-        cfg = RoCanonConfig(n_layers=2, d_model=128, n_q=2, n_kv=1, d_h=64, d_ff=256, vocab_size=512)
-        model = RoCanonForCausalLM(cfg)
+        cfg = ModelConfig(n_layers=2, d_model=128, n_q=2, n_kv=1, d_h=64, d_ff=256, vocab_size=512)
+        model = CausalLM(cfg)
         chk_path = mgr.save_checkpoint(
             model=model,
             step=50,

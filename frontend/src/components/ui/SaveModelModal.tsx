@@ -24,7 +24,7 @@ interface SaveModelModalProps {
 export const SaveModelModal: React.FC<SaveModelModalProps> = ({
   isOpen,
   onClose,
-  defaultModelId = "rocanon_48m",
+  defaultModelId = "general_causal_48m",
   onSaved,
 }) => {
   const [modelName, setModelName] = useState(defaultModelId);
@@ -146,7 +146,7 @@ export const SaveModelModal: React.FC<SaveModelModalProps> = ({
                 type="text"
                 value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
-                placeholder="e.g. rocanon_48m_best"
+                placeholder="e.g. general_causal_48m_best"
                 className="input"
               />
               <span className="text-[10px] text-[#525252] mt-0.5 block">

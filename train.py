@@ -1,6 +1,6 @@
 """
 train.py
-Main entry point for RoCanon-48.5M training, validation, and pilot execution.
+Main entry point for General Causal LM 48.5M training, validation, and pilot execution.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from pathlib import Path
 import torch
 import yaml
 
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.model.architecture import ModelConfig, CausalLM
+from src.tokenizer.tokenizer import ModelTokenizer
 from src.training.loss import ChunkedCrossEntropyLoss
 from src.training.optimizer import configure_optimizers
 from src.training.scheduler import WSDScheduler
@@ -25,12 +25,12 @@ from src.utils.memory import MemoryTracker
 
 def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
     """
-    Executes an end-to-end pilot / sanity training run for RoCanon-48.5M.
+    Executes an end-to-end pilot / sanity training run for General Causal LM 48.5M.
     Verifies forward, backward, dual optimizer steps, loss decrease,
     and memory usage below the 5.0 GB safety threshold.
     """
     print("=" * 70)
-    print("RoCanon-48.5M: End-to-End Pilot Training Verification")
+    print("General Causal LM 48.5M: End-to-End Pilot Training Verification")
     print("=" * 70)
 
     # 1. Device selection
@@ -41,9 +41,9 @@ def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
     print(f"Target Compute Device: {device}")
 
     # 2. Model initialization
-    print("\n[1/5] Initializing RoCanon-48.5M Model Architecture...")
-    config = RoCanonConfig()
-    model = RoCanonForCausalLM(config).to(device=device)
+    print("\n[1/5] Initializing General Causal LM 48.5M Model Architecture...")
+    config = ModelConfig()
+    model = CausalLM(config).to(device=device)
 
     total_params = sum(p.numel() for p in set(model.parameters()))
     non_emb_params = model.get_num_params(non_embedding=True)
@@ -55,7 +55,7 @@ def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
 
     # 3. Tokenizer initialization
     print("\n[2/5] Initializing Tokenizer...")
-    tokenizer = RoCanonTokenizer()
+    tokenizer = ModelTokenizer()
     print(f"  Vocabulary Size: {tokenizer.vocab_size} tokens")
 
     # 4. Setup Hybrid Optimizer & Trainer
@@ -69,7 +69,7 @@ def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
     muon_params = sum(p.numel() for g in muon_opt.param_groups for p in g["params"])
     adamw_params = sum(p.numel() for g in adamw_opt.param_groups for p in g["params"])
     print(f"  Muon Optimizer (2D weight matrices): {muon_params:,} parameters")
-    print(f"  AdamW Optimizer (1D/Norms/Embeddings/Canon): {adamw_params:,} parameters")
+    print(f"  AdamW Optimizer (1D/Norms/Embeddings/LocalConv): {adamw_params:,} parameters")
 
     scheduler = WSDScheduler(
         optimizers=(muon_opt, adamw_opt),
@@ -99,11 +99,11 @@ def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
     print("\n[4/5] Preparing Bilingual Pilot Data Shards...")
     samples = [
         "Proiectarea și antrenarea unui Small Language Model românesc de 48.5M parametri.",
-        "The RoCanon architecture unifies causal convolutions with Grouped-Query Attention.",
+        "The General Causal LM architecture unifies causal convolutions with Grouped-Query Attention.",
         "Modelul optimizează reprezentarea sintactică și semantică bilingvă română-engleză.",
         "Inference is highly efficient due to 4:1 GQA reducing KV cache memory footprint.",
         "Algoritmul de optimizare Muon folosește iterații Newton-Schulz de gradul cinci.",
-        "Straturile Canon depthwise adaugă context local fără a mări costul pătratic.",
+        "Straturile LocalConv depthwise adaugă context local fără a mări costul pătratic.",
     ]
     packed_ids = []
     for s in samples:
@@ -179,11 +179,11 @@ def run_pilot(steps: int = 15, device_str: str | None = None) -> None:
         chk_path,
     )
     print(f"\nPilot checkpoint successfully saved to: {chk_path}")
-    print("\n>>> RoCanon-48.5M PILOT VERIFICATION SUCCESSFUL! <<<")
+    print("\n>>> General Causal LM 48.5M PILOT VERIFICATION SUCCESSFUL! <<<")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RoCanon-48.5M Training & Verification Engine")
+    parser = argparse.ArgumentParser(description="General Causal LM 48.5M Training & Verification Engine")
     parser.add_argument("--pilot", action="store_true", help="Run 15-step pilot verification")
     parser.add_argument("--steps", type=int, default=15, help="Number of steps for pilot")
     parser.add_argument("--config", type=str, default="configs/stage1_pretrain.yaml", help="Path to YAML training config")

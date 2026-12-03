@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-# Template 1: RoCanon-48.5M Exact Baseline
-ROCANON_48M_TEMPLATE: Dict[str, Any] = {
-    "id": "rocanon_48m",
-    "name": "RoCanon-48.5M Baseline",
-    "description": "Deep-Thin Canon Transformer++ with 16 layers, GQA 8:2, tied embeddings, and 4 causal depthwise convolutions.",
+# Template 1: General Causal LM 48.5M Exact Baseline
+GENERAL_CAUSAL_48M_TEMPLATE: Dict[str, Any] = {
+    "id": "general_causal_48m",
+    "name": "Causal LM 48.5M Baseline",
+    "description": "Deep-Thin LocalConv Transformer++ with 16 layers, GQA 8:2, tied embeddings, and 4 causal depthwise convolutions.",
     "architecture_family": "decoder_only",
     "vocab_size": 12288,
     "max_seq_len": 2048,
@@ -25,7 +25,7 @@ ROCANON_48M_TEMPLATE: Dict[str, Any] = {
     "norm_type": "rmsnorm",
     "activation": "swiglu",
     "pos_encoding": "rope",
-    "has_conv1d": True,
+    "use_local_conv": True,
     "conv_kernel_size": 4,
     "qk_norm": True,
     "pre_norm": True,
@@ -51,7 +51,7 @@ MINI_GPT_15M_TEMPLATE: Dict[str, Any] = {
     "norm_type": "layernorm",
     "activation": "gelu",
     "pos_encoding": "learned",
-    "has_conv1d": False,
+    "use_local_conv": False,
     "qk_norm": False,
     "pre_norm": True,
     "tie_word_embeddings": True,
@@ -76,7 +76,7 @@ BERT_ENCODER_25M_TEMPLATE: Dict[str, Any] = {
     "norm_type": "layernorm",
     "activation": "gelu",
     "pos_encoding": "learned",
-    "has_conv1d": False,
+    "use_local_conv": False,
     "qk_norm": False,
     "pre_norm": False,
     "tie_word_embeddings": True,
@@ -102,7 +102,7 @@ HYBRID_CNN_TRANSFORMER_TEMPLATE: Dict[str, Any] = {
     "norm_type": "rmsnorm",
     "activation": "swiglu",
     "pos_encoding": "rope",
-    "has_conv1d": True,
+    "use_local_conv": True,
     "conv_kernel_size": 5,
     "qk_norm": True,
     "pre_norm": True,
@@ -149,8 +149,8 @@ CONV1D_NETWORK_TEMPLATE: Dict[str, Any] = {
 LLAMA_COMPAT_48M_TEMPLATE: Dict[str, Any] = {
     "id": "llama_compat_48m",
     "name": "Llama-Compatible 48.5M",
-    "description": "Standard Llama-style decoder (no Canon convolutions, no QK-Norm, no residual scaling) whose GGUF export loads in stock llama.cpp.",
-    "architecture_family": "rocanon_native",
+    "description": "Standard Llama-style decoder (no local convolutions, no QK-Norm, no residual scaling) whose GGUF export loads in stock llama.cpp.",
+    "architecture_family": "decoder_only",
     "architecture": "llama",
     "vocab_size": 12288,
     "max_seq_len": 2048,
@@ -163,8 +163,7 @@ LLAMA_COMPAT_48M_TEMPLATE: Dict[str, Any] = {
     "norm_type": "rmsnorm",
     "activation": "swiglu",
     "pos_encoding": "rope",
-    "has_conv1d": False,
-    "canon_enabled": False,
+    "use_local_conv": False,
     "conv_kernel_size": 1,
     "qk_norm": False,
     "residual_scale": False,
@@ -175,7 +174,7 @@ LLAMA_COMPAT_48M_TEMPLATE: Dict[str, Any] = {
 }
 
 ALL_TEMPLATES: List[Dict[str, Any]] = [
-    ROCANON_48M_TEMPLATE,
+    GENERAL_CAUSAL_48M_TEMPLATE,
     LLAMA_COMPAT_48M_TEMPLATE,
     MINI_GPT_15M_TEMPLATE,
     BERT_ENCODER_25M_TEMPLATE,

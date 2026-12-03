@@ -20,7 +20,7 @@ def test_export_gguf_q8_0_header_and_manifest(tmp_path) -> None:
     state = {
         "embed_tokens.weight": torch.randn(64, 32),
         "norm.weight": torch.randn(32),
-        "canon_a.weight": torch.randn(32, 1, 4),
+        "attn_conv.weight": torch.randn(32, 1, 4),
     }
     out = tmp_path / "model.gguf"
     manifest = export_gguf({"model_state_dict": state}, out, quant="Q8_0")
@@ -39,9 +39,9 @@ def test_export_gguf_q8_0_header_and_manifest(tmp_path) -> None:
 
 
 def _llama_model():
-    from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+    from src.model.architecture import ModelConfig, CausalLM
 
-    cfg = RoCanonConfig(
+    cfg = ModelConfig(
         vocab_size=64,
         d_model=32,
         n_layers=1,
@@ -50,12 +50,12 @@ def _llama_model():
         d_h=16,
         d_ff=64,
         max_seq_len=32,
-        canon_enabled=False,
+        use_local_conv=False,
         qk_norm=False,
         residual_scale=False,
         architecture="llama",
     )
-    return RoCanonForCausalLM(cfg), cfg
+    return CausalLM(cfg), cfg
 
 
 def _matching_tokenizer(tmp_path, vocab_size=64):
@@ -103,7 +103,7 @@ def test_llama_compatible_export_has_llama_layout_and_tokenizer(tmp_path) -> Non
         b"llama.attention.key_length",
     ):
         assert name in raw
-    assert b"layers.0.canon_a" not in raw
+    assert b"layers.0.attn_conv" not in raw
 
 
 def test_llama_export_rejects_mismatched_tokenizer(tmp_path) -> None:
@@ -119,12 +119,12 @@ def test_llama_export_rejects_mismatched_tokenizer(tmp_path) -> None:
         )
 
 
-def test_canon_checkpoint_refuses_llama_export(tmp_path) -> None:
-    from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+def test_ffn_conv_checkpoint_refuses_llama_export(tmp_path) -> None:
+    from src.model.architecture import ModelConfig, CausalLM
 
-    model = RoCanonForCausalLM(RoCanonConfig(vocab_size=64, d_model=32, n_layers=1, n_q=2, n_kv=1, d_h=16, d_ff=64, max_seq_len=32))
-    with pytest.raises(GGUFUnsupportedError, match="Canon"):
-        export_gguf({"model_state_dict": model.state_dict()}, tmp_path / "canon.gguf", architecture="llama")
+    model = CausalLM(ModelConfig(vocab_size=64, d_model=32, n_layers=1, n_q=2, n_kv=1, d_h=16, d_ff=64, max_seq_len=32))
+    with pytest.raises(GGUFUnsupportedError, match="AttnConv"):
+        export_gguf({"model_state_dict": model.state_dict()}, tmp_path / "local_conv.gguf", architecture="llama")
 
 
 def test_q4_k_m_is_refused_not_silently_downgraded(tmp_path) -> None:

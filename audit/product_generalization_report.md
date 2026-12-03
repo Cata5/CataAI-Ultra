@@ -24,7 +24,7 @@ The application is no longer tied to one computer, one GPU (RTX 3060 Laptop), on
 
 | Dimension | Legacy WebUI | LLM Maker General-Purpose Platform | Status |
 | :--- | :--- | :--- | :--- |
-| **Application Branding** | RoCanon-48.5M Training Studio | **LLM Maker** (with RoCanon as registered baseline model) | Generic |
+| **Application Branding** | General Causal LM 48.5M Training Studio | **LLM Maker** (with General Causal LM as registered baseline model) | Generic |
 | **Hardware Detection** | Hardcoded RTX 3060 6GB (< 5.0 GB) | Dynamic discovery (NVML, PyTorch CUDA, ROCm, MPS, CPU, System RAM) | Generic |
 | **Memory Policies** | Hardcoded 5,000 MB VRAM ceiling | Configurable Hardware Profiles (`conservative`, `balanced`, `performance`, `custom`) | Generic |
 | **Workspace Management** | Flat shared directories (`checkpoints/`, `data/`) | Isolated workspaces with dedicated checkpoint, dataset, and run directories | Generic |
@@ -41,6 +41,6 @@ The application is no longer tied to one computer, one GPU (RTX 3060 Laptop), on
 ## 3. Backward Compatibility Preservation
 
 To guarantee existing projects and previous experiment investments remain completely functional:
-1. **Model Parameter Exactness:** The baseline RoCanon-48.5M architecture remains registered with its exact parameter invariant of 48,531,968 parameters (41,943,040 Muon weights, 6,588,928 AdamW weights).
+1. **Model Parameter Exactness:** The baseline General Causal LM 48.5M architecture remains registered with its exact parameter invariant of 48,531,968 parameters (41,943,040 Muon weights, 6,588,928 AdamW weights).
 2. **Default Workspace Relocatability:** The `default` workspace maps directly to existing root folders (`checkpoints/`, `data/`, `networks/registry/`), immediately recognizing all 40 historical runs, 14 checkpoints, and existing pre-tokenized caches.
 3. **Database Migration:** Zero-loss non-destructive SQLite schema upgrades automatically added `workspace_id` columns with default `'default'` to all tables.

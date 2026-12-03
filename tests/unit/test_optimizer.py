@@ -1,5 +1,5 @@
 """
-Unit Tests for RoCanon-48.5M Hybrid Optimizer, Schedules & Training Engine.
+Unit Tests for General Causal LM 48.5M Hybrid Optimizer, Schedules & Training Engine.
 
 Supports both pytest and python -m unittest.
 
@@ -11,7 +11,7 @@ Tests cover:
 2. Differentiated weight decay configuration:
    - Muon 2D matrices: wd = 0.01 (overriding PyTorch default 0.1)
    - AdamW tied embeddings: wd = 0.01
-   - AdamW RMSNorm scales & Canon Conv1d filters: wd = 0.0
+   - AdamW RMSNorm scales & LocalConv Conv1d filters: wd = 0.0
    - AdamW betas: (0.9, 0.95), beta2 = 0.95
 3. Warmup-Stable-Decay (WSD) schedule trajectory:
    - Linear warmup (0 to 2,000 steps)
@@ -49,7 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.model import RoCanonConfig, RoCanonForCausalLM
+from src.model import ModelConfig, CausalLM
 from src.training import (
     ChunkedCrossEntropyLoss,
     Muon,
@@ -72,8 +72,8 @@ class TestHybridOptimizerPartitioning(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         torch.manual_seed(42)
-        cls.config = RoCanonConfig()
-        cls.full_model = RoCanonForCausalLM(cls.config)
+        cls.config = ModelConfig()
+        cls.full_model = CausalLM(cls.config)
 
     def test_parameter_count_partitioning_exactness(self):
         """
@@ -405,8 +405,8 @@ class TestTrainerExecutionAndLossDecrease(unittest.TestCase):
         - Dual optimizers and scheduler advance synchronously
         """
         torch.manual_seed(42)
-        config = RoCanonConfig(n_layers=2, d_model=128, n_q=4, n_kv=2, d_h=32, d_ff=256)
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig(n_layers=2, d_model=128, n_q=4, n_kv=2, d_h=32, d_ff=256)
+        model = CausalLM(config)
 
         train_cfg = TrainingConfig(
             device="cpu",

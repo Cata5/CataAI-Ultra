@@ -120,7 +120,7 @@ const LAYER_TYPE_CATEGORY_MAP: Record<string, "embedding" | "attention" | "feedf
   Dropout: "structural",
 };
 
-// Initial default nodes representing RoCanon-48.5M architectural pipeline
+// Initial default nodes representing General Causal LM 48.5M architectural pipeline
 const INITIAL_NODES: Node[] = [
   {
     id: "node-embed",
@@ -157,7 +157,7 @@ const INITIAL_NODES: Node[] = [
     type: "archNode",
     position: { x: 250, y: 270 },
     data: {
-      label: "RoCanon GQA Blocks (16x)",
+      label: "General Causal LM GQA Blocks (16x)",
       category: "attention",
       layerType: "GQAAttention",
       config: { d_model: 512, n_q: 8, n_kv: 2 },
@@ -207,10 +207,10 @@ const INITIAL_EDGES: Edge[] = [
 ];
 
 const PRESET_GRAPHS: Record<string, { config: any; nodes: Node[]; edges: Edge[] }> = {
-  rocanon_48m: {
+  general_causal_48m: {
     config: {
-      id: "rocanon_48m",
-      name: "RoCanon-48.5M Baseline",
+      id: "general_causal_48m",
+      name: "General Causal LM 48.5M Baseline",
       task_type: "causal_lm",
       architecture_type: "hybrid_cnn_transformer",
       vocab_size: 12288,
@@ -519,8 +519,8 @@ export const NetworkStudioView: React.FC = () => {
 
   // Global Config state
   const [globalConfig, setGlobalConfig] = useState({
-    id: "rocanon_48m",
-    name: "RoCanon-48.5M Baseline",
+    id: "general_causal_48m",
+    name: "General Causal LM 48.5M Baseline",
     task_type: "causal_lm",
     architecture_type: "hybrid_cnn_transformer",
     vocab_size: 12288,
@@ -847,6 +847,80 @@ export const NetworkStudioView: React.FC = () => {
     [nodes, setNodes, handleUpdateGlobalConfig]
   );
 
+  const handleApplyBudgetPlan = useCallback(
+    (plan: any) => {
+      const cfg = plan?.config || {};
+      const d_m = Number(cfg.d_model || globalConfig.d_model || 512);
+      const v_s = Number(cfg.vocab_size || globalConfig.vocab_size || 12288);
+      const n_l = Number(cfg.n_layers || globalConfig.n_layers || 16);
+      const n_q = Number(cfg.n_q || globalConfig.n_q || 8);
+      const n_kv = Math.max(1, Math.min(n_q, Number(cfg.n_kv || globalConfig.n_kv || 1)));
+      const d_ff = Number(cfg.d_ff || globalConfig.d_ff || Math.round(d_m * 2.5));
+      const k_s = Number(cfg.conv_kernel_size || cfg.kernel_size || globalConfig.kernel_size || 4);
+      const tied = Boolean(cfg.tie_word_embeddings ?? globalConfig.tied_embeddings);
+      const mode = String(plan?.attention_mode || (n_kv === 1 ? "mqa" : n_kv < n_q ? "gqa" : "mha")).toUpperCase();
+      const oldD = Number(globalConfig.d_model) || d_m;
+
+      handleUpdateGlobalConfig({
+        d_model: d_m,
+        n_layers: n_l,
+        n_q,
+        n_kv,
+        d_ff,
+        kernel_size: k_s,
+        tied_embeddings: tied,
+        architecture_type: cfg.architecture_family || globalConfig.architecture_type,
+      });
+
+      setNodes((nds) =>
+        nds.map((n) => {
+          const d = n.data as any;
+          const nodeCfg = { ...(d?.config || {}) };
+          let changed = false;
+          if ("d_model" in nodeCfg) { nodeCfg.d_model = d_m; changed = true; }
+          if ("in_features" in nodeCfg) { nodeCfg.in_features = d_m; changed = true; }
+          if ("out_features" in nodeCfg && nodeCfg.out_features !== v_s) {
+            nodeCfg.out_features = v_s;
+            changed = true;
+          }
+          if ("vocab_size" in nodeCfg) { nodeCfg.vocab_size = v_s; changed = true; }
+          if ("n_q" in nodeCfg) { nodeCfg.n_q = n_q; changed = true; }
+          if ("n_kv" in nodeCfg) { nodeCfg.n_kv = n_kv; changed = true; }
+          if ("d_ff" in nodeCfg) { nodeCfg.d_ff = d_ff; changed = true; }
+          if ("kernel_size" in nodeCfg) { nodeCfg.kernel_size = k_s; changed = true; }
+          if ("conv_kernel_size" in nodeCfg) { nodeCfg.conv_kernel_size = k_s; changed = true; }
+
+          let label = d?.label;
+          if (typeof label === "string") {
+            let nextLabel = label.replace(/\(\d+x\)/, `(${n_l}x)`);
+            if (d?.category === "attention") {
+              nextLabel = nextLabel.replace(/\b(MHA|GQA|MQA)\b/, mode);
+            }
+            if (nextLabel !== label) {
+              label = nextLabel;
+              changed = true;
+            }
+          }
+          if (!changed) return n;
+          const syncShape = (shape: any) =>
+            typeof shape === "string" ? shape.replace(String(oldD), String(d_m)) : shape;
+          return {
+            ...n,
+            data: {
+              ...d,
+              config: nodeCfg,
+              label,
+              inputShape: syncShape(d?.inputShape),
+              outputShape: syncShape(d?.outputShape),
+            },
+          };
+        })
+      );
+      setStatusMessage(`Applied budget plan: ${d_m}d × ${n_l} layers (${mode}).`);
+      setTimeout(() => setStatusMessage(null), 3500);
+    },
+    [globalConfig, handleUpdateGlobalConfig, setNodes]
+  );
   // Auto-places the complete recommended 5-stage architecture pipeline
   const handleAutoPlaceRecommendedPipeline = useCallback(() => {
     const d_m = globalConfig.d_model || 512;
@@ -1433,7 +1507,7 @@ export const NetworkStudioView: React.FC = () => {
       setConfirmDeleteNet(false);
       setStatusMessage(`Deleted '${globalConfig.name}' from Registry`);
       await fetchAllNetworks();
-      handleLoadNetwork("rocanon_48m");
+      handleLoadNetwork("general_causal_48m");
     } catch (e: any) {
       reportStudioError(`Delete error: ${e.message}`);
     }
@@ -1442,7 +1516,7 @@ export const NetworkStudioView: React.FC = () => {
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
 
   const defaultTemplateIds = [
-    "rocanon_48m",
+    "general_causal_48m",
     "mini_gpt_15m",
     "bert_encoder_25m",
     "conv1d_network_4m",
@@ -1811,6 +1885,7 @@ export const NetworkStudioView: React.FC = () => {
           onDeleteNode={handleDeleteNode}
           globalConfig={globalConfig}
           onUpdateGlobalConfig={handleUpdateGlobalConfig}
+ onApplyBudgetPlan={handleApplyBudgetPlan}
           onSaveNetwork={handleSaveNetwork}
           onCloneNetwork={openCloneDialog}
           onLoadTemplate={handleLoadNetwork}

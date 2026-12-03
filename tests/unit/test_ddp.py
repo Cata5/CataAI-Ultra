@@ -5,7 +5,7 @@ import socket
 
 import torch
 
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 from src.training.distributed import wrap_model_for_ddp
 
 
@@ -21,7 +21,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, out_dir: str) -> None:
     os.environ["RANK"] = str(rank)
     os.environ["WORLD_SIZE"] = str(world_size)
     torch.distributed.init_process_group("gloo", init_method="env://")
-    cfg = RoCanonConfig()
+    cfg = ModelConfig()
     cfg.vocab_size = 32
     cfg.d_model = 16
     cfg.n_layers = 1
@@ -30,7 +30,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, out_dir: str) -> None:
     cfg.d_h = 8
     cfg.d_ff = 32
     cfg.max_seq_len = 16
-    model = RoCanonForCausalLM(cfg)
+    model = CausalLM(cfg)
     ddp = wrap_model_for_ddp(model, torch.device("cpu"), local_rank=rank)
     optimizer = torch.optim.SGD(ddp.parameters(), lr=0.1)
     optimizer.zero_grad()

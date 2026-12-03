@@ -742,7 +742,7 @@ export const OverviewView: React.FC = () => {
       <SaveModelModal
         isOpen={isSaveModalOpen}
         onClose={() => setIsSaveModalOpen(false)}
-        defaultModelId={status?.active_network || "rocanon_48m"}
+        defaultModelId={status?.active_network || "general_causal_48m"}
         onSaved={(pkg) => {
           notify("success", `Model package '${pkg.name}' saved.`, "Saved Locally");
           refreshStatus();

@@ -1,4 +1,4 @@
-# Tokenizer configuration for RoCanon-48.5M
+# Tokenizer configuration for General Causal LM 48.5M
 tokenizer:
   type: "ByteLevelBPE"
   vocab_size: 12288

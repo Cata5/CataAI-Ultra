@@ -41,7 +41,7 @@
     {
       "id": "node-attn",
       "type": "GQAAttention",
-      "label": "RoCanon GQA Blocks (16x)",
+      "label": "Causal LM GQA Blocks (16x)",
       "config": {
         "d_model": 280,
         "n_q": 8,
@@ -139,7 +139,7 @@
         "y": 270
       },
       "data": {
-        "label": "RoCanon GQA Blocks (16x)",
+        "label": "Causal LM GQA Blocks (16x)",
         "category": "attention",
         "layerType": "GQAAttention",
         "config": {

@@ -1,5 +1,5 @@
 """
-RoCanon-48.5M Real-Time Training Dashboard and Overfitting Cockpit.
+General Causal LM 48.5M Real-Time Training Dashboard and Overfitting Cockpit.
 """
 
 from .early_stopping import EarlyStoppingConfig, OverfittingDetector, ValidationRecord

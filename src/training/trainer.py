@@ -1,5 +1,5 @@
 """
-Training Loop Engine for RoCanon-48.5M.
+Training Loop Engine for General Causal LM 48.5M.
 
 Implements the high-performance training loop specified in doc.md (Sections G & H):
 - Mixed precision training in BF16 (autocast) with FP32 master weights and FP32 gradient accumulation.
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class TrainingConfig:
     """
-    Hyperparameter configuration for RoCanon-48.5M training execution.
+    Hyperparameter configuration for General Causal LM 48.5M training execution.
     """
     device: str | None = None
     dtype: torch.dtype = torch.bfloat16
@@ -52,7 +52,7 @@ class TrainingConfig:
 
 class Trainer:
     """
-    RoCanon-48.5M Mixed-Precision Training Engine.
+    General Causal LM 48.5M Mixed-Precision Training Engine.
 
     Coordinates forward passes, chunked cross-entropy evaluation,
     token-normalized gradient accumulation, gradient norm clipping at 1.0,

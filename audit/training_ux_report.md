@@ -4,7 +4,7 @@
 **Date:** November 16, 2026  
 **Platform:** LLM Maker v2 (Local Neural Research Workstation)  
 **Target Hardware:** NVIDIA GeForce RTX 3060 Laptop GPU (6,144 MiB VRAM), Windows 11  
-**Target Baseline:** RoCanon-48.5M (48,531,968 parameters, Hybrid CNN-Transformer)  
+**Target Baseline:** General Causal LM 48.5M (48,531,968 parameters, Hybrid CNN-Transformer)  
 
 ---
 
@@ -13,7 +13,7 @@
 This report documents the architectural remediation and UX modernization of the local neural training workstation, transforming it from a fragile single-experiment runner into **LLM Maker** — a resilient, mathematically transparent, and production-grade neural experimentation console.
 
 Key areas resolved:
-1. **Application Rebranding**: Complete transition to **LLM Maker**, retaining RoCanon-48.5M as an individually registered, protected baseline model.
+1. **Application Rebranding**: Complete transition to **LLM Maker**, retaining General Causal LM 48.5M as an individually registered, protected baseline model.
 2. **Validation Loss Persistence**: Eradication of metric loss upon tab navigation and browser refreshes (`F5`), with distinct tracking of `latest_val_loss`, `latest_val_step`, and `val_status` ('completed' | 'awaiting').
 3. **Validation Frequency Bug Resolution**: Discovered and eliminated the root-cause bug that caused 250-step intervals to evaluate every 10 steps and on step 1.
 4. **Dataset Progress & Real Token Accounting**: Clear dual-metric display showing current epoch progress (`Epoch 2 / 5 | 6.4M / 10.0M tokens (64%)`) alongside cumulative global tokens seen.
@@ -29,11 +29,11 @@ Key areas resolved:
 
 The application has been rebranded as **LLM Maker**:
 - **Browser Title**: `LLM Maker — Neural Research Workstation`
-- **Sidebar Header**: `LLM Maker v2` with subtitle `MODEL: RoCanon-48.5M`
+- **Sidebar Header**: `LLM Maker v2` with subtitle `MODEL: General Causal LM 48.5M`
 - **Topbar Banner**: `LLM Maker Console`
 - **Package Manifests**: `package.json` (`name: "llm-maker"`), `frontend/package.json` (`name: "llm-maker-frontend"`)
 - **Startup Script**: `run_studio_v2.bat` updated with high-tech ASCII banner and environment initialization.
-- **Architectural Isolation**: RoCanon-48.5M remains registered in `networks/registry/rocanon_48m.json` with protected status against deletion or parameter mutation.
+- **Architectural Isolation**: General Causal LM 48.5M remains registered in `networks/registry/general_causal_48m.json` with protected status against deletion or parameter mutation.
 
 ---
 

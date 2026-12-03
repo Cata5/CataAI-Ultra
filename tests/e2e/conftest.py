@@ -1,6 +1,6 @@
 """
 tests/e2e/conftest.py
-Pytest fixtures and test environment setup for RoCanon-48.5M E2E tests.
+Pytest fixtures and test environment setup for General Causal LM 48.5M E2E tests.
 Provides safe imports and conforming fallback adapters if modules are in flight.
 """
 
@@ -26,22 +26,22 @@ if str(REPO_ROOT) not in sys.path:
 # --- Model Imports ---
 from src.model.architecture import (
     RMSNorm,
-    RoCanonAttention,
-    RoCanonBlock,
-    RoCanonConfig,
-    RoCanonForCausalLM,
-    RoCanonMLP,
+    CausalSelfAttention,
+    TransformerBlock,
+    ModelConfig,
+    CausalLM,
+    SwiGLUFeedForward,
     RotaryEmbedding,
     apply_rope,
     rotate_half,
 )
-from src.model.canon import CausalDepthwiseConv1d
+from src.model.local_conv import CausalDepthwiseConv1d
 
 # --- Tokenizer Imports ---
 from src.tokenizer.tokenizer import (
     DEFAULT_VOCAB_SIZE,
     SPECIAL_TOKENS,
-    RoCanonTokenizer,
+    ModelTokenizer,
 )
 
 # --- Data Pipeline Imports & Conforming Fallback ---
@@ -101,7 +101,7 @@ except (ImportError, ModuleNotFoundError):
             return input_ids, labels, cu_seqlens
 
     def create_packed_shards(
-        tokenizer: RoCanonTokenizer,
+        tokenizer: ModelTokenizer,
         documents: Iterable[str],
         output_bin: str,
         output_idx: str,
@@ -136,7 +136,7 @@ except (ImportError, ModuleNotFoundError):
 
 
 def pack_documents(
-    tokenizer: RoCanonTokenizer,
+    tokenizer: ModelTokenizer,
     documents: Iterable[str],
     output_bin: str,
     output_idx: str,
@@ -169,7 +169,7 @@ except (ImportError, ModuleNotFoundError):
     ) -> Tuple[torch.optim.Optimizer, torch.optim.Optimizer]:
         """
         Partitions model parameters into Muon (112 2D hidden matrices) and
-        AdamW (tied embeddings, 1D RMSNorm scales, 3D Canon Conv1d kernels).
+        AdamW (tied embeddings, 1D RMSNorm scales, 3D LocalConv Conv1d kernels).
         """
         muon_params = []
         adamw_embed = []
@@ -360,9 +360,9 @@ def device() -> torch.device:
 
 
 @pytest.fixture(scope="session")
-def full_rocanon_config() -> RoCanonConfig:
+def full_general_causal_config() -> ModelConfig:
     """Full 48.5M parameter configuration."""
-    return RoCanonConfig(
+    return ModelConfig(
         vocab_size=12288,
         d_model=512,
         n_layers=16,
@@ -380,15 +380,15 @@ def full_rocanon_config() -> RoCanonConfig:
 
 
 @pytest.fixture(scope="session")
-def rocanon_config(full_rocanon_config: RoCanonConfig) -> RoCanonConfig:
-    """Alias for full_rocanon_config."""
-    return full_rocanon_config
+def general_causal_config(full_general_causal_config: ModelConfig) -> ModelConfig:
+    """Alias for full_general_causal_config."""
+    return full_general_causal_config
 
 
 @pytest.fixture(scope="session")
-def minimal_rocanon_config() -> RoCanonConfig:
+def minimal_general_causal_config() -> ModelConfig:
     """Lightweight 2-layer configuration for ultra-fast gradient & boundary tests on CPU."""
-    return RoCanonConfig(
+    return ModelConfig(
         vocab_size=12288,
         d_model=64,
         n_layers=2,
@@ -406,31 +406,31 @@ def minimal_rocanon_config() -> RoCanonConfig:
 
 
 @pytest.fixture(scope="session")
-def mini_rocanon_config(minimal_rocanon_config: RoCanonConfig) -> RoCanonConfig:
-    """Alias for minimal_rocanon_config."""
-    return minimal_rocanon_config
+def mini_general_causal_config(minimal_general_causal_config: ModelConfig) -> ModelConfig:
+    """Alias for minimal_general_causal_config."""
+    return minimal_general_causal_config
 
 
 @pytest.fixture(scope="session")
-def full_model(full_rocanon_config: RoCanonConfig, device: torch.device) -> RoCanonForCausalLM:
-    """Instantiated full 48.5M RoCanonForCausalLM model."""
+def full_model(full_general_causal_config: ModelConfig, device: torch.device) -> CausalLM:
+    """Instantiated full 48.5M CausalLM model."""
     torch.manual_seed(42)
-    model = RoCanonForCausalLM(full_rocanon_config).to(device)
+    model = CausalLM(full_general_causal_config).to(device)
     return model
 
 
 @pytest.fixture
-def mini_model(minimal_rocanon_config: RoCanonConfig, device: torch.device) -> RoCanonForCausalLM:
+def mini_model(minimal_general_causal_config: ModelConfig, device: torch.device) -> CausalLM:
     """Freshly instantiated lightweight model for fast mutation and training tests."""
     torch.manual_seed(42)
-    model = RoCanonForCausalLM(minimal_rocanon_config).to(device)
+    model = CausalLM(minimal_general_causal_config).to(device)
     return model
 
 
 @pytest.fixture(scope="session")
-def dummy_tokenizer() -> RoCanonTokenizer:
-    """Loads the production trained RoCanonTokenizer."""
-    return RoCanonTokenizer()
+def dummy_tokenizer() -> ModelTokenizer:
+    """Loads the production trained ModelTokenizer."""
+    return ModelTokenizer()
 
 
 @pytest.fixture
@@ -475,6 +475,6 @@ def dummy_packed_batch(device: torch.device) -> Dict[str, torch.Tensor]:
 
 
 @pytest.fixture
-def optimizer_setup(mini_model: RoCanonForCausalLM) -> Tuple[torch.optim.Optimizer, torch.optim.Optimizer]:
+def optimizer_setup(mini_model: CausalLM) -> Tuple[torch.optim.Optimizer, torch.optim.Optimizer]:
     """Configures Muon and AdamW for the mini_model."""
     return configure_optimizers(mini_model)

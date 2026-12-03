@@ -1,5 +1,5 @@
 # Ollama Modelfile exported from NeuralFoundry
-FROM models/rocanon_48m/rocanon_48m_stripped.pt
+FROM models/general_48m/general_48m_stripped.pt
 
 PARAMETER temperature 0.7
 PARAMETER top_p 0.9

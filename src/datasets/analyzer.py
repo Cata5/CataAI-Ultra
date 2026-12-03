@@ -1,6 +1,6 @@
 """
 src/datasets/analyzer.py
-Comprehensive analysis for Romanian and English datasets using the RoCanon tokenizer.
+Comprehensive analysis for Romanian and English datasets using the General Causal LM tokenizer.
 Calculates token distributions, Romanian diacritics counts, sequence lengths, and duplicate ratios.
 """
 
@@ -15,7 +15,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..tokenizer.tokenizer import SPECIAL_TOKENS, RoCanonTokenizer
+from ..tokenizer.tokenizer import SPECIAL_TOKENS, ModelTokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ ROMANIAN_DIACRITICS = {"ș", "ț", "ă", "â", "î", "Ș", "Ț", "Ă", "Â", "Î
 
 
 class DatasetAnalyzer:
-    """Analyzes text/jsonl datasets using RoCanonTokenizer."""
+    """Analyzes text/jsonl datasets using ModelTokenizer."""
 
-    def __init__(self, tokenizer: Optional[RoCanonTokenizer] = None) -> None:
-        self.tokenizer = tokenizer or RoCanonTokenizer()
+    def __init__(self, tokenizer: Optional[ModelTokenizer] = None) -> None:
+        self.tokenizer = tokenizer or ModelTokenizer()
 
     def analyze_samples(self, samples: List[str], max_sample_eval: int = 5000) -> Dict[str, Any]:
         """Performs thorough statistical audit on a list of document strings."""
@@ -67,7 +67,7 @@ class DatasetAnalyzer:
                 if char in ROMANIAN_DIACRITICS:
                     diacritics_counts[char] += 1
 
-            # Tokenize using real RoCanon tokenizer
+            # Tokenize using real General Causal LM tokenizer
             tokens = self.tokenizer.encode(text)
             seq_len = len(tokens)
             seq_lengths.append(seq_len)

@@ -1,6 +1,6 @@
 """
 src/pipeline/manager.py
-Multi-stage training pipeline manager for RoCanon-48.5M.
+Multi-stage training pipeline manager for General Causal LM 48.5M.
 Sequences Phase 1 (Pretrain), Phase 2 (Domain Adaptation), Phase 3 (Instruction Tuning),
 and Phase 4 (Persona Refinement) with validation boundaries, weight restoration, and recovery.
 """
@@ -157,7 +157,7 @@ class PipelineManager:
         pipes = self.db.list_pipelines()
         if not pipes:
             # Create default standard pipeline
-            self.create_pipeline("Default RoCanon-48.5M 4-Stage Pipeline")
+            self.create_pipeline("Default General Causal LM 48.5M 4-Stage Pipeline")
             pipes = self.db.list_pipelines()
         return pipes
 

@@ -84,7 +84,7 @@ def default_db_path() -> Path:
     if explicit:
         return Path(explicit).expanduser()
     target = data_dir() / "studio.db"
-    legacy = data_dir() / "data" / "rocanon_studio.db"
+    legacy = data_dir() / "data" / "neuralfoundry.db"
     if not target.exists() and legacy.is_file():
         try:
             target.parent.mkdir(parents=True, exist_ok=True)

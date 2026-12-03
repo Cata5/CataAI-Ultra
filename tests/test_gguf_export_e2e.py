@@ -30,9 +30,9 @@ class TestGgufExportEndToEnd(AioHTTPTestCase):
         return create_app()
 
     def _save_model(self, model_id: str) -> Path:
-        from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+        from src.model.architecture import ModelConfig, CausalLM
 
-        cfg = RoCanonConfig(
+        cfg = ModelConfig(
             # A runnable Llama GGUF needs the embedding rows and tokenizer vocab
             # to match; the project tokenizer has 12,288 tokens.
             vocab_size=12288,
@@ -43,12 +43,12 @@ class TestGgufExportEndToEnd(AioHTTPTestCase):
             d_h=16,
             d_ff=64,
             max_seq_len=32,
-            canon_enabled=False,
+            use_local_conv=False,
             qk_norm=False,
             residual_scale=False,
             architecture="llama",
         )
-        model = RoCanonForCausalLM(cfg)
+        model = CausalLM(cfg)
         folder = models_dir() / model_id
         folder.mkdir(parents=True, exist_ok=True)
         checkpoint = folder / f"{model_id}_stripped.pt"

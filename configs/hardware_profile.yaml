@@ -1,4 +1,4 @@
-# Hardware profile configuration for RoCanon-48.5M on ASUS ROG Zephyrus G14
+# Hardware profile configuration for General Causal LM 48.5M on ASUS ROG Zephyrus G14
 hardware:
   device_name: "NVIDIA GeForce RTX 3060 Laptop GPU"
   total_vram_gb: 6.0

@@ -29,7 +29,7 @@ def base_payload(**overrides):
     payload = {
         "workspace_id": "default",
         "config_arch": {
-            "architecture_family": "rocanon_native",
+            "architecture_family": "general_causal",
             "vocab_size": 12288,
             "d_model": 128,
             "n_layers": 2,

@@ -1,6 +1,6 @@
 """
 tests/test_api_endpoints.py
-Automated integration tests for RoCanon-48.5M Studio v2 REST API and WebSocket endpoints.
+Automated integration tests for General Causal LM 48.5M Studio v2 REST API and WebSocket endpoints.
 """
 
 import json
@@ -31,6 +31,57 @@ class TestStudioAPI(AioHTTPTestCase):
         data = await resp.json()
         assert "state" in data
         assert "latest_metrics" in data
+
+    async def test_budget_recommend_endpoint(self):
+        resp = await self.client.post(
+        "/api/networks/budget_recommend",
+        json={
+        "target_params": "20M",
+        "architecture": {
+        "architecture_type": "hybrid_cnn_transformer",
+        "vocab_size": 12288,
+        "d_model": 512,
+        "n_layers": 16,
+        "n_q": 8,
+        "n_kv": 2,
+        "d_ff": 1280,
+        "kernel_size": 4,
+        "tied_embeddings": True,
+        },
+        },
+        )
+        assert resp.status == 200
+        plan = await resp.json()
+        assert plan["config"]["d_model"] == 384
+        assert plan["config"]["n_layers"] == 11
+        assert plan["relative_error"] < 0.01
+
+    async def test_budget_recommend_keeps_mqa(self):
+        resp = await self.client.post(
+        "/api/networks/budget_recommend",
+        json={
+        "target_params": 100_000_000,
+        "architecture": {
+        "architecture_type": "hybrid_cnn_transformer",
+        "n_q": 15,
+        "n_kv": 1,
+        "kernel_size": 4,
+        },
+        "attention_type": "mqa",
+        },
+        )
+        assert resp.status == 200
+        plan = await resp.json()
+        assert plan["attention_mode"] == "mqa"
+        assert plan["config"]["n_kv"] == 1
+
+    async def test_budget_recommend_rejects_invalid_target(self):
+        resp = await self.client.post(
+        "/api/networks/budget_recommend",
+        json={"target_params": "not-a-number"},
+        )
+        assert resp.status == 400
+
 
     async def test_local_origin_is_reflected(self):
         resp = await self.client.request(
@@ -101,10 +152,10 @@ class TestStudioAPI(AioHTTPTestCase):
         assert data["total"] == len(data["models"])
 
     async def test_ollama_export_is_explicitly_unsupported(self):
-        resp = await self.client.request("POST", "/api/models/rocanon/export_ollama")
+        resp = await self.client.request("POST", "/api/models/general_causal/export_ollama")
         assert resp.status == 400
         data = await resp.json()
-        assert "Canon" in data["error"]
+        assert "LocalConv" in data["error"]
 
     async def test_get_pipelines(self):
         resp = await self.client.request("GET", "/api/pipelines")
@@ -129,7 +180,7 @@ class TestStudioAPI(AioHTTPTestCase):
         assert points[0]["lr"] == 0.0
 
     async def test_tokenizer_inspect_api(self):
-        payload = {"text": "Testare tokenizer RoCanon 12288"}
+        payload = {"text": "Testare tokenizer General Causal LM 12288"}
         resp = await self.client.request("POST", "/api/tokenizer/inspect", json=payload)
         assert resp.status == 200
         data = await resp.json()
@@ -165,7 +216,7 @@ class TestStudioAPI(AioHTTPTestCase):
         resp = await self.client.request(
             "POST",
             "/api/models/save-local",
-            json={"model_id": "rocanon_48m", "custom_name": "test_saved_model", "save_mode": "best"},
+            json={"model_id": "general_causal_48m", "custom_name": "test_saved_model", "save_mode": "best"},
         )
         assert resp.status in (200, 500)
         data = await resp.json()

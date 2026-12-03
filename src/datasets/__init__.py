@@ -1,4 +1,4 @@
-"""Datasets management and analysis package for RoCanon-48.5M."""
+"""Datasets management and analysis package for General Causal LM 48.5M."""
 
 from .analyzer import DatasetAnalyzer
 from .manager import DatasetManager

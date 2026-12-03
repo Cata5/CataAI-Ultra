@@ -1,12 +1,12 @@
 """
 tests/e2e/test_tier1_features.py
-Tier 1: Happy-Path Isolated Feature Coverage for RoCanon-48.5M.
+Tier 1: Happy-Path Isolated Feature Coverage for General Causal LM 48.5M.
 
 Covers:
 - Tokenizer: 6 tests (Special Tokens, Sedila Unification, Single-Digit Atomization,
   Preserved Indentation, UTF-8 Round-Trip, Save & Load Pretrained)
 - Architecture: 6 tests (Exact Analytical Parameter Count, Weight Tying Identity,
-  Canon Conv1d Layer Shapes, Forward Pass Output Shapes, Backward Pass Gradient Propagation,
+  LocalConv Conv1d Layer Shapes, Forward Pass Output Shapes, Backward Pass Gradient Propagation,
   Zero-Bias Projections)
 - Data Packing: 5 tests (Padding-Free Packing with <|eos|>, cu_seqlens Construction,
   Memmap Dataset Zero-Copy & dtypes, Epoch Indexing & Bounds, cu_seqlens Spanning)
@@ -30,19 +30,19 @@ import torch.nn.functional as F
 
 from src.model.architecture import (
     RMSNorm,
-    RoCanonAttention,
-    RoCanonBlock,
-    RoCanonConfig,
-    RoCanonForCausalLM,
-    RoCanonMLP,
+    CausalSelfAttention,
+    TransformerBlock,
+    ModelConfig,
+    CausalLM,
+    SwiGLUFeedForward,
     RotaryEmbedding,
     apply_rope,
 )
-from src.model.canon import CausalDepthwiseConv1d
+from src.model.local_conv import CausalDepthwiseConv1d
 from src.tokenizer.tokenizer import (
     DEFAULT_VOCAB_SIZE,
     SPECIAL_TOKENS,
-    RoCanonTokenizer,
+    ModelTokenizer,
 )
 from tests.e2e.conftest import (
     BatchSizeScheduler,
@@ -61,9 +61,9 @@ from tests.e2e.conftest import (
 
 
 class TestTier1Tokenizer:
-    """Happy-path feature tests for RoCanonTokenizer."""
+    """Happy-path feature tests for ModelTokenizer."""
 
-    def test_tokenizer_special_tokens_registration_and_ids(self, dummy_tokenizer: RoCanonTokenizer):
+    def test_tokenizer_special_tokens_registration_and_ids(self, dummy_tokenizer: ModelTokenizer):
         """Verifies all 16 special tokens are registered, unique, round-trippable, and in [0, 12287]."""
         assert len(SPECIAL_TOKENS) == 16, f"Expected 16 special tokens, got {len(SPECIAL_TOKENS)}"
 
@@ -82,7 +82,7 @@ class TestTier1Tokenizer:
         # Unique token IDs
         assert len(set(token_ids)) == 16, f"Special token IDs must be unique, got duplicates: {token_ids}"
 
-    def test_tokenizer_sedila_normalization_happy_path(self, dummy_tokenizer: RoCanonTokenizer):
+    def test_tokenizer_sedila_normalization_happy_path(self, dummy_tokenizer: ModelTokenizer):
         """Verifies strict Romanian sedila unification (ş/ţ -> ș/ț and Ş/Ţ -> Ș/Ț)."""
         sample_legacy = "oraş şi ţară învaţă Ştiinţă Ţepeş"
         normalized = dummy_tokenizer.normalize(sample_legacy)
@@ -101,7 +101,7 @@ class TestTier1Tokenizer:
         assert dummy_tokenizer.encode("Ştefan") == dummy_tokenizer.encode("Ștefan")
         assert dummy_tokenizer.encode("Ţepeş") == dummy_tokenizer.encode("Țepeș")
 
-    def test_tokenizer_single_digit_atomization(self, dummy_tokenizer: RoCanonTokenizer):
+    def test_tokenizer_single_digit_atomization(self, dummy_tokenizer: ModelTokenizer):
         """Verifies digits are atomized 1-by-1 and mathematical operators do not fuse with digits."""
         # 5-digit number encodes to 5 discrete tokens
         encoded_5 = dummy_tokenizer.encode("12345")
@@ -129,7 +129,7 @@ class TestTier1Tokenizer:
         decoded_eq = dummy_tokenizer.decode(eq_tokens)
         assert decoded_eq == "10+20=30"
 
-    def test_tokenizer_preserved_indentation(self, dummy_tokenizer: RoCanonTokenizer):
+    def test_tokenizer_preserved_indentation(self, dummy_tokenizer: ModelTokenizer):
         """Verifies code indentation whitespace (2, 4, 8 spaces) is 100% preserved."""
         indent_samples = [
             "  x = 1",
@@ -142,56 +142,56 @@ class TestTier1Tokenizer:
             decoded = dummy_tokenizer.decode(encoded)
             assert decoded == sample, f"Indentation lost in roundtrip:\nExpected: {repr(sample)}\nGot:      {repr(decoded)}"
 
-    def test_tokenizer_utf8_roundtrip_invariance(self, dummy_tokenizer: RoCanonTokenizer):
+    def test_tokenizer_utf8_roundtrip_invariance(self, dummy_tokenizer: ModelTokenizer):
         """Verifies exact 0-error roundtrip reconstruction across Romanian, English, code, and math."""
-        text = "RoCanon-48.5M rezolvă ecuația f(x) = x^2 + 3x - 1; def test_țăran(): return 'succes' # 100%"
+        text = "General Causal LM 48.5M rezolvă ecuația f(x) = x^2 + 3x - 1; def test_țăran(): return 'succes' # 100%"
         encoded = dummy_tokenizer.encode(text)
         decoded = dummy_tokenizer.decode(encoded)
         assert decoded == dummy_tokenizer.normalize(text), f"Roundtrip failed:\nOriginal: {text}\nDecoded:  {decoded}"
 
-    def test_tokenizer_save_and_from_pretrained_roundtrip(self, dummy_tokenizer: RoCanonTokenizer, tmp_path: Path):
+    def test_tokenizer_save_and_from_pretrained_roundtrip(self, dummy_tokenizer: ModelTokenizer, tmp_path: Path):
         """Verifies serialization to disk and reload via from_pretrained preserves exact behavior."""
         save_dir = str(tmp_path / "saved_tokenizer")
         dummy_tokenizer.save_pretrained(save_dir)
 
         assert os.path.exists(save_dir)
-        reloaded = RoCanonTokenizer.from_pretrained(save_dir)
+        reloaded = ModelTokenizer.from_pretrained(save_dir)
 
-        test_text = "Verificare salvare tokenizer bilingv RoCanon 2026 cu diacritice: ș, ț, â, î, ă."
+        test_text = "Verificare salvare tokenizer bilingv General Causal LM 2026 cu diacritice: ș, ț, â, î, ă."
         assert reloaded.encode(test_text) == dummy_tokenizer.encode(test_text)
         assert reloaded.decode(reloaded.encode(test_text)) == dummy_tokenizer.decode(dummy_tokenizer.encode(test_text))
 
 
 # ============================================================================
-# FEATURE 2: RoCanon-48.5M Model Architecture (6 Tests)
+# FEATURE 2: General Causal LM 48.5M Model Architecture (6 Tests)
 # ============================================================================
 
 
 class TestTier1Architecture:
-    """Happy-path feature tests for RoCanon-48.5M Model Architecture."""
+    """Happy-path feature tests for General Causal LM 48.5M Model Architecture."""
 
-    def test_model_exact_parameter_count_analytical(self, full_rocanon_config: RoCanonConfig):
+    def test_model_exact_parameter_count_analytical(self, full_general_causal_config: ModelConfig):
         """
         Verifies exact analytical parameter count specified in doc.md Section D:
         N_total = V*d + L * [2d^2 + 2d*d_kv + 2d_h + 2d + 3d*d_ff + k*(3d + 2d_kv + 2d_ff)] + d
         With V=12288, d=512, L=16, n_q=8, n_kv=2, d_h=64, d_kv=128, d_ff=1280, k=4:
         N_total = 48,531,968 exact parameters.
         """
-        V = full_rocanon_config.vocab_size
-        d = full_rocanon_config.d_model
-        L = full_rocanon_config.n_layers
-        d_h = full_rocanon_config.d_h
-        d_kv = full_rocanon_config.n_kv * d_h
-        d_ff = full_rocanon_config.d_ff
-        k = full_rocanon_config.kernel_size
+        V = full_general_causal_config.vocab_size
+        d = full_general_causal_config.d_model
+        L = full_general_causal_config.n_layers
+        d_h = full_general_causal_config.d_h
+        d_kv = full_general_causal_config.n_kv * d_h
+        d_ff = full_general_causal_config.d_ff
+        k = full_general_causal_config.kernel_size
 
         tied_embedding = V * d  # 6,291,456
         attn_linear = 2 * d * d + 2 * d * d_kv  # 655,360
         qk_norm = 2 * d_h  # 128
         pre_norms = 2 * d  # 1,024
         swiglu = 3 * d * d_ff  # 1,966,080
-        canon_convs = k * (3 * d + 2 * d_kv + 2 * d_ff)  # 17,408
-        layer_total = attn_linear + qk_norm + pre_norms + swiglu + canon_convs  # 2,640,000
+        ffn_convonvs = k * (3 * d + 2 * d_kv + 2 * d_ff)  # 17,408
+        layer_total = attn_linear + qk_norm + pre_norms + swiglu + ffn_convonvs  # 2,640,000
 
         backbone = L * layer_total  # 42,240,000
         final_norm = d  # 512
@@ -204,9 +204,9 @@ class TestTier1Architecture:
         assert total_analytical == 48531968, f"Expected 48,531,968 total parameters, got {total_analytical}"
 
         # Verify exact parameter count on an instantiated model instance
-        assert sum(p.numel() for p in set(RoCanonForCausalLM(full_rocanon_config).parameters())) == 48531968
+        assert sum(p.numel() for p in set(CausalLM(full_general_causal_config).parameters())) == 48531968
 
-    def test_model_weight_tying_identity(self, mini_model: RoCanonForCausalLM):
+    def test_model_weight_tying_identity(self, mini_model: CausalLM):
         """Verifies exact memory pointer identity between embed_tokens.weight and lm_head.weight."""
         assert mini_model.lm_head.weight is mini_model.embed_tokens.weight, (
             "lm_head.weight and embed_tokens.weight must reference the exact same Parameter instance"
@@ -221,64 +221,64 @@ class TestTier1Architecture:
         assert mini_model.lm_head.weight.data[0, 0].item() == pytest.approx(orig_val + 1.0)
         mini_model.embed_tokens.weight.data[0, 0] -= 1.0  # restore
 
-    def test_model_canon_conv1d_layers_presence_and_shapes(
-        self, mini_model: RoCanonForCausalLM, minimal_rocanon_config: RoCanonConfig
+    def test_model_ffn_convonv1d_layers_presence_and_shapes(
+        self, mini_model: CausalLM, minimal_general_causal_config: ModelConfig
     ):
-        """Verifies Canon-A, Canon-B, Canon-C, Canon-D causal conv1d presence and exact tensor shapes."""
-        d = minimal_rocanon_config.d_model
-        d_kv = minimal_rocanon_config.n_kv * minimal_rocanon_config.d_h
-        d_ff = minimal_rocanon_config.d_ff
-        k = minimal_rocanon_config.kernel_size
+        """Verifies AttnConv, QKVConv, FFNConv, GateConv causal conv1d presence and exact tensor shapes."""
+        d = minimal_general_causal_config.d_model
+        d_kv = minimal_general_causal_config.n_kv * minimal_general_causal_config.d_h
+        d_ff = minimal_general_causal_config.d_ff
+        k = minimal_general_causal_config.kernel_size
 
-        def get_conv_weight(canon_module):
-            if hasattr(canon_module, "weight"):
-                return canon_module.weight
-            return canon_module.conv.weight
+        def get_conv_weight(conv_module):
+            if hasattr(conv_module, "weight"):
+                return conv_module.weight
+            return conv_module.conv.weight
 
         for idx, layer in enumerate(mini_model.layers):
-            # Canon-A: Pre-Attention [d_model, 1, k]
-            assert hasattr(layer, "canon_a"), f"Layer {idx} missing canon_a"
-            assert get_conv_weight(layer.canon_a).shape == (d, 1, k), (
-                f"Canon-A shape mismatch: {get_conv_weight(layer.canon_a).shape}"
+            # AttnConv: Pre-Attention [d_model, 1, k]
+            assert hasattr(layer, "attn_conv"), f"Layer {idx} missing attn_conv"
+            assert get_conv_weight(layer.attn_conv).shape == (d, 1, k), (
+                f"AttnConv shape mismatch: {get_conv_weight(layer.attn_conv).shape}"
             )
 
-            # Canon-B: Post-QKV [d_model + 2*d_kv, 1, k]
-            assert hasattr(layer.attn, "canon_b"), f"Layer {idx}.attn missing canon_b"
-            assert get_conv_weight(layer.attn.canon_b).shape == (d + 2 * d_kv, 1, k), (
-                f"Canon-B shape mismatch: {get_conv_weight(layer.attn.canon_b).shape}"
+            # QKVConv: Post-QKV [d_model + 2*d_kv, 1, k]
+            assert hasattr(layer.attn, "qkv_conv"), f"Layer {idx}.attn missing qkv_conv"
+            assert get_conv_weight(layer.attn.qkv_conv).shape == (d + 2 * d_kv, 1, k), (
+                f"QKVConv shape mismatch: {get_conv_weight(layer.attn.qkv_conv).shape}"
             )
 
-            # Canon-C: Pre-MLP [d_model, 1, k]
-            assert hasattr(layer, "canon_c"), f"Layer {idx} missing canon_c"
-            assert get_conv_weight(layer.canon_c).shape == (d, 1, k), (
-                f"Canon-C shape mismatch: {get_conv_weight(layer.canon_c).shape}"
+            # FFNConv: Pre-MLP [d_model, 1, k]
+            assert hasattr(layer, "ffn_conv"), f"Layer {idx} missing ffn_conv"
+            assert get_conv_weight(layer.ffn_conv).shape == (d, 1, k), (
+                f"FFNConv shape mismatch: {get_conv_weight(layer.ffn_conv).shape}"
             )
 
-            # Canon-D: Post-Gate/Up [2*d_ff, 1, k]
-            assert hasattr(layer.mlp, "canon_d"), f"Layer {idx}.mlp missing canon_d"
-            assert get_conv_weight(layer.mlp.canon_d).shape == (2 * d_ff, 1, k), (
-                f"Canon-D shape mismatch: {get_conv_weight(layer.mlp.canon_d).shape}"
+            # GateConv: Post-Gate/Up [2*d_ff, 1, k]
+            assert hasattr(layer.mlp, "gate_conv"), f"Layer {idx}.mlp missing gate_conv"
+            assert get_conv_weight(layer.mlp.gate_conv).shape == (2 * d_ff, 1, k), (
+                f"GateConv shape mismatch: {get_conv_weight(layer.mlp.gate_conv).shape}"
             )
 
     def test_model_forward_pass_output_shapes(
-        self, mini_model: RoCanonForCausalLM, minimal_rocanon_config: RoCanonConfig, device: torch.device
+        self, mini_model: CausalLM, minimal_general_causal_config: ModelConfig, device: torch.device
     ):
         """Verifies forward pass produces [B, S, V] logits without NaN or Inf."""
         B, S = 2, 16
-        input_ids = torch.randint(0, minimal_rocanon_config.vocab_size, (B, S), device=device)
+        input_ids = torch.randint(0, minimal_general_causal_config.vocab_size, (B, S), device=device)
         logits = mini_model(input_ids)
 
         assert isinstance(logits, torch.Tensor)
-        assert logits.shape == (B, S, minimal_rocanon_config.vocab_size), (
-            f"Expected logits shape {(B, S, minimal_rocanon_config.vocab_size)}, got {logits.shape}"
+        assert logits.shape == (B, S, minimal_general_causal_config.vocab_size), (
+            f"Expected logits shape {(B, S, minimal_general_causal_config.vocab_size)}, got {logits.shape}"
         )
         assert torch.isfinite(logits).all(), "Logits contain NaN or Inf values"
 
     def test_model_backward_pass_gradients_propagation(
-        self, mini_model: RoCanonForCausalLM, minimal_rocanon_config: RoCanonConfig, device: torch.device
+        self, mini_model: CausalLM, minimal_general_causal_config: ModelConfig, device: torch.device
     ):
         """Verifies forward + backward pass propagates non-zero gradients to all unique trainable parameters."""
-        input_ids = torch.randint(0, minimal_rocanon_config.vocab_size, (2, 8), device=device)
+        input_ids = torch.randint(0, minimal_general_causal_config.vocab_size, (2, 8), device=device)
         labels = input_ids.clone()
 
         mini_model.zero_grad()
@@ -293,7 +293,7 @@ class TestTier1Architecture:
                 assert torch.isfinite(param.grad).all(), "Parameter grad contains NaN or Inf"
                 assert torch.norm(param.grad) > 0.0, "Parameter grad is completely zero"
 
-    def test_model_zero_bias_linear_projections(self, mini_model: RoCanonForCausalLM):
+    def test_model_zero_bias_linear_projections(self, mini_model: CausalLM):
         """Verifies all linear and conv1d projections strictly enforce bias=False."""
         for name, module in mini_model.named_modules():
             if isinstance(module, (nn.Linear, nn.Conv1d)):
@@ -308,10 +308,10 @@ class TestTier1Architecture:
 class TestTier1DataPacking:
     """Happy-path feature tests for Data Ingestion, Padding-Free Packing & cu_seqlens."""
 
-    def test_packing_without_padding_delimiter(self, dummy_tokenizer: RoCanonTokenizer, tmp_path: Path):
+    def test_packing_without_padding_delimiter(self, dummy_tokenizer: ModelTokenizer, tmp_path: Path):
         """Verifies documents are packed with <|eos|> delimiters without inserting pad tokens."""
         docs = [
-            "Primul document despre RoCanon-48.5M.",
+            "Primul document despre General Causal LM 48.5M.",
             "Al doilea text explică Grouped-Query Attention.",
             "Al treilea text conține cod Python: def add(a, b): return a + b",
         ]
@@ -394,7 +394,7 @@ class TestTier1DataPacking:
 class TestTier1HybridOptimizer:
     """Happy-path feature tests for Hybrid Optimizer (Muon + AdamW) and Schedulers."""
 
-    def test_optimizer_parameter_partition_types(self, mini_model: RoCanonForCausalLM):
+    def test_optimizer_parameter_partition_types(self, mini_model: CausalLM):
         """Verifies clean, non-overlapping partition: Muon gets 2D weights; AdamW gets 1D, 3D & embeddings."""
         muon_opt, adamw_opt = configure_optimizers(mini_model)
 
@@ -415,26 +415,26 @@ class TestTier1HybridOptimizer:
                 f"Unexpected tensor in AdamW group with shape {p.shape}"
             )
 
-    def test_optimizer_parameter_partition_counts_full_model(self, full_rocanon_config: RoCanonConfig):
+    def test_optimizer_parameter_partition_counts_full_model(self, full_general_causal_config: ModelConfig):
         """
-        Verifies mathematical parameter allocation for full RoCanon-48.5M:
+        Verifies mathematical parameter allocation for full General Causal LM 48.5M:
         - Muon: 112 2D hidden matrices = 41,943,040 params (86.42%)
-        - AdamW: tied embeddings (6,291,456) + 1D norms (18,944) + Canon 3D (278,528) = 6,588,928 params (13.58%)
+        - AdamW: tied embeddings (6,291,456) + 1D norms (18,944) + LocalConv 3D (278,528) = 6,588,928 params (13.58%)
         - Combined: 48,531,968 params.
         """
-        L = full_rocanon_config.n_layers
-        d = full_rocanon_config.d_model
-        d_h = full_rocanon_config.d_h
-        d_kv = full_rocanon_config.n_kv * d_h
-        d_ff = full_rocanon_config.d_ff
-        V = full_rocanon_config.vocab_size
-        k = full_rocanon_config.kernel_size
+        L = full_general_causal_config.n_layers
+        d = full_general_causal_config.d_model
+        d_h = full_general_causal_config.d_h
+        d_kv = full_general_causal_config.n_kv * d_h
+        d_ff = full_general_causal_config.d_ff
+        V = full_general_causal_config.vocab_size
+        k = full_general_causal_config.kernel_size
 
         # Muon: 7 matrices per layer (W_q, W_k, W_v, W_o, W_gate, W_up, W_down)
-        w_q = d * (full_rocanon_config.n_q * d_h)
+        w_q = d * (full_general_causal_config.n_q * d_h)
         w_k = d * d_kv
         w_v = d * d_kv
-        w_o = (full_rocanon_config.n_q * d_h) * d
+        w_o = (full_general_causal_config.n_q * d_h) * d
         w_gate = d * d_ff
         w_up = d * d_ff
         w_down = d_ff * d
@@ -444,15 +444,15 @@ class TestTier1HybridOptimizer:
         # AdamW:
         tied_embed = V * d  # 6,291,456
         norm_scales = L * (2 * d + 2 * d_h) + d  # 18,944
-        canon_weights = L * k * (3 * d + 2 * d_kv + 2 * d_ff)  # 278,528
-        adamw_total = tied_embed + norm_scales + canon_weights  # 6,588,928
+        conv_weights = L * k * (3 * d + 2 * d_kv + 2 * d_ff)  # 278,528
+        adamw_total = tied_embed + norm_scales + conv_weights  # 6,588,928
 
         assert muon_total == 41943040, f"Expected 41,943,040 Muon params, got {muon_total}"
         assert adamw_total == 6588928, f"Expected 6,588,928 AdamW params, got {adamw_total}"
         assert muon_total + adamw_total == 48531968, "Muon + AdamW total must strictly equal 48,531,968"
 
-    def test_optimizer_weight_decay_differentiation(self, mini_model: RoCanonForCausalLM):
-        """Verifies weight decay is 0.01 for Muon & embeddings, and strictly 0.0 for 1D norms and Canon conv1d."""
+    def test_optimizer_weight_decay_differentiation(self, mini_model: CausalLM):
+        """Verifies weight decay is 0.01 for Muon & embeddings, and strictly 0.0 for 1D norms and LocalConv conv1d."""
         muon_opt, adamw_opt = configure_optimizers(mini_model)
 
         # Muon weight decay
@@ -474,7 +474,7 @@ class TestTier1HybridOptimizer:
         assert found_embed, "Embedding parameter group not found in AdamW"
         assert found_zero_wd, "Zero-decay parameter group not found in AdamW"
 
-    def test_optimizer_step_execution(self, mini_model: RoCanonForCausalLM, device: torch.device):
+    def test_optimizer_step_execution(self, mini_model: CausalLM, device: torch.device):
         """Verifies that executing a step with both Muon and AdamW updates model parameters cleanly."""
         muon_opt, adamw_opt = configure_optimizers(mini_model)
 

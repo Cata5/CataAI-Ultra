@@ -2647,7 +2647,7 @@
       "FAULT": 2415,
       "Ġvector": 2416,
       "Ġcharacters": 2417,
-      "ĠRoCanon": 2418,
+      "ĠNeuralFoundry": 2418,
       "Ġdirectly": 2419,
       "adjusted": 2420,
       "Class": 2421,
@@ -12004,7 +12004,7 @@
       "currentDevice": 11772,
       "BaseExitStack": 11773,
       "DISABLE": 11774,
-      "RoCanon": 11775,
+      "NeuralFoundry": 11775,
       "RoEdu": 11776,
       "Ġunderscore": 11777,
       "ĠDecode": 11778,
@@ -12230,7 +12230,6 @@
       "Ġreasoning": 11998,
       "Ġsettings": 11999,
       "STRINGS": 12000,
-      "AdamWCanon": 12001,
       "Attention": 12002,
       "Attemp": 12003,
       "BufferedReader": 12004,
@@ -12516,7 +12515,8 @@
       "Ġmatricilor": 12284,
       "ĠCheckpointing": 12285,
       "Ġponderile": 12286,
-      "CLIDemoCalendar": 12287
+      "CLIDemoCalendar": 12287,
+      "AdamWOptim": 12001
     },
     "merges": [
       [
@@ -21102,10 +21102,6 @@
       [
         "Ġcharac",
         "ters"
-      ],
-      [
-        "ĠRo",
-        "Canon"
       ],
       [
         "Ġdirect",
@@ -58533,10 +58529,6 @@
       ],
       [
         "Ro",
-        "Canon"
-      ],
-      [
-        "Ro",
         "Edu"
       ],
       [
@@ -59434,10 +59426,6 @@
       [
         "STRING",
         "S"
-      ],
-      [
-        "AdamW",
-        "Canon"
       ],
       [
         "At",

@@ -1,5 +1,5 @@
 """
-RoCanon-48.5M Training Engine and Optimization Module.
+General Causal LM 48.5M Training Engine and Optimization Module.
 
 Exports:
 - configure_optimizers: Hybrid Muon + AdamW parameter partition and configuration

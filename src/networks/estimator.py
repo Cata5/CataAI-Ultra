@@ -36,61 +36,6 @@ class ParameterCalculator:
             layers_cfg = []
             family = "decoder_only"
 
-        # Check if RoCanon-48.5M baseline template
-        if config.get("id") == "rocanon_48m" or (
-            family in ("decoder_only", "hybrid")
-            and bool(config.get("has_conv1d", False))
-            and d_model == 512
-            and n_layers == 16
-            and vocab_size == 12288
-            and int(config.get("d_ff", 1280)) == 1280
-            and tie_embeddings
-        ):
-            from ..training.factory import calculate_analytical_parameters
-            rocanon_stats = calculate_analytical_parameters(
-                vocab_size=vocab_size,
-                d_model=d_model,
-                n_layers=n_layers,
-                n_q=int(config.get("n_q", 8)),
-                n_kv=int(config.get("n_kv", 2)),
-                d_ff=int(config.get("d_ff", 1280)),
-                kernel_size=int(config.get("conv_kernel_size", 4)),
-                tie_word_embeddings=tie_embeddings,
-            )
-            total_p = rocanon_stats["total_parameters"]
-            emb_p = rocanon_stats["embedding_parameters"]
-            non_emb_p = rocanon_stats["backbone_parameters"]
-            d_h = d_model // int(config.get("n_q", 8))
-            d_kv = int(config.get("n_kv", 2)) * d_h
-            attn_layer = (d_model * d_model) + (2 * d_model * d_kv) + (d_model * d_model) + (2 * d_h)
-            ffn_layer = 3 * d_model * int(config.get("d_ff", 1280))
-            conv_layer = int(config.get("conv_kernel_size", 4)) * (3 * d_model + 2 * d_kv + 2 * int(config.get("d_ff", 1280)))
-            norm_layer = 2 * d_model
-            return {
-                "total_parameters": total_p,
-                "trainable_parameters": total_p,
-                "non_embedding_parameters": non_emb_p,
-                "embedding_parameters": emb_p,
-                "attention_parameters": attn_layer * n_layers,
-                "ffn_parameters": ffn_layer * n_layers,
-                "conv_parameters": conv_layer * n_layers,
-                "norm_parameters": (norm_layer * n_layers) + d_model,
-                "output_head_parameters": 0 if tie_embeddings else emb_p,
-                "tied_embeddings": tie_embeddings,
-                "layer_count": n_layers,
-                "layers": [
-                    {
-                        "layer_index": i,
-                        "attention_params": attn_layer,
-                        "ffn_params": ffn_layer,
-                        "conv_params": conv_layer,
-                        "norm_params": norm_layer,
-                        "total_layer_params": rocanon_stats["parameters_per_layer"],
-                    }
-                    for i in range(n_layers)
-                ],
-            }
-
         # 1. Embeddings
         pos_encoding = str(config.get("pos_encoding", "rope")).lower()
         max_seq_len = int(config.get("max_seq_len", 1024))
@@ -122,8 +67,8 @@ class ParameterCalculator:
             b_act = layer_spec.get("activation", config.get("activation", "swiglu")).lower()
             has_conv = bool(
                 layer_spec.get(
-                    "has_conv1d",
-                    config.get("canon_enabled", config.get("has_conv1d", False)),
+                    "use_local_conv",
+                    config.get("use_local_conv", False),
                 )
             )
             k_size = int(layer_spec.get("conv_kernel_size", config.get("conv_kernel_size", 4)))
@@ -155,10 +100,13 @@ class ParameterCalculator:
                 else:
                     ffn_p = (b_dim * b_dff) + (b_dff * b_dim)
 
-                # Generic/hybrid blocks get one depthwise convolution on
-                # d_model (the four-Canon layout is handled by the RoCanon
-                # baseline special case above).
-                conv_p = (b_dim * k_size) if has_conv else 0
+                # Optional stack of residual causal depthwise convolutions:
+                # attention input, concatenated QKV, FFN input, and concatenated gate/up.
+                conv_p = (
+                    (3 * b_dim + 2 * b_nkv * b_dh + 2 * b_dff) * k_size
+                    if has_conv
+                    else 0
+                )
                 norm_p = 2 * b_dim * norm_mult  # norm1 + norm2
 
             # Custom module parameter calculation if present
@@ -199,7 +147,7 @@ class ParameterCalculator:
             num_classes = int(head_spec.get("num_classes", 2))
             head_params = (d_model * num_classes) + num_classes
         else:
-            if tie_embeddings and family in ("decoder_only", "hybrid", "rocanon_native"):
+            if tie_embeddings and family in ("decoder_only", "hybrid", "general_causal"):
                 head_params = 0  # Tied with token embeddings
             else:
                 head_params = d_model * vocab_size
@@ -227,6 +175,15 @@ class ParameterCalculator:
             "norm_parameters": norm_params_total,
             "output_head_parameters": head_params,
             "tied_embeddings": tie_embeddings,
+            "architecture_family": family,
+            "d_model": d_model,
+            "n_layers": n_layers,
+            "n_q": n_q,
+            "n_kv": n_kv,
+            "d_h": int(config.get("d_h", max(1, d_model // n_q))),
+            "d_ff": d_ff,
+            "vocab_size": vocab_size,
+            "use_local_conv": bool(config.get("use_local_conv", False)),
             "layer_count": n_layers,
             "layers": layer_breakdown,
         }
@@ -371,7 +328,13 @@ class MemoryEstimator:
 
 
 class BudgetAssistant:
-    """Recommends compatible architecture dimensions for desired parameter targets."""
+    """Derives architecture dimensions from a requested parameter budget.
+
+    The solver treats the user's current architecture as a set of hard
+    constraints. In particular, an MQA model always keeps exactly one KV head,
+    GQA keeps a legal KV divisor of the query-head count, and local convolution
+    / QK-norm / output-head choices are preserved.
+    """
 
     PRESETS = {
         "1M": {"d_model": 128, "n_layers": 4, "n_q": 4, "n_kv": 2, "d_ff": 384, "vocab_size": 4096},
@@ -386,19 +349,246 @@ class BudgetAssistant:
     def get_preset(cls, name: str) -> Optional[Dict[str, Any]]:
         return cls.PRESETS.get(name)
 
+    @staticmethod
+    def _round(value: float, multiple: int = 32) -> int:
+        return max(multiple, int(round(value / multiple)) * multiple)
+
     @classmethod
-    def recommend(cls, target_params: int, vocab_size: int = 12288) -> Dict[str, Any]:
-        """Calculates optimal d_model and layers for any arbitrary target parameter count."""
-        # Find closest match or generate balanced depth/width ratio
-        if target_params <= 3_000_000:
-            return cls.PRESETS["1M"]
-        elif target_params <= 10_000_000:
-            return cls.PRESETS["5M"]
-        elif target_params <= 20_000_000:
-            return cls.PRESETS["15M"]
-        elif target_params <= 35_000_000:
-            return cls.PRESETS["25M"]
-        elif target_params <= 75_000_000:
-            return cls.PRESETS["48.5M"]
+    def _attention_mode(cls, base: Dict[str, Any], requested: Optional[str]) -> str:
+        requested = (requested or "").lower().strip()
+        if requested in ("mha", "gqa", "mqa"):
+            return requested
+        try:
+            n_q = int(base.get("n_q", 8) or 8)
+            n_kv = int(base.get("n_kv", 2) or 2)
+        except (TypeError, ValueError):
+            n_q, n_kv = 8, 2
+        if n_kv <= 1:
+            return "mqa"
+        if n_kv >= n_q:
+            return "mha"
+        return "gqa"
+
+    @classmethod
+    def _kv_heads(cls, mode: str, n_q: int, base: Dict[str, Any]) -> int:
+        if mode == "mqa":
+            # MQA means one shared K/V head. Never expand this to fill a budget.
+            return 1
+        if mode == "mha":
+            return n_q
+        try:
+            requested = int(base.get("n_kv", 0) or 0)
+        except (TypeError, ValueError):
+            requested = 0
+        if requested <= 1:
+            requested = max(1, n_q // 4)
+        requested = max(1, min(requested, n_q))
+        divisors = [k for k in range(1, n_q + 1) if n_q % k == 0]
+        if not divisors:
+            return 1
+        groups = [k for k in divisors if 1 < k < n_q]
+        if groups:
+            return min(groups, key=lambda k: (abs(k - requested), k))
+        return 1
+
+    @classmethod
+    def recommend(
+        cls,
+        target_params: int,
+        vocab_size: Optional[int] = None,
+        architecture: Optional[Dict[str, Any]] = None,
+        attention_type: Optional[str] = None,
+        preferred_head_dim: Optional[int] = None,
+        max_layers: Optional[int] = None,
+        tie_word_embeddings: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Returns the closest balanced architecture for an arbitrary target."""
+        target = max(1_000, int(target_params or 1_000))
+        base = dict(architecture or {})
+        if vocab_size is not None:
+            base["vocab_size"] = int(vocab_size)
+        if tie_word_embeddings is not None:
+            base["tie_word_embeddings"] = bool(tie_word_embeddings)
+
+        family_raw = str(
+            base.get("architecture_family")
+            or base.get("architecture_type")
+            or "decoder_only"
+        ).lower()
+        if "hybrid" in family_raw:
+            family = "hybrid"
+        elif "encoder_decoder" in family_raw:
+            family = "encoder_decoder"
+        elif "encoder" in family_raw:
+            family = "encoder_only"
+        elif family_raw in ("mlp", "cnn"):
+            family = family_raw
         else:
-            return cls.PRESETS["100M"]
+            family = "decoder_only"
+
+        vocab = max(128, min(int(base.get("vocab_size", 12288) or 12288), 300_000))
+        mode = cls._attention_mode(base, attention_type)
+        use_local_conv = bool(base.get("use_local_conv", False)) and family not in ("mlp", "cnn")
+        tie = bool(base.get("tie_word_embeddings", True))
+        try:
+            base_layers = max(1, int(base.get("n_layers", 8) or 8))
+        except (TypeError, ValueError):
+            base_layers = 8
+        layer_cap = max(1, min(int(max_layers or 64), 128))
+
+        try:
+            head_dim = int(
+                preferred_head_dim
+                or base.get("d_h")
+                or 64
+            )
+        except (TypeError, ValueError):
+            head_dim = 64
+        head_dim = max(8, min(head_dim, 256))
+        head_dim = max(8, int(round(head_dim / 8)) * 8)
+
+        try:
+            base_d_ff = int(base.get("d_ff", 0) or 0)
+            base_d_model = int(base.get("d_model", 0) or 0)
+        except (TypeError, ValueError):
+            base_d_ff, base_d_model = 0, 0
+        desired_ratio = (
+            max(1.0, min(8.0, base_d_ff / base_d_model))
+            if base_d_ff > 0 and base_d_model > 0
+            else 2.5
+        )
+
+        gated = str(base.get("activation", "swiglu")).lower() in ("swiglu", "geglu")
+        norm_mult = 2.0 if str(base.get("norm_type", "rmsnorm")).lower() in ("layernorm", "batchnorm") else 1.0
+        kernel = max(1, int(base.get("conv_kernel_size", base.get("kernel_size", 4)) or 4))
+
+        def ffn_coefficient(d_model: int, n_layers: int) -> float:
+            per_layer = (3.0 if gated else 2.0) * d_model
+            if use_local_conv:
+                per_layer += 2.0 * kernel
+            return per_layer * n_layers
+
+        def build_config(d_model: int, n_layers: int, n_q: int, n_kv: int, d_ff: int) -> Dict[str, Any]:
+            cfg = dict(base)
+            cfg.update({
+                "vocab_size": vocab,
+                "d_model": d_model,
+                "n_layers": n_layers,
+                "n_q": n_q,
+                "n_kv": n_kv,
+                "d_h": head_dim,
+                "d_ff": d_ff,
+                "tie_word_embeddings": tie,
+                "use_local_conv": use_local_conv,
+                "architecture_family": family,
+            })
+            cfg.pop("layers_config", None)
+            cfg.pop("layers", None)
+            return cfg
+
+        best: Optional[Dict[str, Any]] = None
+        best_score = float("inf")
+        evaluated = 0
+
+        if family in ("mlp", "cnn"):
+            d_model_values = range(64, 2049, 32)
+            layer_values = range(2, layer_cap + 1)
+        else:
+            d_model_values = range(max(head_dim, 64), 4097, 32)
+            layer_values = range(1, layer_cap + 1)
+
+        for d_model in d_model_values:
+            if family not in ("mlp", "cnn") and d_model % head_dim != 0:
+                continue
+            for n_layers in layer_values:
+                if family in ("mlp", "cnn"):
+                    n_q, n_kv = 8, 8
+                else:
+                    n_q = max(1, d_model // head_dim)
+                    if n_q < 1:
+                        continue
+                    n_kv = cls._kv_heads(mode, n_q, base)
+
+                if family == "cnn":
+                    d_ff = 16
+                else:
+                    probe = build_config(d_model, n_layers, n_q, n_kv, 32)
+                    probe_stats = ParameterCalculator.calculate(probe)
+                    coeff = ffn_coefficient(d_model, n_layers)
+                    if coeff <= 0:
+                        continue
+                    fixed = probe_stats["total_parameters"] - coeff * 32
+                    ideal = (target - fixed) / coeff
+                    low = max(32, int(d_model // 2))
+                    high = max(low, int(d_model * 8))
+                    if family in ("mlp", "cnn"):
+                        low, high = 32, 65536
+                    ideal = max(low, min(high, ideal))
+                    d_ff = cls._round(ideal, 32)
+
+                candidate = build_config(d_model, n_layers, n_q, n_kv, d_ff)
+                stats = ParameterCalculator.calculate(candidate)
+                actual = int(stats["total_parameters"])
+                error = abs(actual - target) / max(1, target)
+                evaluated += 1
+
+                ffn_ratio = d_ff / max(1, d_model)
+                ratio_penalty = abs(ffn_ratio - desired_ratio) / max(1.0, desired_ratio)
+                aspect = d_model / max(1, n_layers)
+                aspect_penalty = abs(math.log2(max(aspect, 1) / 32.0))
+                depth_penalty = max(0.0, (n_layers - max(32, base_layers * 2)) / 32.0)
+                score = (error * 1000.0) + (ratio_penalty * 4.0) + (aspect_penalty * 0.35) + depth_penalty
+
+                if score < best_score:
+                    best_score = score
+                    best = {
+                        "config": candidate,
+                        "actual": actual,
+                        "error": error,
+                        "d_ff": d_ff,
+                    }
+
+        if best is None:
+            fallback = build_config(max(64, head_dim), 2, 2, 1, 256)
+            stats = ParameterCalculator.calculate(fallback)
+            best = {
+                "config": fallback,
+                "actual": int(stats["total_parameters"]),
+                "error": abs(int(stats["total_parameters"]) - target) / max(1, target),
+                "d_ff": 256,
+            }
+
+        cfg = best["config"]
+        actual_total = int(best["actual"])
+        constraints = {
+            "architecture_family": family,
+            "attention_type": cls._attention_mode(base, mode),
+            "n_q": int(cfg["n_q"]),
+            "n_kv": int(cfg["n_kv"]),
+            "d_h": int(cfg["d_h"]),
+            "n_kv_locked": mode == "mqa",
+            "tie_word_embeddings": bool(cfg["tie_word_embeddings"]),
+            "use_local_conv": bool(cfg["use_local_conv"]),
+            "d_ff": int(cfg["d_ff"]),
+            "d_ff_ratio": round(float(cfg["d_ff"]) / max(1, int(cfg["d_model"])), 3),
+        }
+        notes = [
+            f"Target {target:,} parameters; closest plan is {actual_total:,} ({best['error'] * 100:.3f}% off).",
+            f"{cfg['d_model']}d x {cfg['n_layers']} layers, {cfg['n_q']} query heads / {cfg['n_kv']} KV heads (head dim {cfg['d_h']}).",
+        ]
+        if mode == "mqa":
+            notes.append("MQA constraint held: exactly 1 KV head, regardless of budget.")
+        else:
+            notes.append(f"KV heads are a valid divisor of the {cfg['n_q']} query heads.")
+
+        return {
+            "target_parameters": target,
+            "recommended_parameters": actual_total,
+            "parameter_delta": actual_total - target,
+            "relative_error": round(best["error"], 6),
+            "attention_mode": mode,
+            "constraints": constraints,
+            "config": cfg,
+            "candidates_evaluated": evaluated,
+            "notes": notes,
+        }

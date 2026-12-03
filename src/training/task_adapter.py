@@ -1,6 +1,6 @@
 """
 src/training/task_adapter.py
-Pluggable Task Adapter Architecture for RoCanon Studio v2.
+Pluggable Task Adapter Architecture for General Causal LM Studio v2.
 Decouples model execution and training loss from hardcoded causal language modeling.
 Supports Causal LM, Masked LM, Seq2Seq, Classification, and Regression.
 """

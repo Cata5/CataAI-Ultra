@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary
 
-Users reported confusion seeing learning rates such as `2.28e-2` (`0.0228`) during RoCanon-48.5M pre-training, suspecting an instability bug.
+Users reported confusion seeing learning rates such as `2.28e-2` (`0.0228`) during General Causal LM 48.5M pre-training, suspecting an instability bug.
 
 This investigation determined:
 1. `2.28e-2` was the **Muon optimizer effective learning rate** (base `0.02` multiplied by gradient stability factor `1.14`), **not** the AdamW learning rate.

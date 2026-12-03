@@ -1,5 +1,5 @@
 """
-Measures real training throughput of the isolated worker on a small RoCanon model.
+Measures real training throughput of the isolated worker on a small General Causal LM model.
 
 Usage:  .venv\\Scripts\\python.exe tests\\integration\\audit_worker_benchmark.py [steps]
 """
@@ -27,7 +27,7 @@ def main() -> int:
     payload = {
         "workspace_id": "default",
         "config_arch": {
-            "architecture_family": "rocanon_native",
+            "architecture_family": "general_causal",
             "vocab_size": 12288,
             "d_model": 128,
             "n_layers": 2,

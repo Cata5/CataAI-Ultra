@@ -1,6 +1,6 @@
 """Flat uint16 binary serialization, padding-free sequence packing, and zero-copy
 
-memmap dataset for RoCanon-48.5M Bilingual SLM.
+memmap dataset for a general bilingual language model.
 
 Provides:
 - Flat uint16 binary shard serialization (.bin) and document boundary index (.idx).

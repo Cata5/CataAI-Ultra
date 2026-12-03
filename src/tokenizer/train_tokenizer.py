@@ -1,4 +1,4 @@
-"""BPE Tokenizer Training Script for RoCanon-48.5M Bilingual SLM.
+"""BPE Tokenizer Training Script for General Causal LM 48.5M Bilingual SLM.
 
 Trains a 12,288 Byte-Level BPE tokenizer on a stratified bilingual mixture:
 - ~45% Romanian (educational, encyclopedic, grammar, literature)
@@ -99,7 +99,7 @@ Valoarea așteptată sau media teoretică se calculează prin integrala produsul
 Rețelele neuronale artificiale realizează aproximarea funcțiilor neliniare prin straturi succesive de transformări afine urmate de activări.""",
 
         # Dialoguri și instrucțiuni structurate
-        """Întrebare: Care sunt avantajele utilizării unui model mic de limbaj (Small Language Model) precum RoCanon-48.5M?
+        """Întrebare: Care sunt avantajele utilizării unui model mic de limbaj (Small Language Model) precum General Causal LM 48.5M?
 Răspuns: Modelele mici de limbaj oferă trei avantaje decisive:
 1. Eficiență hardware extremă: pot fi antrenate și rulate local pe plăci grafice consumer precum RTX 3060 cu 6 GB VRAM.
 2. Latență scăzută la inferență: generare rapidă de răspunsuri în timp real fără transferuri de rețea.
@@ -107,7 +107,7 @@ Răspuns: Modelele mici de limbaj oferă trei avantaje decisive:
 
         """Instrucțiune: Rezumați principiul de funcționare al mecanismului de atenție Grouped-Query Attention (GQA).
 Răspuns: Grouped-Query Attention (GQA) împarte capetele de interogare (Query) în grupuri care partajează un număr redus de capete Cheie/Valoare (Key/Value).
-În RoCanon-48.5M, avem 8 capete Query și 2 capete KV, realizând un raport de 4:1.
+În General Causal LM 48.5M, avem 8 capete Query și 2 capete KV, realizând un raport de 4:1.
 Acest design reduce memoria cache KV cu 75% comparativ cu Multi-Head Attention standard, permițând lungimi de secvență mari fără depășirea memoriei video.""",
     ]
 
@@ -393,7 +393,7 @@ def get_default_corpus(
     return corpus
 
 
-def build_rocanon_tokenizer_skeleton() -> Tokenizer:
+def build_tokenizer_skeleton() -> Tokenizer:
     """Instantiates a raw Tokenizer configured with normalizer, pre-tokenizer, decoder, and post-processor."""
     tokenizer = Tokenizer(models.BPE())
     tokenizer.normalizer = build_normalizer()
@@ -403,7 +403,7 @@ def build_rocanon_tokenizer_skeleton() -> Tokenizer:
     return tokenizer
 
 
-def train_rocanon_tokenizer(
+def train_tokenizer(
     vocab_size: int = DEFAULT_VOCAB_SIZE,
     output_dir: str | Path | None = None,
     corpus: Iterable[str] | None = None,
@@ -420,7 +420,7 @@ def train_rocanon_tokenizer(
     if corpus is None:
         corpus = get_default_corpus()
 
-    tokenizer = build_rocanon_tokenizer_skeleton()
+    tokenizer = build_tokenizer_skeleton()
 
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size,
@@ -453,7 +453,7 @@ def train_rocanon_tokenizer(
 
     # Save config
     config = {
-        "tokenizer_class": "RoCanonTokenizer",
+        "tokenizer_class": "ModelTokenizer",
         "model_type": "bpe",
         "vocab_size": tokenizer.get_vocab_size(),
         "special_tokens": SPECIAL_TOKENS,
@@ -545,7 +545,7 @@ def verify_trained_tokenizer(tokenizer: Tokenizer, expected_vocab_size: int = DE
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train RoCanon-48.5M Byte-Level BPE Tokenizer")
+    parser = argparse.ArgumentParser(description="Train General Causal LM 48.5M Byte-Level BPE Tokenizer")
     parser.add_argument("--vocab-size", type=int, default=DEFAULT_VOCAB_SIZE, help="Target vocabulary size")
     parser.add_argument("--output-dir", type=str, default=str(Path(__file__).parent), help="Directory to save tokenizer")
     parser.add_argument("--corpus-dir", type=str, default=None, help="Directory containing additional text files")
@@ -554,18 +554,18 @@ def main():
 
     args = parser.parse_args()
 
-    print(f"=== Training RoCanon-48.5M Tokenizer (Vocab Size: {args.vocab_size}) ===")
+    print(f"=== Training General Causal LM 48.5M Tokenizer (Vocab Size: {args.vocab_size}) ===")
     corpus = get_default_corpus(corpus_dir=args.corpus_dir, corpus_file=args.corpus_file)
     print(f"Corpus prepared: {len(corpus)} documents ({sum(len(c) for c in corpus):,} total characters)")
 
-    tokenizer = train_rocanon_tokenizer(
+    tokenizer = train_tokenizer(
         vocab_size=args.vocab_size,
         output_dir=args.output_dir,
         corpus=corpus,
         verify=not args.no_verify,
     )
 
-    print("=== Successfully trained and verified RoCanon Tokenizer! ===")
+    print("=== Successfully trained and verified General Causal LM Tokenizer! ===")
     print(f"Artifact saved to: {args.output_dir}")
     print(f"Final vocabulary size: {tokenizer.get_vocab_size()}")
 

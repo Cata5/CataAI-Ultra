@@ -28,7 +28,7 @@ from src.dashboard.server import (
     start_dashboard_server,
 )
 
-logger = logging.getLogger("RoCanonDashboard")
+logger = logging.getLogger("NeuralFoundryDashboard")
 
 
 def main():

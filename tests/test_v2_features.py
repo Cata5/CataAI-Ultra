@@ -1,6 +1,6 @@
 """
 tests/test_v2_features.py
-Comprehensive automated test suite for RoCanon-48.5M Training WebUI v2 features:
+Comprehensive automated test suite for General Causal LM 48.5M Training WebUI v2 features:
 - SQLite persistence (runs, metrics, alerts, checkpoints, benchmarks)
 - Run state machine and transitions
 - Atomic checkpointing and restoration
@@ -28,12 +28,12 @@ from src.datasets.manager import DatasetManager
 from src.datasets.validator import DatasetValidator
 from src.db.database import StudioDatabase
 from src.eval.benchmarks import BenchmarkItem, BenchmarkManager
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 from src.pipeline.manager import PipelineManager
 from src.pipeline.scheduler_math import calculate_schedule_curve, calculate_step_lr
 from src.telemetry.hardware import HardwareMonitor
 from src.telemetry.vram_guard import VRAMAlertLevel, VRAMGuard, VRAMThresholdConfig
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.tokenizer.tokenizer import ModelTokenizer
 from src.worker.protocol import CommandType, EventType, RunState, WorkerCommand, WorkerEvent
 from src.worker.state_machine import InvalidStateTransitionError, RunStateMachine
 from src.worker.training_worker import _checkpoint_retention_limit, _epoch_session_budget
@@ -124,8 +124,8 @@ class TestCheckpointManager:
 
     def test_atomic_saving_and_loading(self, tmp_path):
         cm = CheckpointManager(checkpoint_dir=tmp_path)
-        config = RoCanonConfig()
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig()
+        model = CausalLM(config)
 
         # Save
         saved_path = cm.save_checkpoint(
@@ -305,19 +305,19 @@ class TestDatasetManagementAndTokenizerInspector:
         assert res["valid_records"] == 2
 
     def test_tokenizer_inspector(self):
-        tok = RoCanonTokenizer()
+        tok = ModelTokenizer()
         analyzer = DatasetAnalyzer(tokenizer=tok)
-        res = analyzer.inspect_tokenization("Salut, RoCanon!")
+        res = analyzer.inspect_tokenization("Salut, General Causal LM!")
         assert res["exact_match"] is True
         assert res["token_count"] > 0
         assert len(res["tokens"]) == res["token_count"]
 
     def test_dataset_diacritics_and_sequence_stats(self):
-        tok = RoCanonTokenizer()
+        tok = ModelTokenizer()
         analyzer = DatasetAnalyzer(tokenizer=tok)
         samples = [
             "Propoziție cu diacritice românești: ș, ț, ă, î, â.",
-            "Altă propoziție de test pentru RoCanon-48.5M.",
+            "Altă propoziție de test pentru General Causal LM 48.5M.",
         ]
         stats = analyzer.analyze_samples(samples)
         assert stats["total_samples"] == 2

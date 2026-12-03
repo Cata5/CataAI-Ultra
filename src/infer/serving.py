@@ -178,12 +178,12 @@ def export_ollama_modelfile(
     model_path: str,
     model_name: str,
     output_dir: str = "models",
-    template: str = "rocanon",
+    template: str = "general_causal",
 ) -> str:
     """Writes a Modelfile only for a real GGUF; `.pt` is not an Ollama blob."""
     if Path(model_path).suffix.lower() != ".gguf":
         raise ValueError(
-            "Ollama requires a .gguf blob; RoCanon .pt checkpoints contain Canon "
+            "Ollama requires a .gguf blob; General Causal LM .pt checkpoints contain LocalConv "
             "convolutions that stock llama.cpp cannot execute."
         )
     p = Path(output_dir) / model_name
@@ -192,7 +192,7 @@ def export_ollama_modelfile(
 
     # The Modelfile template uses Go-template braces, so keep it in a plain
     # string. An f-string would turn `{{` into `{` and produce invalid syntax.
-    if template == "rocanon":
+    if template == "general_causal":
         template_block = (
             'TEMPLATE """'
             '{{ if .System }}<|system|>\n{{ .System }}<|end_turn|>\n{{ end }}'

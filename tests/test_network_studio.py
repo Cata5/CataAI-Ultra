@@ -1,5 +1,5 @@
 """
-Unit and integration tests for Network Studio (RoCanon-48.5M Platform v2).
+Unit and integration tests for Network Studio (General Causal LM 48.5M Platform v2).
 Verifies:
 1. Component correctness (Attentions, Normalizations, Embeddings, FFNs, Convs).
 2. Parameter calculation precision.
@@ -108,7 +108,7 @@ class TestNetworkStudioComponents:
             d_ff=128,
             norm_type="rmsnorm",
             activation="swiglu",
-            has_conv1d=True,
+            use_local_conv=True,
             conv_kernel_size=3,
         )
         x = torch.randn(2, 16, 64)
@@ -133,9 +133,9 @@ class TestModelFactoryAndTemplates:
         assert calc["total_parameters"] == actual_total
         assert actual_total > 0
 
-    def test_rocanon_48m_exact_math(self):
-        """RoCanon-48.5M architectural baseline invariant: exactly 48,531,968 parameters."""
-        cfg = get_template_by_id("rocanon_48m")
+    def test_general_causal_48m_exact_math(self):
+        """General Causal LM 48.5M architectural baseline invariant: exactly 48,531,968 parameters."""
+        cfg = get_template_by_id("general_causal_48m")
         assert cfg is not None
         model = ModelFactory.create(cfg)
         actual_total = sum(p.numel() for p in model.parameters())
@@ -242,7 +242,7 @@ class TestMemoryEstimatorAndBudgetAssistant:
     """Tests RTX 3060 6GB VRAM allocation calculations."""
 
     def test_rtx3060_memory_estimation(self):
-        cfg = get_template_by_id("rocanon_48m")
+        cfg = get_template_by_id("general_causal_48m")
         assert cfg is not None
         est = MemoryEstimator.estimate(
             cfg,
@@ -272,7 +272,48 @@ class TestMemoryEstimatorAndBudgetAssistant:
     def test_budget_assistant_recommend(self):
         rec = BudgetAssistant.recommend(target_params=20_000_000)
         assert rec is not None
-        assert rec["d_model"] == 384
+        assert rec["config"]["d_model"] == 384
+
+    def test_budget_solver_exact_baseline(self):
+        cfg = get_template_by_id("general_causal_48m")
+        assert cfg is not None
+        rec = BudgetAssistant.recommend(target_params=48_531_968, architecture=cfg)
+        assert rec["config"]["d_model"] == 512
+        assert rec["config"]["n_layers"] == 16
+        assert rec["config"]["n_q"] == 8
+        assert rec["config"]["n_kv"] == 2
+        assert rec["config"]["d_ff"] == 1280
+        assert rec["recommended_parameters"] == 48_531_968
+
+    def test_budget_solver_preserves_mqa(self):
+        cfg = get_template_by_id("general_causal_48m")
+        assert cfg is not None
+        rec = BudgetAssistant.recommend(
+            target_params=100_000_000,
+            architecture=cfg,
+            attention_type="mqa",
+        )
+        assert rec["attention_mode"] == "mqa"
+        assert rec["config"]["n_kv"] == 1
+        assert rec["relative_error"] < 0.01
+
+    def test_budget_solver_string_targets(self):
+        cfg = get_template_by_id("general_causal_48m")
+        assert cfg is not None
+        import subprocess
+        import sys
+        payload = json.dumps({"target_params": "100M", "architecture": cfg})
+        proc = subprocess.run(
+            [sys.executable, "-m", "src.networks.budget_cli"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[1],
+        )
+        assert proc.returncode == 0, proc.stderr
+        rec = json.loads(proc.stdout)
+        assert rec["target_parameters"] == 100_000_000
+        assert rec["relative_error"] < 0.01
 
 
 class TestNetworkRegistry:
@@ -309,8 +350,8 @@ class TestNetworkRegistry:
         assert success is True
         assert registry.get_network("my_experiment_v2") is None
 
-        # Check RoCanon cannot be deleted
-        assert registry.delete_network("rocanon_48m") is False
+        # Check General Causal LM cannot be deleted
+        assert registry.delete_network("general_causal_48m") is False
 
 
 class TestCustomModuleRegistry:

@@ -1,14 +1,14 @@
-# RoCanon-48.5M vs 38M Model Quality & Instruction Tuning Investigation
+# General Causal LM 48.5M vs 38M Model Quality & Instruction Tuning Investigation
 
 **Author:** Senior Machine Learning Infrastructure Architect & LLM Training Researcher  
 **Date:** November 16, 2026  
-**Subject:** Comparative Quality Diagnostic between `RoCanon-48.5M` and User's 38M Model (`D:\proiecte\LLM from Scratch`)  
+**Subject:** Comparative Quality Diagnostic between `General Causal LM 48.5M` and User's 38M Model (`D:\proiecte\LLM from Scratch`)  
 
 ---
 
 ## 1. Problem Statement
 
-During conversational evaluation in the WebUI, the RoCanon-48.5M model generated repetitive word-salad and hallucinatory Romanian text when given instruction/chat prompts (such as *"Salut, cine esti?"*), whereas a smaller 38M model in `D:\proiecte\LLM from Scratch` (`model_phase2_chat_ro.pt`) exhibited coherent, fluent Romanian dialogue responses.
+During conversational evaluation in the WebUI, the General Causal LM 48.5M model generated repetitive word-salad and hallucinatory Romanian text when given instruction/chat prompts (such as *"Salut, cine esti?"*), whereas a smaller 38M model in `D:\proiecte\LLM from Scratch` (`model_phase2_chat_ro.pt`) exhibited coherent, fluent Romanian dialogue responses.
 
 This investigation was commissioned to identify the exact root cause across tokenizers, chat templating, dataset formatting, and training dynamics.
 
@@ -16,10 +16,10 @@ This investigation was commissioned to identify the exact root cause across toke
 
 ## 2. Forensic Comparison of Models
 
-| Dimension | 38M Model (`LLM from Scratch`) | RoCanon-48.5M (`CataAI Ultra`) |
+| Dimension | 38M Model (`LLM from Scratch`) | General Causal LM 48.5M (`CataAI Ultra`) |
 | :--- | :--- | :--- |
 | **Model Weights File** | `model_phase2_chat_ro.pt` (Phase 2 SFT) | `snapshot_step_9900.pt` / `checkpoints/*.pt` |
-| **Parameter Count** | ~38,000,000 | 48,531,968 (Exact RoCanon specification) |
+| **Parameter Count** | ~38,000,000 | 48,531,968 (Exact General Causal LM specification) |
 | **Tokenizer Vocabulary** | `bpe_4096_special.pkl` (4,096 vocab) | `tokenizer.json` / `vocab.json` (12,288 vocab) |
 | **ChatML Special Tokens** | `<|im_start|>` (256), `<|im_end|>` (258) | `<|user|>` (5), `<|assistant|>` (6), `<|end_turn|>` (7) |
 | **Training Phase** | **Phase 2 SFT Dialogue Tuning** on Romanian Alpaca & Persona | **Phase 1 Pre-training** on Wikipedia and Web crawls |
@@ -32,11 +32,11 @@ This investigation was commissioned to identify the exact root cause across toke
 
 ### 3.1 Special Token Mismatch & Stop Token Blindness
 1. **The 38M Model** was fine-tuned with ChatML markup (`<|im_start|>` and `<|im_end|>`). When prompt is formatted with ChatML, it recognizes its role as `assistant` and generates a response followed immediately by `<|im_end|>`.
-2. **RoCanon-48.5M Tokenizer** defined `<|user|>` (token 5), `<|assistant|>` (token 6), and `<|end_turn|>` (token 7), but lacked `<|im_start|>`.
+2. **General Causal LM 48.5M Tokenizer** defined `<|user|>` (token 5), `<|assistant|>` (token 6), and `<|end_turn|>` (token 7), but lacked `<|im_start|>`.
 3. In `src/eval/inference.py`, the generation loop only checked `eos_token_id = 1` (`<|eos|>`). Even if a fine-tuned model emitted `<|end_turn|>`, inference did not halt, causing the model to ramble past turn boundaries and deteriorate into incoherent loops.
 
 ### 3.2 Pre-training vs Instruction Tuning Corpus
-- The RoCanon-48.5M snapshots evaluated in the UI were pre-trained on Wikipedia (`tech_wiki_ro`) using causal next-token prediction.
+- The General Causal LM 48.5M snapshots evaluated in the UI were pre-trained on Wikipedia (`tech_wiki_ro`) using causal next-token prediction.
 - In causal pre-training, asking *"Salut, cine esti?"* is naturally completed by the model as a fictional or journalistic excerpt (e.g. *"...a întrebat personajul principal în timp ce privea cerul..."*), rather than an assistant-style greeting.
 - Treating a raw pre-trained base model as an instruction-tuned dialogue agent without SFT yields poor perceived conversational quality.
 

@@ -2,7 +2,7 @@
 tests/unit/test_remediation_m3.py
 Automated acceptance tests for Milestone 3:
 - BUG-05: Task Adapter Architecture (Causal LM, Masked LM, Seq2Seq, Classification, Regression)
-- BUG-09: Generic Architecture & Model Factory Training (RoCanon, Custom Transformer, MLP, CNN)
+- BUG-09: Generic Architecture & Model Factory Training (General Causal LM, Custom Transformer, MLP, CNN)
 """
 
 import pytest

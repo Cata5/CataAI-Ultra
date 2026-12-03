@@ -1,5 +1,5 @@
 """
-Fused and Chunked Cross-Entropy Loss implementations for RoCanon-48.5M.
+Fused and Chunked Cross-Entropy Loss implementations for General Causal LM 48.5M.
 
 Provides memory-efficient loss calculation that avoids allocating full
 [B * S, V] intermediate logit tensors in GPU VRAM (saving over 1.3 GB VRAM).

@@ -1,4 +1,4 @@
-"""Dynamic multi-stream data mixer for RoCanon-48.5M Bilingual SLM.
+"""Dynamic multi-stream data mixer for a general bilingual language model.
 
 Provides:
 - MixingRatios dataclass supporting Stage 1 (35% RO, 30% EN, 15% text, 10% math, 10% code)

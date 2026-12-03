@@ -1,6 +1,6 @@
-# RoCanon-48.5M Training WebUI v2 — Complete User Manual & Settings Guide
+# General Causal LM 48.5M Training WebUI v2 — Complete User Manual & Settings Guide
 
-Welcome to **RoCanon-48.5M Training WebUI v2**, a modular, GPU-safe local ML training and experimentation platform optimized specifically for the **NVIDIA GeForce RTX 3060 Laptop GPU (6GB VRAM)**.
+Welcome to **General Causal LM 48.5M Training WebUI v2**, a modular, GPU-safe local ML training and experimentation platform optimized specifically for the **NVIDIA GeForce RTX 3060 Laptop GPU (6GB VRAM)**.
 
 ---
 
@@ -245,32 +245,32 @@ System diagnostics and architecture specifications.
 - **Power Draw / Limit**: Real-time wattage vs TDP cap (80W).
 - **PyTorch Allocator**: Allocated vs Reserved GPU cache.
 
-#### RoCanon-48.5M Architecture Specifications
+#### General Causal LM 48.5M Architecture Specifications
 - **Total Parameters**: Exactly `48,531,968`.
 - **Layers**: 16 Transformer Blocks.
 - **Model Dimension ($d_{\text{model}}$)**: 512.
 - **Attention**: 8 Query heads, 2 Key/Value heads (4:1 Grouped-Query Attention).
 - **Feed-Forward ($d_{\text{ff}}$)**: 1,280 with SwiGLU activation.
-- **Convolutions**: 4 depthwise causal 1D convolutions (Canon-A, B, C, D) with kernel size $k=4$.
+- **Convolutions**: 4 depthwise causal 1D convolutions (AttnConv, B, C, D) with kernel size $k=4$.
 - **Embeddings**: 12,288 vocabulary with tied input/output weights.
 
 ---
 
 ### Tab 7: 🧩 Network Studio (Architecture Builder)
 
-Network Studio transforms the platform into an open local neural network experimentation environment, allowing you to design, inspect, validate, budget, and train novel architectures beyond the baseline RoCanon model.
+Network Studio transforms the platform into an open local neural network experimentation environment, allowing you to design, inspect, validate, budget, and train novel architectures beyond the baseline General Causal LM model.
 
 #### Sub-Components:
 - **Architecture Catalog**:
   - Browse registered network architectures stored in `networks/registry/`.
   - Load pre-packaged industry templates:
-    1. **RoCanon-48.5M Baseline** (Deep-Thin Transformer++ with 4 Canon convolutions).
+    1. **General Causal LM 48.5M Baseline** (Deep-Thin Transformer++ with 4 local convolutions).
     2. **Mini-GPT 15M** (Fast iteration causal language model).
     3. **BERT Encoder 25M** (Bidirectional text encoder for classification or embeddings).
     4. **Hybrid CNN-Transformer 20M** (Acoustic and local sequence feature modeling).
     5. **Deep MLP 5M** (Feed-forward dense tabular / feature predictor).
     6. **1D Causal CNN 4M** (Low-latency acoustic or character sequence model).
-  - Actions: **Load**, **Clone**, **Delete** (RoCanon baseline is write-protected), and **Export JSON**.
+  - Actions: **Load**, **Clone**, **Delete** (General Causal LM baseline is write-protected), and **Export JSON**.
 - **Live Parameter Calculator & Budget Assistant**:
   - Instant calculation of total parameters, trainable parameters, non-embedding parameters, attention weights, FFN weights, and norm parameters.
   - One-click budget presets: `1M`, `5M`, `15M`, `25M`, `48.5M`, `100M`.
@@ -291,7 +291,7 @@ Network Studio transforms the platform into an open local neural network experim
 
 ## 4. Recommended Step-by-Step Training Workflow
 
-Follow this sequence to train RoCanon-48.5M:
+Follow this sequence to train General Causal LM 48.5M:
 
 ```
 [Phase 1: Pretraining] ──► [best_model.pt] ──► [Phase 2: Domain Adaptation] ──► [Phase 3: SFT Chat]
@@ -350,7 +350,7 @@ Before training a newly designed model:
 
 ### Training a Custom Architecture
 1. Go to **Tab 1: 📊 Overview**.
-2. Under **Model Architecture / Network**, select your custom registered network (or leave default `rocanon_48m`).
+2. Under **Model Architecture / Network**, select your custom registered network (or leave default `general_causal_48m`).
 3. Select your dataset and click **Start (▶)**. The training engine dynamically instantiates your custom architecture via `ModelFactory.create()`.
 4. Checkpoints for custom networks are cleanly saved to `networks/checkpoints/<network_id>/` and tracked in SQLite.
 
@@ -385,8 +385,8 @@ You can extend Network Studio with novel neural network components without modif
 
 ## 6. Storage Layout & File Locations
 
-- **Database**: `data/rocanon_studio.db` (SQLite WAL mode: stores runs, metrics, alerts, pipelines, benchmarks).
-- **Checkpoints (RoCanon)**: `checkpoints/` (contains `.pt` weight files; `best_model.pt` contains top validation weights).
+- **Database**: `data/neuralfoundry.db` (SQLite WAL mode: stores runs, metrics, alerts, pipelines, benchmarks).
+- **Checkpoints (General Causal LM)**: `checkpoints/` (contains `.pt` weight files; `best_model.pt` contains top validation weights).
 - **Custom Networks Registry**: `networks/registry/` (versioned JSON architecture definitions).
 - **Custom Network Checkpoints**: `networks/checkpoints/` (weights for custom trained architectures).
 - **Custom Developer Modules**: `networks/custom/` (drop-in PyTorch modules inheriting from `CustomModuleBase`).

@@ -401,9 +401,9 @@ Every entry keeps the same fields; open items cross-reference `known_issues.md`.
 ### AUD-021 — Python default DB path depends on CWD (Medium, fixed)
 
 * **Repro:** start `dashboard.py` from another directory; a fresh empty database was created.
-* **Root cause:** `DEFAULT_DB_PATH = Path("data/rocanon_studio.db")`.
+* **Root cause:** `DEFAULT_DB_PATH = Path("data/neuralfoundry.db")`.
 * **Files modified:** `src/db/database.py`.
-* **Fix:** the default resolves from the module location to `<repo>/data/rocanon_studio.db`; the
+* **Fix:** the default resolves from the module location to `<repo>/data/neuralfoundry.db`; the
   absolute path is logged at startup.
 * **Verification:** the path is stable when the process CWD changes and both languages apply the same
   migrations.
@@ -691,7 +691,7 @@ benchmark. A 48.5 M-parameter run on a real dataset is the missing measurement (
    (ENV-001 fixed the harness that previously blocked every run).
 6. **Legacy dataset fallback** (`D:\proiecte\LLM from Scratch\data`) is retained and logged; it is a
    compatibility path, not a requirement.
-7. **Two databases by design** (desktop `studio.db` vs browser `data/rocanon_studio.db`); they were not
+7. **Two databases by design** (desktop `studio.db` vs browser `data/neuralfoundry.db`); they were not
    merged.
 
 ## 12. Next steps

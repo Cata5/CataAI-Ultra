@@ -132,7 +132,7 @@ export default function GuidePage() {
           </GuideStep>
 
           <GuideStep id="architecture" number="02" label="Architecture" title="Start from a model you can afford to train.">
-            <p>Open <b>Network Studio</b> and start from the <b>RoCanon-48.5M Baseline</b> template, or load a network you already trust. The graph defines the model; the template is a starting point, not a rule.</p>
+            <p>Open <b>Network Studio</b> and start from the <b>General Causal LM 48.5M Baseline</b> template, or load a network you already trust. The graph defines the model; the template is a starting point, not a rule.</p>
             <p>For a first run, change one thing at a time. More layers or a wider model costs VRAM and time; it does not fix a noisy dataset.</p>
             <p>Save the network before you leave the studio so it appears in the training form.</p>
             <div className="guide-note"><b>Small is a feature.</b> A small base model learns format and tone long before it learns reliable facts. That is what SFT and evaluation are for.</div>
@@ -208,7 +208,7 @@ export default function GuidePage() {
             <p>The same operation is available in <b>Training</b> under <b>Resume From Checkpoint</b>, followed by <b>Start Training</b>. Use that path when you want to change the dataset or duration first.</p>
             <div className="guide-note"><b>Do not resume over a live run.</b> If a run is running, paused or stopping, the automatic resume refuses to replace it. Stop the current run first.</div>
             <p>Checkpoints follow the retention window in <b>Settings</b>: the best validation model, the most recent N step checkpoints, and one anchor from each completed phase. The default is four recent checkpoints; the minimum is one.</p>
-            <p>Export from <b>Models</b> as GGUF for llama.cpp when the architecture uses the Llama layout, or keep the RoCanon layout for lossless weights. Export the whole workspace from <b>Settings</b> when you need a portable copy.</p>
+            <p>Export from <b>Models</b> as GGUF for llama.cpp when the architecture uses the Llama layout, or keep the General Causal LM layout for lossless weights. Export the whole workspace from <b>Settings</b> when you need a portable copy.</p>
             <ul className="guide-check">
               <li><b>Resume continues the step count.</b> The original run and chart history should survive.</li>
               <li><b>An anchor exists after a phase change.</b> That is the pretrain base you can return to.</li>

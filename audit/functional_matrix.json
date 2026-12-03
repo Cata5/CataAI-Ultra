@@ -21,7 +21,7 @@
   },
   "features": [
     {
-      "feature": "Start training \u2014 RoCanon decoder",
+      "feature": "Start training \u2014 General Causal LM decoder",
       "frontend": "PASS",
       "api": "PASS",
       "backend": "PASS",
@@ -218,7 +218,7 @@
       "runtime": "BLOCKED",
       "persistence": "N/A",
       "overall": "PARTIAL",
-      "evidence": "Real autoregressive sampler, but always the default randomly-initialised RoCanon; no model/checkpoint selector. Not run live: a second 48M model on a GPU with ~600 MB free would risk OOM for the active job"
+      "evidence": "Real autoregressive sampler, but always the default randomly-initialised General Causal LM; no model/checkpoint selector. Not run live: a second 48M model on a GPU with ~600 MB free would risk OOM for the active job"
     },
     {
       "feature": "Evaluation model / checkpoint selection",
@@ -228,7 +228,7 @@
       "runtime": "N/A",
       "persistence": "N/A",
       "overall": "FAIL",
-      "evidence": "handle_eval_generate ignores model/checkpoint fields; InferenceEngine is constructed with RoCanonConfig()"
+      "evidence": "handle_eval_generate ignores model/checkpoint fields; InferenceEngine is constructed with ModelConfig()"
     },
     {
       "feature": "Side-by-side checkpoint comparison",
@@ -318,7 +318,7 @@
       "runtime": "PASS",
       "persistence": "N/A",
       "overall": "PASS",
-      "evidence": "rocanon/mini_gpt/hybrid/bert/mlp build and forward; parameter totals match the module exactly"
+      "evidence": "general_causal/mini_gpt/hybrid/bert/mlp build and forward; parameter totals match the module exactly"
     },
     {
       "feature": "CNN template forward pass",
@@ -368,7 +368,7 @@
       "runtime": "PASS",
       "persistence": "PASS",
       "overall": "PASS",
-      "evidence": "Verified via API + registry; rocanon_48m delete is blocked"
+      "evidence": "Verified via API + registry; general_causal_48m delete is blocked"
     },
     {
       "feature": "Export / import architecture",
@@ -398,7 +398,7 @@
       "runtime": "PASS",
       "persistence": "N/A",
       "overall": "PASS",
-      "evidence": "48,531,968 exact for RoCanon; matches sum(p.numel()) for all 6 templates"
+      "evidence": "48,531,968 exact for General Causal LM; matches sum(p.numel()) for all 6 templates"
     },
     {
       "feature": "Parameter breakdown per component",
@@ -408,7 +408,7 @@
       "runtime": "N/A",
       "persistence": "N/A",
       "overall": "PARTIAL",
-      "evidence": "Components do not sum to total for any template; RoCanon conv reported 32,768 vs ~278,528 actual; registry list shows stale 4,771,968 for conv1d"
+      "evidence": "Components do not sum to total for any template; General Causal LM conv reported 32,768 vs ~278,528 actual; registry list shows stale 4,771,968 for conv1d"
     },
     {
       "feature": "VRAM estimator",

@@ -36,12 +36,12 @@ def record(probe, status, detail, evidence=""):
 
 
 def probe_param_count():
-    from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
-    m = RoCanonForCausalLM(RoCanonConfig())
+    from src.model.architecture import ModelConfig, CausalLM
+    m = CausalLM(ModelConfig())
     total = sum(p.numel() for p in m.parameters())
     uniq = sum(p.numel() for p in set(m.parameters()))
     record(
-        "P1 RoCanon parameter count",
+        "P1 General Causal LM parameter count",
         "PASS" if total == 48_531_968 else "FAIL",
         f"sum(numel)={total:,} unique={uniq:,} (claimed 48,531,968)",
     )
@@ -93,15 +93,15 @@ def probe_three_custom_configs():
         {"id": "audit_dec_A", "name": "AuditDecoderA", "architecture_family": "decoder_only",
          "vocab_size": 4096, "d_model": 128, "n_layers": 4, "n_q": 4, "n_kv": 2, "d_ff": 320,
          "norm_type": "rmsnorm", "activation": "swiglu", "pos_encoding": "rope",
-         "has_conv1d": True, "conv_kernel_size": 4, "tie_word_embeddings": True},
+         "use_local_conv": True, "conv_kernel_size": 4, "tie_word_embeddings": True},
         {"id": "audit_dec_B", "name": "AuditDecoderB", "architecture_family": "decoder_only",
          "vocab_size": 4096, "d_model": 192, "n_layers": 6, "n_q": 6, "n_kv": 6, "d_ff": 512,
          "norm_type": "layernorm", "activation": "gelu", "pos_encoding": "learned",
-         "has_conv1d": False, "tie_word_embeddings": False},
+         "use_local_conv": False, "tie_word_embeddings": False},
         {"id": "audit_hyb_C", "name": "AuditHybridC", "architecture_family": "hybrid",
          "vocab_size": 2048, "d_model": 96, "n_layers": 3, "n_q": 4, "n_kv": 1, "d_ff": 256,
          "norm_type": "rmsnorm", "activation": "swiglu", "pos_encoding": "rope",
-         "has_conv1d": True, "conv_kernel_size": 5, "tie_word_embeddings": True},
+         "use_local_conv": True, "conv_kernel_size": 5, "tie_word_embeddings": True},
     ]
     rows = []
     for cfg in cfgs:
@@ -148,7 +148,7 @@ def probe_training_model_compat():
 
     reg = NetworkRegistry()
     rows = []
-    for nid in ["rocanon_48m", "mini_gpt_15m", "bert_encoder_25m", "deep_mlp_5m", "conv1d_network_4m", "hybrid_cnn_transformer_20m"]:
+    for nid in ["general_causal_48m", "mini_gpt_15m", "bert_encoder_25m", "deep_mlp_5m", "conv1d_network_4m", "hybrid_cnn_transformer_20m"]:
         cfg = reg.get_network(nid)
         if not cfg:
             rows.append(f"{nid}: not in registry")
@@ -176,15 +176,15 @@ def probe_training_model_compat():
 
 
 def probe_checkpoint_restore(tmp: Path):
-    from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+    from src.model.architecture import ModelConfig, CausalLM
     from src.training.factory import create_optimizers_from_dict
     from src.training.scheduler import WSDScheduler
     from src.checkpoints.manager import CheckpointManager
 
-    cfg = RoCanonConfig(vocab_size=512, d_model=64, n_layers=2, n_q=4, n_kv=2, d_h=16, d_ff=128, max_seq_len=64)
+    cfg = ModelConfig(vocab_size=512, d_model=64, n_layers=2, n_q=4, n_kv=2, d_h=16, d_ff=128, max_seq_len=64)
     cm = CheckpointManager(checkpoint_dir=tmp / "ckpt")
 
-    m1 = RoCanonForCausalLM(cfg)
+    m1 = CausalLM(cfg)
     o1 = create_optimizers_from_dict(m1, {})
     sch1 = WSDScheduler(optimizers=o1, warmup_steps=2, total_tokens=10_000)
     x = torch.randint(0, 512, (2, 16))
@@ -195,7 +195,7 @@ def probe_checkpoint_restore(tmp: Path):
     path = cm.save_checkpoint(m1, step=7, tokens_seen=1000, optimizers=o1, scheduler=sch1, filename_prefix="audit")
 
     # 1) full restore
-    m2 = RoCanonForCausalLM(cfg)
+    m2 = CausalLM(cfg)
     o2 = create_optimizers_from_dict(m2, {})
     sch2 = WSDScheduler(optimizers=o2, warmup_steps=2, total_tokens=10_000)
     r_full = cm.load_checkpoint(path, m2, optimizers=o2, scheduler=sch2, restore_training_state=True)
@@ -206,7 +206,7 @@ def probe_checkpoint_restore(tmp: Path):
            f"muon state entries after load={muon_state_after_full}, step={r_full['step']}, sched={json.dumps(sched_after_full, default=str)[:200]}")
 
     # 2) worker-style restore (as training_worker.py calls it)
-    m3 = RoCanonForCausalLM(cfg)
+    m3 = CausalLM(cfg)
     o3 = create_optimizers_from_dict(m3, {})
     sch3 = WSDScheduler(optimizers=o3, warmup_steps=2, total_tokens=10_000)
     r_partial = cm.load_checkpoint(path, m3, restore_training_state=False)
@@ -310,7 +310,7 @@ def probe_paramcalc_cost():
     from src.networks.estimator import ParameterCalculator
     from src.networks.registry import NetworkRegistry
     reg = NetworkRegistry()
-    cfg = reg.get_network("rocanon_48m")
+    cfg = reg.get_network("general_causal_48m")
     t0 = time.time()
     ParameterCalculator.calculate(dict(cfg))
     dt = time.time() - t0
@@ -318,11 +318,11 @@ def probe_paramcalc_cost():
     ParameterCalculator.calculate(dict(cfg))
     dt2 = time.time() - t0
     record("P11 ParameterCalculator cost", "INFO",
-           f"24.25M-style calculator instantiates the real model each call: {dt*1000:.0f} ms then {dt2*1000:.0f} ms for rocanon_48m")
+           f"24.25M-style calculator instantiates the real model each call: {dt*1000:.0f} ms then {dt2*1000:.0f} ms for general_causal_48m")
 
 
 def main():
-    tmp = Path(tempfile.mkdtemp(prefix="rocanon_audit_"))
+    tmp = Path(tempfile.mkdtemp(prefix="general_causal_audit_"))
     print(f"audit temp dir: {tmp}\n")
     for fn in (probe_param_count, probe_factory_templates, probe_three_custom_configs,
                probe_residual_scale_math_bug, probe_training_model_compat):

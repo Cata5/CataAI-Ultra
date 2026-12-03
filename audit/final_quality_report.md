@@ -1,7 +1,7 @@
 # Final Quality Report & Audit Sign-Off
 
 ## Executive Summary
-A comprehensive audit, defect remediation, and dead code elimination sweep was conducted across the RoCanon-48.5M Next.js Sci-Fi workstation and Python backend control plane.
+A comprehensive audit, defect remediation, and dead code elimination sweep was conducted across the General Causal LM 48.5M Next.js Sci-Fi workstation and Python backend control plane.
 
 All confirmed defects were diagnosed, repaired, and verified with automated regression tests. Dead imports and variables across both stacks were removed, and the entire test suite of 239 tests passes with zero failures.
 
@@ -26,7 +26,7 @@ All confirmed defects were diagnosed, repaired, and verified with automated regr
 ---
 
 ### Key Architectural Verifications
-1. **RoCanon Parameter Invariance**: Baseline RoCanon model strictly verified at 48,531,968 parameters.
+1. **General Causal LM Parameter Invariance**: Baseline General Causal LM model strictly verified at 48,531,968 parameters.
 2. **GPU Arbitration**: RTX 3060 6GB VRAM protected under 5.0 GB threshold. Inference safely arbitrated to CPU during active training runs.
 3. **Network Studio**: Node designer with `@xyflow/react` verified in browser with dynamic SSR protection.
 4. **Pre-tokenization**: On-demand TOKENIZE button added to both Datasets view and Training launcher.

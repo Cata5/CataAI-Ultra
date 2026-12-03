@@ -12,7 +12,7 @@
 ---
 
 ### 2. PyTorch & Training Infrastructure Quality
-- **Parameter Invariance**: RoCanon-48.5M baseline maintains exact 48,531,968 parameters with weight tying verified analytically.
+- **Parameter Invariance**: General Causal LM 48.5M baseline maintains exact 48,531,968 parameters with weight tying verified analytically.
 - **VRAM Ceiling Protection**: Single-owner GPU arbitration actively enforces that inference never allocates secondary GPU memory during active training, falling back to CPU when the training worker is running.
 - **Safe Serialization**: Checkpoints enforce `weights_only=True` by default, protecting the host against unsafe pickle deserialization.
 - **Task Adapters**: Pluggable task adapters (`CausalLMTaskAdapter`, `MaskedLMTaskAdapter`, `ClassificationTaskAdapter`, `RegressionTaskAdapter`) decouple loss and forward passes from hardcoded causal modeling, supporting custom architectures created in Network Studio.

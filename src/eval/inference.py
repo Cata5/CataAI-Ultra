@@ -1,6 +1,6 @@
 """
 src/eval/inference.py
-Live inference and sequential side-by-side checkpoint comparison for RoCanon-48.5M.
+Live inference and sequential side-by-side checkpoint comparison for General Causal LM 48.5M.
 Enforces the critical GPU safety rule: NEVER load two model instances simultaneously on the 6GB GPU.
 """
 
@@ -15,8 +15,8 @@ import torch
 import torch.nn.functional as F
 
 from ..checkpoints.manager import CheckpointManager, safe_torch_load
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
-from ..tokenizer.tokenizer import RoCanonTokenizer
+from ..model.architecture import ModelConfig, CausalLM
+from ..tokenizer.tokenizer import ModelTokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +26,13 @@ class InferenceEngine:
 
     def __init__(
         self,
-        model: Optional[RoCanonForCausalLM] = None,
-        tokenizer: Optional[RoCanonTokenizer] = None,
+        model: Optional[CausalLM] = None,
+        tokenizer: Optional[ModelTokenizer] = None,
         device: Optional[torch.device] = None,
     ) -> None:
         self.device = device or (torch.device("cuda" if torch.cuda.is_available() else "cpu"))
-        self.tokenizer = tokenizer or RoCanonTokenizer()
-        self.model = model or RoCanonForCausalLM(RoCanonConfig()).to(device=self.device)
+        self.tokenizer = tokenizer or ModelTokenizer()
+        self.model = model or CausalLM(ModelConfig()).to(device=self.device)
         self.model.eval()
         self.checkpoint_manager = CheckpointManager()
 
@@ -113,9 +113,9 @@ class InferenceEngine:
                     k_w = clean_keys.get("layers.0.attn.k_proj.weight")
                     chk_n_kv = (k_w.shape[0] // chk_d_h) if k_w is not None and chk_d_h > 0 else 2
 
-                    conv_w = clean_keys.get("layers.0.canon_a.conv.weight")
+                    conv_w = clean_keys.get("layers.0.attn_conv.conv.weight")
                     chk_kernel_size = conv_w.shape[-1] if conv_w is not None and len(conv_w.shape) >= 3 else 4
-                    chk_canon = conv_w is not None
+                    chk_local_conv = conv_w is not None
                     chk_qk_norm = q_norm_w is not None
                     payload_cfg = payload.get("training_config") if isinstance(payload, dict) else None
                     if not isinstance(payload_cfg, dict) or not payload_cfg:
@@ -134,11 +134,11 @@ class InferenceEngine:
                         or getattr(curr_cfg, "d_ff", None) != chk_d_ff
                         or getattr(curr_cfg, "n_q", None) != chk_n_q
                         or getattr(curr_cfg, "n_kv", None) != chk_n_kv
-                        or getattr(curr_cfg, "canon_enabled", True) != chk_canon
+                        or getattr(curr_cfg, "use_local_conv", False) != chk_local_conv
                         or getattr(curr_cfg, "qk_norm", True) != chk_qk_norm
                     )
                     if needs_rebuild:
-                        new_cfg = RoCanonConfig()
+                        new_cfg = ModelConfig()
                         new_cfg.vocab_size = chk_vocab
                         new_cfg.d_model = chk_d_model
                         new_cfg.n_layers = chk_n_layers
@@ -147,11 +147,11 @@ class InferenceEngine:
                         new_cfg.n_q = chk_n_q
                         new_cfg.n_kv = chk_n_kv
                         new_cfg.kernel_size = chk_kernel_size
-                        new_cfg.canon_enabled = chk_canon
+                        new_cfg.use_local_conv = chk_local_conv
                         new_cfg.qk_norm = chk_qk_norm
-                        new_cfg.residual_scale = chk_canon
-                        new_cfg.architecture = "rocanon" if chk_canon else "llama"
-                        self.model = RoCanonForCausalLM(new_cfg).to(device=self.device)
+                        new_cfg.residual_scale = chk_local_conv
+                        new_cfg.architecture = "transformer" if chk_local_conv else "llama"
+                        self.model = CausalLM(new_cfg).to(device=self.device)
                         self.model.eval()
                         logger.info("Auto-adapted InferenceEngine model architecture to match checkpoint tensors: d_model=%d, n_layers=%d, d_ff=%d", chk_d_model, chk_n_layers, chk_d_ff)
         except Exception as e:

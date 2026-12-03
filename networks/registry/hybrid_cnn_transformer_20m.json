@@ -14,7 +14,7 @@
   "norm_type": "rmsnorm",
   "activation": "swiglu",
   "pos_encoding": "rope",
-  "has_conv1d": true,
+  "use_local_conv": true,
   "conv_kernel_size": 5,
   "qk_norm": true,
   "pre_norm": true,

@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 import numpy as np
 import torch
 
-from ..tokenizer.tokenizer import RoCanonTokenizer
+from ..tokenizer.tokenizer import ModelTokenizer
 from ..utils.paths import cache_dir as app_cache_dir, data_dir, uploads_dir, workspaces_dir
 from .text_repair import normalize_training_text
 
@@ -94,8 +94,8 @@ class CustomDatasetEngine:
                 return candidate
         return None
 
-    def __init__(self, tokenizer: Optional[RoCanonTokenizer] = None, cache_dir: Optional[str] = None, db: Optional[Any] = None):
-        self.tokenizer = tokenizer or RoCanonTokenizer()
+    def __init__(self, tokenizer: Optional[ModelTokenizer] = None, cache_dir: Optional[str] = None, db: Optional[Any] = None):
+        self.tokenizer = tokenizer or ModelTokenizer()
         self.cache_dir = Path(cache_dir) if cache_dir else app_cache_dir()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.db = db
@@ -669,7 +669,7 @@ class CustomDatasetEngine:
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], torch.Tensor, Optional[torch.Tensor]]:
         """Fallback synthetic tokens."""
         sample = (
-            "RoCanon-48.5M este un model lingvistic antrenat de la zero de către Manu Cătălin pe laptopul său personal. "
+            "NeuralFoundry este o platformă locală pentru antrenarea și evaluarea modelelor lingvistice, construită de Manu Cătălin pe laptopul său personal. "
             "The model excels at Romanian tech, hardware, processors, and programming reasoning."
         )
         ids = self.tokenizer.encode(sample) + [self.tokenizer.eos_token_id]

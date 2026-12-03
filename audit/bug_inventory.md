@@ -2,7 +2,7 @@
 
 ## Summary
 Audit date: 2026-11-16
-Codebase: RoCanon-48.5M Next.js Sci-Fi Workstation & Python Backend Control Plane
+Codebase: General Causal LM 48.5M Next.js Sci-Fi Workstation & Python Backend Control Plane
 
 ---
 

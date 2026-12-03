@@ -1,4 +1,4 @@
-"""Data curation and sanitization pipeline for RoCanon-48.5M Bilingual SLM.
+"""Data curation and sanitization pipeline for a general bilingual language model.
 
 Provides:
 - Language Identification (LID): FastText integration with genuine n-gram / statistical

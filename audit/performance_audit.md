@@ -16,7 +16,7 @@ Method: `tests/integration/audit_worker_benchmark.py 120` spawns the real worker
 does (`standalone_runner --payload … --db-path …`), trains 120 optimizer steps on the synthetic dataset,
 and reports the median over the last 115 steps (5 warm-up steps excluded).
 
-Configuration: RoCanon, `vocab 12288`, `d_model 128`, `n_layers 2`, `n_q 4`, `n_kv 2`, `d_ff 256`,
+Configuration: General Causal LM, `vocab 12288`, `d_model 128`, `n_layers 2`, `n_q 4`, `n_kv 2`, `d_ff 256`,
 `seq_len 64`, `micro_batch 2`, `grad_accum 1`, Muon 0.02 / AdamW 1e-3, CUDA bf16 autocast.
 
 | Metric | Run A | Run B |

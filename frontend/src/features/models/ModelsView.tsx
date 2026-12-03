@@ -46,7 +46,7 @@ export const ModelsView: React.FC = () => {
     load();
   }, [load]);
 
-  const exportGguf = async (model: SavedModel, quant: "Q8_0" | "F16", arch: "auto" | "llama" | "rocanon" = "auto") => {
+  const exportGguf = async (model: SavedModel, quant: "Q8_0" | "F16", arch: "auto" | "llama" | "general_causal" = "auto") => {
     setExporting(`${model.id}:${arch}:${quant}`);
     setError(null);
     setResult(null);
@@ -137,7 +137,7 @@ export const ModelsView: React.FC = () => {
                     key={`llama-${quant}`}
                     onClick={() => exportGguf(model, quant, "llama")}
                     disabled={exporting !== null || model.files.length === 0}
-                    title={model.files.length === 0 ? "No weights are available for this model" : "Requires the Llama-Compatible preset; Canon checkpoints refuse honestly"}
+                    title={model.files.length === 0 ? "No weights are available for this model" : "Requires the Llama-Compatible preset; LocalConv checkpoints refuse honestly"}
                     className="px-2.5 py-1.5 rounded bg-[#262626] border border-[#333333] hover:border-[#525252] text-[#A3A3A3] hover:text-[#F2F2F2] transition-colors flex items-center gap-1.5 text-[10px] disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
@@ -146,14 +146,14 @@ export const ModelsView: React.FC = () => {
                 ))}
                 {(["Q8_0", "F16"] as const).map((quant) => (
                   <button
-                    key={`rocanon-${quant}`}
-                    onClick={() => exportGguf(model, quant, "rocanon")}
+                    key={`general_causal-${quant}`}
+                    onClick={() => exportGguf(model, quant, "general_causal")}
                     disabled={exporting !== null || model.files.length === 0}
-                    title={model.files.length === 0 ? "No weights are available for this model" : "Lossless custom RoCanon container (not runnable in stock llama.cpp)"}
+                    title={model.files.length === 0 ? "No weights are available for this model" : "Lossless custom General Causal LM container (not runnable in stock llama.cpp)"}
                     className="px-2.5 py-1.5 rounded bg-[#1B1B1B] border border-[#333333] hover:border-[#525252] text-[#737373] hover:text-[#F2F2F2] transition-colors flex items-center gap-1.5 text-[10px] disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
-                    {exporting === `${model.id}:rocanon:${quant}` ? "Exporting…" : `RoCanon ${quant}`}
+                    {exporting === `${model.id}:general_causal:${quant}` ? "Exporting…" : `General Causal LM ${quant}`}
                   </button>
                 ))}
               </div>

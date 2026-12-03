@@ -1,7 +1,7 @@
 """
-RoCanon Causal Depthwise 1D Convolutions (Canon Layers).
+Causal Depthwise 1D Convolutions (local sequence-mixing layers).
 
-Provides CausalDepthwiseConv1d as specified in RoCanon-48.5M architectural design
+Provides CausalDepthwiseConv1d as specified in General Causal LM 48.5M architectural design
 (arXiv:2512.17351 / doc.md Section D).
 """
 
@@ -15,7 +15,7 @@ class CausalDepthwiseConv1d(nn.Module):
     """
     Causal Depthwise 1D Convolution with zero initialization and residual connection.
 
-    In RoCanon-48.5M, four Canon layers (Canon-A, Canon-B, Canon-C, Canon-D) are
+    In General Causal LM 48.5M, four local convolution layers (AttnConv, QKVConv, FFNConv, GateConv) are
     integrated residually into each transformer block. Because convolution weights are
     strictly initialized to zeros, conv(x) == 0 at initialization, ensuring identity
     residual pass-through (x + conv(x) == x) and preserving transformer training stability.

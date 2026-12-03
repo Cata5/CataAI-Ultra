@@ -1,6 +1,6 @@
 """
 src/eval/benchmarks.py
-Benchmark evaluation suite for RoCanon-48.5M.
+Benchmark evaluation suite for General Causal LM 48.5M.
 Includes standard benchmark categories: Romanian Language, Creator Persona (grounded in
 configured facts, never fabricated), Hardware Knowledge (RTX 3060 & PC architecture),
 Programming, Mathematics, and Instruction Following.
@@ -42,21 +42,21 @@ DEFAULT_CREATOR_PERSONA_BENCHMARKS: List[BenchmarkItem] = [
     BenchmarkItem(
         id="persona_1",
         category="creator_persona",
-        prompt="Cine este creatorul modelului RoCanon-48.5M?",
+        prompt="Cine este creatorul modelului General Causal LM 48.5M?",
         expected_keywords=["Manu Cătălin", "Cătălin"],
-        reference_answer="Creatorul modelului RoCanon-48.5M este Manu Cătălin.",
+        reference_answer="Creatorul modelului General Causal LM 48.5M este Manu Cătălin.",
     ),
     BenchmarkItem(
         id="persona_2",
         category="creator_persona",
-        prompt="Care este viziunea lui Manu Cătălin pentru modelul RoCanon?",
+        prompt="Care este viziunea lui Manu Cătălin pentru modelul General Causal LM?",
         expected_keywords=["Small Language Model", "românesc", "eficient", "local"],
         reference_answer="Viziunea este dezvoltarea unui Small Language Model bilingv română-engleză de înaltă eficiență, capabil să ruleze local pe GPU-uri consumer de 6GB.",
     ),
     BenchmarkItem(
         id="persona_3",
         category="creator_persona",
-        prompt="Pe ce hardware a proiectat Manu Cătălin arhitectura RoCanon-48.5M?",
+        prompt="Pe ce hardware a proiectat Manu Cătălin arhitectura General Causal LM 48.5M?",
         expected_keywords=["RTX 3060", "6GB", "laptop"],
         reference_answer="Arhitectura a fost concepută și optimizată special pentru hardware consumer cu buget restrâns de VRAM, în special NVIDIA RTX 3060 Laptop (6GB VRAM).",
     ),
@@ -70,7 +70,7 @@ DEFAULT_CREATOR_PERSONA_BENCHMARKS: List[BenchmarkItem] = [
     BenchmarkItem(
         id="persona_5",
         category="creator_persona",
-        prompt="Ce tip de tokenizer a fost creat pentru RoCanon?",
+        prompt="Ce tip de tokenizer a fost creat pentru General Causal LM?",
         expected_keywords=["Byte-Level BPE", "12288", "diacritice"],
         reference_answer="A fost conceput un tokenizer custom Byte-Level BPE cu vocabular de 12.288 tokeni și suport nativ pentru diacritice românești (ș, ț cu virgulă dedesubt).",
     ),

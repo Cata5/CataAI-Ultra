@@ -1,6 +1,6 @@
 """
 src/infer/generate.py
-Inference & interactive generation pipeline for RoCanon-48.5M.
+Inference & interactive generation pipeline for General Causal LM 48.5M.
 """
 
 from __future__ import annotations
@@ -12,20 +12,20 @@ from typing import Generator, List, Optional
 import torch
 import torch.nn.functional as F
 
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
-from ..tokenizer.tokenizer import RoCanonTokenizer
+from ..model.architecture import ModelConfig, CausalLM
+from ..tokenizer.tokenizer import ModelTokenizer
 
 
-class RoCanonGenerator:
+class ModelGenerator:
     """
-    Text generator for RoCanon-48.5M supporting KV-cache-friendly generation,
+    Text generator for General Causal LM 48.5M supporting KV-cache-friendly generation,
     temperature scaling, top-p nucleus sampling, and streaming tokens.
     """
 
     def __init__(
         self,
-        model: RoCanonForCausalLM,
-        tokenizer: RoCanonTokenizer,
+        model: CausalLM,
+        tokenizer: ModelTokenizer,
         device: Optional[torch.device] = None,
     ):
         self.device = device or (torch.device("cuda" if torch.cuda.is_available() else "cpu"))
@@ -39,12 +39,12 @@ class RoCanonGenerator:
         checkpoint_path: str,
         tokenizer_path: Optional[str] = None,
         device: Optional[str] = None,
-    ) -> RoCanonGenerator:
-        """Loads RoCanon-48.5M model from checkpoint file."""
+    ) -> ModelGenerator:
+        """Loads General Causal LM 48.5M model from checkpoint file."""
         target_device = torch.device(device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
 
-        config = RoCanonConfig()
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig()
+        model = CausalLM(config)
 
         if checkpoint_path.endswith(".pt") or checkpoint_path.endswith(".bin"):
             checkpoint = torch.load(checkpoint_path, map_location=target_device, weights_only=True)
@@ -55,7 +55,7 @@ class RoCanonGenerator:
             state_dict = load_file(checkpoint_path, device=str(target_device))
             model.load_state_dict(state_dict)
 
-        tokenizer = RoCanonTokenizer(tokenizer_path) if tokenizer_path else RoCanonTokenizer()
+        tokenizer = ModelTokenizer(tokenizer_path) if tokenizer_path else ModelTokenizer()
         return cls(model, tokenizer, target_device)
 
     @torch.inference_mode()
@@ -151,30 +151,30 @@ class RoCanonGenerator:
 
 def generate_text(prompt: str, checkpoint_path: str, max_tokens: int = 128) -> str:
     """Helper functional API to generate text."""
-    generator = RoCanonGenerator.from_checkpoint(checkpoint_path)
+    generator = ModelGenerator.from_checkpoint(checkpoint_path)
     return generator.generate(prompt, max_new_tokens=max_tokens)
 
 
 def interactive_chat():
     """Runs interactive CLI chat in the terminal."""
-    parser = argparse.ArgumentParser(description="RoCanon-48.5M Interactive Chat CLI")
+    parser = argparse.ArgumentParser(description="General Causal LM 48.5M Interactive Chat CLI")
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to checkpoint")
     args = parser.parse_args()
 
     print("=" * 60)
-    print("RoCanon-48.5M Interactive Chat CLI (Bilingual RO/EN)")
+    print("General Causal LM 48.5M Interactive Chat CLI (Bilingual RO/EN)")
     print("=" * 60)
 
-    config = RoCanonConfig()
-    model = RoCanonForCausalLM(config)
-    tokenizer = RoCanonTokenizer()
+    config = ModelConfig()
+    model = CausalLM(config)
+    tokenizer = ModelTokenizer()
 
     if args.checkpoint:
         print(f"Loading checkpoint from: {args.checkpoint}")
         chk = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
         model.load_state_dict(chk.get("model_state_dict", chk))
 
-    generator = RoCanonGenerator(model, tokenizer)
+    generator = ModelGenerator(model, tokenizer)
     print("Model initialized. Type 'quit' or 'exit' to terminate.\n")
 
     while True:
@@ -186,7 +186,7 @@ def interactive_chat():
                 continue
 
             prompt = f"<|user|>\n{user_input}\n<|assistant|>\n"
-            sys.stdout.write("RoCanon > ")
+            sys.stdout.write("General Causal LM > ")
             sys.stdout.flush()
 
             for token_chunk in generator.stream_generate(prompt, max_new_tokens=150):

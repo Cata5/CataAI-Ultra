@@ -140,7 +140,7 @@ terminated. No user database was modified.
 
 | Endpoint | Result |
 | --- | --- |
-| `GET /api/system/status` | 200, `state=IDLE`, active network `rocanon_48m` |
+| `GET /api/system/status` | 200, `state=IDLE`, active network `general_causal_48m` |
 | `GET /api/runs` | 200, `[]` |
 | `GET /api/checkpoints` | 200, `[]` |
 | `GET /api/networks` | 200, 3,666 bytes, presets listed |

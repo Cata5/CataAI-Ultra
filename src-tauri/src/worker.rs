@@ -208,12 +208,24 @@ fn find_python_with_py_launcher() -> Option<PathBuf> {
 /// interpreter, project venv, PATH, then the Windows py launcher. The old
 /// release build only accepted a venv/manifest, so a working system Python was
 /// reported as missing on first launch.
-pub fn discover_python(data_dir: &Path, project_root: &Path, manifest_python: Option<&Path>) -> Option<PathBuf> {
+pub fn discover_python(
+    data_dir: &Path,
+    project_root: &Path,
+    manifest_python: Option<&Path>,
+) -> Option<PathBuf> {
     // A venv puts the interpreter in Scripts/ on Windows and bin/ on Unix;
     // a standalone runtime keeps it at the root. These were previously the
     // same path, so setup venvs were invisible until runtime.json existed.
-    let venv_exe = if cfg!(windows) { "Scripts/python.exe" } else { "bin/python3" };
-    let runtime_exe = if cfg!(windows) { "python.exe" } else { "bin/python3" };
+    let venv_exe = if cfg!(windows) {
+        "Scripts/python.exe"
+    } else {
+        "bin/python3"
+    };
+    let runtime_exe = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "bin/python3"
+    };
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Ok(explicit) = std::env::var("LLMMAKER_PYTHON") {
@@ -265,17 +277,13 @@ impl WorkerSupervisor {
         // 0. First-run wizard manifest.
         let (runtime_python, runtime_manifest) = read_runtime_python(&data_dir);
 
-        let python_path = discover_python(
-            &data_dir,
-            &project_root,
-            runtime_python.as_deref(),
-        )
-        .unwrap_or_else(|| {
-            log::error!(
-                "No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path"
-            );
-            PathBuf::from("<python-not-found>")
-        });
+        let python_path = discover_python(&data_dir, &project_root, runtime_python.as_deref())
+            .unwrap_or_else(|| {
+                log::error!(
+                    "No Python runtime found; set LLMMAKER_PYTHON to an absolute interpreter path"
+                );
+                PathBuf::from("<python-not-found>")
+            });
 
         crate::log_trace(&format!(
             "WorkerSupervisor initialized: project_root={:?}, data_dir={:?}, python_path={:?}, db_path={:?}, runtime_manifest={:?}",

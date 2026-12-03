@@ -1,6 +1,6 @@
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.tokenizer.tokenizer import ModelTokenizer
 
-tok = RoCanonTokenizer()
+tok = ModelTokenizer()
 prompt = "<|user|>\nCine esti?\n<|assistant|>\n"
 ids = tok.encode(prompt)
 print("Encoded IDs:", ids)

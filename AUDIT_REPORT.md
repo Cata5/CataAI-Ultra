@@ -1,9 +1,9 @@
-# RoCanon-48.5M Training WebUI v2 — Technical Audit & Functional Verification Report
+# General Causal LM 48.5M Training WebUI v2 — Technical Audit & Functional Verification Report
 
 **Date:** 2026-11-15  
 **Auditor:** Senior Software Architect, QA Automation Engineer, PyTorch Engineer, ML Infrastructure Auditor  
 **Repository Root:** `D:\proiecte\CataAI Ultra`  
-**Target Architecture:** RoCanon-48.5M Causal LM (GQA + Canon-d Causal Conv1D + SwiGLU + Muon/AdamW WSD Scheduler)  
+**Target Architecture:** General Causal LM 48.5M Causal LM (GQA + LocalConv-d Causal Conv1D + SwiGLU + Muon/AdamW WSD Scheduler)  
 **Host Environment:** Windows 11, Python 3.14.6, PyTorch 2.11.0+cu128, NVIDIA GeForce RTX 3060 Laptop GPU (6,144 MB VRAM, 77W TGP)
 
 ---
@@ -11,10 +11,10 @@
 ## 1. Executive Summary
 
 ### 1.1 Implementation Status
-The RoCanon Training WebUI v2 is an ambitious, local-first deep learning experimentation platform built on `aiohttp`, raw single-page HTML/JavaScript (`ui.py`, 3,222 lines), SQLite WAL mode, and a decoupled `multiprocessing` training worker. 
+The General Causal LM Training WebUI v2 is an ambitious, local-first deep learning experimentation platform built on `aiohttp`, raw single-page HTML/JavaScript (`ui.py`, 3,222 lines), SQLite WAL mode, and a decoupled `multiprocessing` training worker. 
 
 The application successfully implements:
-- Core RoCanon-48.5M architecture with exact parameter matching (48,531,968 parameters).
+- Core General Causal LM 48.5M architecture with exact parameter matching (48,531,968 parameters).
 - High-performance hybrid optimization (Muon Newton-Schulz on 2D attention matrices, AdamW on 1D/Conv/embeddings).
 - A decoupled multiprocessing training worker communicating via typed queues (`mp.Queue`) with an explicit state machine.
 - Real-time hardware telemetry utilizing NVML (`pynvml`) reporting GPU core/memory clocks, fan speeds, power draw, temperature, and separating OS-level VRAM allocation from PyTorch allocator stats.
@@ -22,7 +22,7 @@ The application successfully implements:
 - SQLite persistence of runs, steps, metrics, alerts, and dataset metadata.
 
 ### 1.2 What Works
-1. **RoCanon Training Engine:** Decoupled training runs cleanly, computes causal Cross-Entropy with chunked memory efficiency, steps both Muon and AdamW, handles loss scaling and gradient clipping, and emits telemetry.
+1. **General Causal LM Training Engine:** Decoupled training runs cleanly, computes causal Cross-Entropy with chunked memory efficiency, steps both Muon and AdamW, handles loss scaling and gradient clipping, and emits telemetry.
 2. **NVML Telemetry Pipeline:** Accurately reflects device physical parameters (RTX 3060 Laptop, 74°C, clocks, wattage) and reliably transmits over WebSocket to the live HUD and Chart.js graphs.
 3. **Automated Checkpointing:** Rolling checkpoint rotation (max 4 steps) and `best_model.pt` atomic saves using retry-backoff windows.
 4. **Dataset Upload & Analysis:** Uploads `.txt`, `.json`, and `.jsonl`, validates format, runs the byte-pair tokenizer analyzer, calculates token statistics, and stores metadata in SQLite.
@@ -34,7 +34,7 @@ The application successfully implements:
 1. **Custom Model Training (Architectural Trap):** The training worker hardcodes causal language modeling with token IDs (`torch.long`). Passing non-causal architectures (e.g. `deep_mlp_5m`, `conv1d_network_4m`) immediately crashes with `RuntimeError: mat1 and mat2 must have the same dtype, but got Long and Float`. Passing `bert_encoder_25m` crashes with batch mismatch on cross-entropy.
 2. **Uploaded Datasets in Training:** The UI `<select>` only exposes three hardcoded presets (`tech_wiki_ro`, `chat_persona_ro`, `alpaca_ro`). Passing an uploaded dataset ID falls back to synthetic token generation silently without throwing an error.
 3. **Optimizer/Scheduler/RNG State Discarded on Resume:** `training_worker.py` invokes `load_checkpoint(..., restore_training_state=False)` prior to optimizer construction, permanently losing momentum buffers and schedule progress. Restoring RNG on GPU triggers a PyTorch exception because RNG state tensors are moved to CUDA instead of remaining on CPU.
-4. **Evaluation Model Selection:** The Evaluation Lab UI ignores selected model/checkpoint parameters and always queries a randomly initialized default RoCanon instance.
+4. **Evaluation Model Selection:** The Evaluation Lab UI ignores selected model/checkpoint parameters and always queries a randomly initialized default General Causal LM instance.
 5. **Network Studio CNN Template Bug:** `conv1d_network_4m` contains a misconfigured `BatchNorm1d` that receives shape `[B, S, D]`, crashing with `RuntimeError: running_mean should contain 16 elements not 384`.
 
 ### 1.4 Incomplete Features & Missing Integrations
@@ -44,7 +44,7 @@ The application successfully implements:
 - **Alert & Benchmark History UI:** Endpoints `/api/alerts` and `/api/evaluation/results` exist, but no UI elements fetch or render historical records.
 
 ### 1.5 Safety & Production Readiness Verdict
-- **Is the app safe for RoCanon training?** **YES, WITH CAUTION.** It successfully trains RoCanon-48.5M on the hardcoded datasets. However, resume loses optimizer momentum, and security vulnerabilities exist in network ID routing and checkpoint deserialization.
+- **Is the app safe for General Causal LM training?** **YES, WITH CAUTION.** It successfully trains General Causal LM 48.5M on the hardcoded datasets. However, resume loses optimizer momentum, and security vulnerabilities exist in network ID routing and checkpoint deserialization.
 - **Is Network Studio a functional architecture builder?** **NO.** It is a parameter configuration form with template loading and parameter calculation. It is not an arbitrary visual graph builder and cannot train non-causal architectures.
 
 ---
@@ -55,10 +55,10 @@ The application successfully implements:
 flowchart TD
     Browser["Web Browser (Tailwind UI + Chart.js)"]
     Server["aiohttp Backend Server (server.py:8080)"]
-    DB[("SQLite WAL (rocanon_studio.db)")]
+    DB[("SQLite WAL (neuralfoundry.db)")]
     WorkerMgr["WorkerManager (multiprocessing spawn)"]
     Worker["TrainingWorkerProcess (training_worker.py)"]
-    Model["RoCanon-48.5M / ModelFactory"]
+    Model["General Causal LM 48.5M / ModelFactory"]
     NVML["HardwareMonitor (pynvml)"]
     FS["File System (checkpoints/, data/)"]
 
@@ -86,7 +86,7 @@ Commands (`START_RUN`, `PAUSE_RUN`, `RESUME_RUN`, `STOP_RUN`, `SAVE_CHECKPOINT`,
 
 | Category | Feature | Frontend | API | Backend | Runtime | Persistence | Status | Evidence / Notes |
 |---|---|---|---|---|---|---|---|---|
-| **Training** | Start RoCanon Training | PASS | PASS | PASS | PASS | PASS | **PASS** | Live training advances steps, computes loss, logs metrics to DB. |
+| **Training** | Start General Causal LM Training | PASS | PASS | PASS | PASS | PASS | **PASS** | Live training advances steps, computes loss, logs metrics to DB. |
 | **Training** | Start Custom Decoder | PASS | PASS | PASS | NOT TESTED | N/A | **NOT TESTED** | ModelFactory instantiates; not tested live to protect worker. |
 | **Training** | Start MLP / CNN Models | PASS | PASS | FAIL | N/A | N/A | **FAIL** | Worker feeds `torch.long` tokens to linear/conv layers; type mismatch. |
 | **Training** | Pause Training | PASS | PASS | PASS | NOT TESTED | N/A | **NOT TESTED** | `PAUSE_RUN` handled in state machine; safe boundary wait. |
@@ -113,7 +113,7 @@ Commands (`START_RUN`, `PAUSE_RUN`, `RESUME_RUN`, `STOP_RUN`, `SAVE_CHECKPOINT`,
 | **Monitoring** | PyTorch Allocator Stats | PASS | PASS | PASS | PASS | N/A | **PASS** | Separates allocated/reserved memory from global device memory. |
 | **Monitoring** | VRAM Ceiling Guard | PASS | PASS | PASS | PASS | N/A | **PASS** | Emits alert if free VRAM drops below 600 MB threshold. |
 | **Monitoring** | WebSocket Event Streaming | PASS | PASS | PASS | PASS | N/A | **PASS** | Real-time broadcast of step metrics, state changes, and alerts. |
-| **Network Studio** | Architecture Template Load | PASS | PASS | PASS | PASS | N/A | **PASS** | RoCanon, MiniGPT, Hybrid, BERT, MLP templates load correctly. |
+| **Network Studio** | Architecture Template Load | PASS | PASS | PASS | PASS | N/A | **PASS** | General Causal LM, MiniGPT, Hybrid, BERT, MLP templates load correctly. |
 | **Network Studio** | CNN Template Forward Pass | PASS | PASS | FAIL | N/A | N/A | **FAIL** | `conv1d_network_4m` crashes in `BatchNorm1d` on input rank. |
 | **Network Studio** | Graph Visualizer | PASS | N/A | PASS | N/A | N/A | **PASS** | Renders dynamic HTML/SVG block diagram of architecture layers. |
 | **Network Studio** | Component Palette Drag/Drop| NOT IMPL | N/A | N/A | N/A | N/A | **NOT IMPL** | Palette items are non-interactive text elements. |
@@ -141,9 +141,9 @@ Commands (`START_RUN`, `PAUSE_RUN`, `RESUME_RUN`, `STOP_RUN`, `SAVE_CHECKPOINT`,
 
 ## 4. End-to-End Workflow Audit Results
 
-### Workflow 1: Training Initialization — PASS (RoCanon) / FAIL (Generic)
-1. **Selection:** Selecting `rocanon_48m` with `pretrain` task and `tech_wiki_ro` succeeds.
-2. **Model Build:** Decoupled worker successfully instantiates `RoCanonForCausalLM`.
+### Workflow 1: Training Initialization — PASS (General Causal LM) / FAIL (Generic)
+1. **Selection:** Selecting `general_causal_48m` with `pretrain` task and `tech_wiki_ro` succeeds.
+2. **Model Build:** Decoupled worker successfully instantiates `CausalLM`.
 3. **Optimizers:** Creates `Muon` for 2D weight matrices (lr=0.003, momentum=0.95) and `AdamW` for remaining parameters (lr=0.0006, betas=(0.9, 0.95)).
 4. **Validation:** Selecting a non-causal architecture (such as `deep_mlp_5m` or `conv1d_network_4m`) fails in the training worker because the dataloader passes token sequences (`torch.long`) rather than float feature tensors.
 
@@ -189,7 +189,7 @@ Commands (`START_RUN`, `PAUSE_RUN`, `RESUME_RUN`, `STOP_RUN`, `SAVE_CHECKPOINT`,
 | Component | PyTorch Implementation | Forward | Backward | Parameter Counting |
 |---|---|---|---|---|
 | Token Embedding | `nn.Embedding` | PASS | PASS | Exact match |
-| Canon-d Conv1D | `nn.Conv1d(groups=d_model)` | PASS | PASS | Exact match |
+| LocalConv-d Conv1D | `nn.Conv1d(groups=d_model)` | PASS | PASS | Exact match |
 | Multi-Query / GQA | `CausalAttention` with RoPE | PASS | PASS | Exact match |
 | SwiGLU / GELU | `SwiGLUFeedForward` / `GELU` | PASS | PASS | Exact match |
 | RMSNorm / LayerNorm | `RMSNorm` / `nn.LayerNorm` | PASS | PASS | Exact match |
@@ -262,7 +262,7 @@ Tested three distinct custom architectures against PyTorch ground truth:
 ### 8.1 RTX 3060 Laptop (6GB VRAM) Constraints
 - System VRAM idle usage (Windows DWM, Chrome, Desktop apps) consumes ~3,000 MB.
 - Available VRAM for PyTorch training is strictly bounded: ~2,500 MB to 3,000 MB.
-- Current RoCanon-48.5M training configuration operates comfortably:
+- Current General Causal LM 48.5M training configuration operates comfortably:
   - Batch size: 2
   - Micro-batch size: 2
   - Sequence length: 2,048 tokens
@@ -397,7 +397,7 @@ $ ./.venv/Scripts/python.exe -m pytest tests/unit tests/test_api_endpoints.py te
 ```
 
 ### Parameter Count Verification
-- **RoCanon-48.5M Analytical Claim:** `48,531,968` parameters
+- **General Causal LM 48.5M Analytical Claim:** `48,531,968` parameters
 - **PyTorch Model `sum(p.numel())`:** `48,531,968` parameters
 - **Discrepancy:** `0` (Exact Match)
 
@@ -425,7 +425,7 @@ $ ./.venv/Scripts/python.exe -m pytest tests/unit tests/test_api_endpoints.py te
 | **Frontend Implementation** | **6.5** | Clean Tailwind UI and Chart.js, but single-file monolith (`ui.py`, 3,222 lines) with duplicated JS functions and inert palette elements. |
 | **Backend Implementation** | **7.5** | Robust aiohttp handlers, clean state machine, effective NVML monitoring, but lacks API authentication. |
 | **Frontend/Backend Integration**| **6.0** | Critical gaps: dataset bridge is broken, evaluation model selection ignored, alerts/benchmarks not displayed. |
-| **Training Reliability** | **8.0** | Excellent throughput (3,200–5,400 tok/s) and VRAM management for RoCanon; resume drops optimizer state. |
+| **Training Reliability** | **8.0** | Excellent throughput (3,200–5,400 tok/s) and VRAM management for General Causal LM; resume drops optimizer state. |
 | **Dataset Management** | **7.0** | Robust parsing, validation, and token inspection; fails at bridging uploaded datasets to the trainer. |
 | **Checkpoint Reliability** | **6.5** | Atomic saving with retry-backoff works well; resume fails to restore optimizer moments and crashes on GPU RNG. |
 | **Network Studio** | **5.5** | Excellent parameter calculator for transformers; visual builder is non-interactive; CNN template broken. |
@@ -434,7 +434,7 @@ $ ./.venv/Scripts/python.exe -m pytest tests/unit tests/test_api_endpoints.py te
 | **Hardware Monitoring** | **9.5** | Flawless NVML integration, accurate clocks, power, temperature, and clean PyTorch vs OS VRAM separation. |
 | **Security** | **4.0** | Critical vulnerabilities: `weights_only=False` in checkpoint loads, path traversal in network registry. |
 | **Performance** | **7.5** | Lightweight runtime; CPU model instantiation during parameter editing creates noticeable latency. |
-| **Overall Production Readiness**| **6.2** | **Functional for RoCanon-48.5M pre-training; not production-ready for generic custom networks or multi-user deployment.** |
+| **Overall Production Readiness**| **6.2** | **Functional for General Causal LM 48.5M pre-training; not production-ready for generic custom networks or multi-user deployment.** |
 
 ---
 *Report compiled autonomously via deep codebase analysis, runtime probing, and headless Chrome verification.*

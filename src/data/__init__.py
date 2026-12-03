@@ -1,4 +1,4 @@
-"""Data processing, curation, mixing, and packing pipeline for RoCanon-48.5M."""
+"""Data processing, curation, mixing, and packing pipeline for NeuralFoundry."""
 
 from src.data.curation import (
     MinHashLSHDeduplicator,

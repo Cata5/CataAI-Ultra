@@ -1,4 +1,4 @@
-"""Custom Byte-Level BPE Tokenizer for RoCanon-48.5M Bilingual SLM.
+"""Custom Byte-Level BPE Tokenizer for General Causal LM 48.5M Bilingual SLM.
 
 Features:
 - Vocabulary size: exactly 12,288 ($96 x 128$, Tensor Core aligned).
@@ -49,7 +49,7 @@ SPECIAL_TOKENS: list[str] = [
     "<|reserved_2|>",
 ]
 
-DEFAULT_TOKENIZER_FILENAME = "rocanon_tokenizer.json"
+DEFAULT_TOKENIZER_FILENAME = "tokenizer.json"
 
 
 def build_normalizer() -> normalizers.Sequence:
@@ -83,8 +83,8 @@ def build_post_processor() -> processors.ByteLevel:
     return processors.ByteLevel(trim_offsets=False)
 
 
-class RoCanonTokenizer:
-    """Byte-Level BPE Tokenizer for RoCanon-48.5M."""
+class ModelTokenizer:
+    """Byte-Level BPE Tokenizer for General Causal LM 48.5M."""
 
     def __init__(
         self,
@@ -92,7 +92,7 @@ class RoCanonTokenizer:
         merges_file: str | Path | None = None,
         tokenizer_file: str | Path | None = None,
     ):
-        """Initializes RoCanonTokenizer.
+        """Initializes ModelTokenizer.
 
         If no paths are provided, attempts to load the bundled default tokenizer
         artifact from the package directory.
@@ -120,8 +120,8 @@ class RoCanonTokenizer:
                 self._tokenizer = Tokenizer.from_file(str(alt_path))
             else:
                 # Fallback to train_tokenizer if model is not yet compiled
-                from src.tokenizer.train_tokenizer import train_rocanon_tokenizer
-                self._tokenizer = train_rocanon_tokenizer(output_dir=pkg_dir)
+                from src.tokenizer.train_tokenizer import train_tokenizer
+                self._tokenizer = train_tokenizer(output_dir=pkg_dir)
 
     def normalize(self, text: str) -> str:
         """Enforces Unicode NFC and replaces 'ş'/'ţ'/'Ş'/'Ţ' with 'ș'/'ț'/'Ș'/'Ț'.
@@ -188,7 +188,7 @@ class RoCanonTokenizer:
 
         # Save configuration
         config = {
-            "tokenizer_class": "RoCanonTokenizer",
+            "tokenizer_class": "ModelTokenizer",
             "model_type": "bpe",
             "vocab_size": self.vocab_size,
             "special_tokens": SPECIAL_TOKENS,
@@ -214,8 +214,8 @@ class RoCanonTokenizer:
             json.dump(config, f, indent=2, ensure_ascii=False)
 
     @classmethod
-    def from_pretrained(cls, save_directory: str | Path) -> RoCanonTokenizer:
-        """Loads a RoCanonTokenizer from a directory or file path."""
+    def from_pretrained(cls, save_directory: str | Path) -> ModelTokenizer:
+        """Loads a ModelTokenizer from a directory or file path."""
         save_path = Path(save_directory)
         if save_path.is_file():
             return cls(tokenizer_file=str(save_path))
@@ -231,7 +231,7 @@ class RoCanonTokenizer:
             if vocab_file.exists() and merges_file.exists():
                 return cls(vocab_file=str(vocab_file), merges_file=str(merges_file))
 
-        raise FileNotFoundError(f"Could not find valid RoCanonTokenizer files in: {save_directory}")
+        raise FileNotFoundError(f"Could not find valid ModelTokenizer files in: {save_directory}")
 
     # Properties and accessors
     @property

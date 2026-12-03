@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
-import { Sliders, Trash2, Save, Copy, Info, Plus } from "lucide-react";
+import React, { useState } from "react";
+import { Sliders, Trash2, Save, Copy, Info, Plus, Calculator, Loader2, CheckCircle2, AlertCircle, Target } from "lucide-react";
 import { cn, formatParamCount } from "@/lib/utils";
 import { NumberField } from "@/components/ui/NumberField";
+import { api } from "@/services/api";
 
 interface ConfigInspectorProps {
   selectedNode: any | null;
@@ -27,6 +28,7 @@ interface ConfigInspectorProps {
   onSaveNetwork: () => void;
   onCloneNetwork: () => void;
   onLoadTemplate: (templateId: string) => void;
+ onApplyBudgetPlan?: (plan: any) => void;
   onNewScratch?: () => void;
   onDeleteNetwork?: () => void;
   onShowInfo?: (layerType: string) => void;
@@ -44,6 +46,7 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
   onSaveNetwork,
   onCloneNetwork,
   onLoadTemplate,
+ onApplyBudgetPlan,
   onNewScratch,
   onDeleteNetwork,
   onShowInfo,
@@ -51,8 +54,47 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
   registeredNetworks = [],
   isSaving = false,
 }) => {
+  const [budgetTarget, setBudgetTarget] = useState("48.5M");
+  const [budgetPlan, setBudgetPlan] = useState<any | null>(null);
+  const [budgetBusy, setBudgetBusy] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+
+  const handlePlanBudget = async () => {
+    const raw = budgetTarget.trim();
+    if (!raw) {
+      setBudgetError("Enter a target parameter count, e.g. 48.5M.");
+      return;
+    }
+    setBudgetBusy(true);
+    setBudgetError(null);
+    setBudgetPlan(null);
+    try {
+      const architecture = {
+        ...globalConfig,
+        architecture_family: globalConfig.architecture_type || "decoder_only",
+        conv_kernel_size: globalConfig.kernel_size,
+        use_local_conv:
+          globalConfig.architecture_type === "hybrid_cnn_transformer" ||
+          Number(globalConfig.kernel_size) > 1,
+      };
+      const plan = await api.recommendBudget(raw, architecture);
+      if (!plan || plan.error) {
+        throw new Error(plan?.error || "The budget solver returned no plan.");
+      }
+      setBudgetPlan(plan);
+    } catch (e: any) {
+      setBudgetError(e?.message || String(e));
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
+
+  const applyBudgetPlan = () => {
+    if (!budgetPlan?.config || !onApplyBudgetPlan) return;
+    onApplyBudgetPlan(budgetPlan);
+  };
   const defaultTemplateIds = [
-    "rocanon_48m",
+    "general_causal_48m",
     "mini_gpt_15m",
     "bert_encoder_25m",
     "conv1d_network_4m",
@@ -375,6 +417,81 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
           </label>
         </div>
       </div>
+ <div className="pt-2 border-t border-[#262626]">
+ <div className="flex items-center gap-1.5 mb-1.5">
+ <Calculator size={11} className="text-[#38bdf8]" />
+ <span className="text-[10px] text-[#737373] uppercase font-medium">Parameter Budget</span>
+ </div>
+ <div className="flex gap-1.5">
+ <input
+ aria-label="Target parameter count"
+ value={budgetTarget}
+ onChange={(e) => { setBudgetTarget(e.target.value); setBudgetPlan(null); setBudgetError(null); }}
+ onKeyDown={(e) => { if (e.key === "Enter") void handlePlanBudget(); }}
+ placeholder="e.g. 48.5M or 150000000"
+ className="input flex-1 min-w-0"
+ />
+ <button
+ type="button"
+ onClick={() => void handlePlanBudget()}
+ disabled={budgetBusy}
+ className="px-2 py-1 rounded bg-[#38bdf8] text-[#0a0a0a] text-[10px] font-semibold disabled:opacity-50 inline-flex items-center gap-1 whitespace-nowrap"
+ >
+ {budgetBusy ? <Loader2 size={11} className="animate-spin" /> : <Target size={11} />}
+ Find best
+ </button>
+ </div>
+ <p className="text-[9px] text-[#737373] mt-1 leading-snug">
+ Matches your target while keeping this architecture fixed. MQA always stays at 1 KV head.
+ </p>
+ {budgetError && (
+ <div className="mt-1.5 flex items-start gap-1 text-[10px] text-[#f87171]">
+ <AlertCircle size={11} className="mt-0.5 shrink-0" />
+ <span>{budgetError}</span>
+ </div>
+ )}
+ {budgetPlan && (
+ <div className="mt-2 rounded border border-[#2a2a2a] bg-[#0d0d0d] p-2 space-y-1.5">
+ <div className="flex items-center gap-1.5 text-[10px] text-[#4ade80]">
+ <CheckCircle2 size={11} />
+ <span>Closest plan found</span>
+ </div>
+ <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px]">
+ <span className="text-[#737373]">Shape</span>
+ <span className="text-[#D4D4D4] text-right">
+ {budgetPlan.config?.d_model}d × {budgetPlan.config?.n_layers} layers
+ </span>
+ <span className="text-[#737373]">Attention</span>
+ <span className="text-[#D4D4D4] text-right">
+ {budgetPlan.config?.n_q}Q / {budgetPlan.config?.n_kv}KV
+ {budgetPlan.attention_mode ? ` (${String(budgetPlan.attention_mode).toUpperCase()})` : ""}
+ </span>
+ <span className="text-[#737373]">FFN dim</span>
+ <span className="text-[#D4D4D4] text-right">{budgetPlan.config?.d_ff}</span>
+ <span className="text-[#737373]">Actual</span>
+ <span className="text-[#D4D4D4] text-right">
+ {formatParamCount(Number(budgetPlan.recommended_parameters || 0))}
+ </span>
+ </div>
+ <div className="flex items-center justify-between gap-2 text-[10px]">
+ <span className="text-[#737373]">
+ Target {formatParamCount(Number(budgetPlan.target_parameters || 0))}
+ </span>
+ <span className="text-[#38bdf8] font-medium">
+ {(Number(budgetPlan.relative_error || 0) * 100).toFixed(3)}% off
+ </span>
+ </div>
+ <button
+ type="button"
+ onClick={applyBudgetPlan}
+ className="w-full px-2 py-1 rounded bg-[#262626] hover:bg-[#333] text-[#D4D4D4] text-[10px] font-medium"
+ >
+ Apply to global config
+ </button>
+ </div>
+ )}
+ </div>
+
 
       <div className="pt-2.5 border-t border-[#262626] flex items-center justify-between gap-1.5">
         {isCustom && onDeleteNetwork && (

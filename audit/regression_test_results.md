@@ -51,8 +51,8 @@ tests/unit/test_validation_interval.py ........                         [100%]
 | `test_duration_mode.py` | `test_epoch_token_accounting` | Correct `current_epoch`, `tokens_in_epoch`, and percentage | **PASSED** |
 | `test_safe_deletion.py` | `test_cannot_delete_dataset_during_active_training` | Blocks dataset deletion during active run (409) | **PASSED** |
 | `test_safe_deletion.py` | `test_cannot_delete_network_during_active_training` | Blocks model deletion during active run (409) | **PASSED** |
-| `test_safe_deletion.py` | `test_cannot_delete_builtin_model` | Protects `rocanon_48m` baseline from deletion (400/403) | **PASSED** |
+| `test_safe_deletion.py` | `test_cannot_delete_builtin_model` | Protects `general_causal_48m` baseline from deletion (400/403) | **PASSED** |
 | `test_gpu_cleanup.py` | `test_gpu_cache_clearing_contract` | `gc.collect()` and `cuda.empty_cache()` execute cleanly | **PASSED** |
 | `test_gpu_cleanup.py` | `test_worker_manager_stop_terminates_process` | Graceful worker process termination | **PASSED** |
 | `test_gpu_cleanup.py` | `test_worker_manager_stop_run_sends_command` | Stop run sets `STOPPING` state and dispatches command | **PASSED** |
-| `test_architecture.py` | `test_exact_parameter_count` | RoCanon-48.5M strictly has 48,531,968 parameters | **PASSED** |
+| `test_architecture.py` | `test_exact_parameter_count` | General Causal LM 48.5M strictly has 48,531,968 parameters | **PASSED** |

@@ -116,7 +116,7 @@ A comprehensive end-to-end integration audit was performed on the desktop versio
 | **List Benchmarks** | `api.listBenchmarkResults` | `list_benchmarks` | SQLite `benchmarks` table query | Verified Parity |
 | **List Networks** | `api.listNetworks` | `list_networks` | Scans `networks/registry/*.json` | Verified Parity |
 | **Get Network** | `api.getNetwork` | `get_network` | Reads registry JSON by ID | Verified Parity |
-| **Network Templates** | `api.getNetworkTemplates`| `get_network_templates` | RoCanon, Mini-GPT, Conv1D | Verified Parity |
+| **Network Templates** | `api.getNetworkTemplates`| `get_network_templates` | General Causal LM, Mini-GPT, Conv1D | Verified Parity |
 | **Custom Modules** | `api.getCustomModules` | `get_custom_modules` | Scans `networks/custom/*.py` | Verified Parity |
 | **Validate Network** | `api.validateNetwork` | `validate_network` | Tensor-core alignment & head checks| Verified Parity |
 | **Estimate Network** | `api.estimateNetwork` | `estimate_network` | Parameter & VRAM breakdown | Verified Parity |

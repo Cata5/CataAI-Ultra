@@ -923,22 +923,26 @@ export const api = {
       body: JSON.stringify(params),
     });
   },
-  recommendBudget: async (targetParams: number): Promise<any> => {
-    const inv = await getTauriInvoke();
-    if (inv) {
-      try {
-        return await inv("recommend_budget", { targetParams });
-      } catch (e) {
-        console.warn("Tauri recommend_budget fallback:", e);
-      }
-    }
-    return request<any>("/api/networks/budget_recommend", {
-      method: "POST",
-      body: JSON.stringify({ target_params: targetParams }),
-    });
-  },
+  recommendBudget: async (
+ targetParams: string | number,
+ architecture?: Record<string, any>,
+ ): Promise<any> => {
+ const payload = { target_params: targetParams, architecture: architecture || {} };
+ const inv = await getTauriInvoke();
+ if (inv) {
+ try {
+ return await inv("recommend_budget", { params: payload });
+ } catch (e) {
+ console.warn("Tauri recommend_budget fallback:", e);
+ }
+ }
+ return request<any>("/api/networks/budget_recommend", {
+ method: "POST",
+ body: JSON.stringify(payload),
+ });
+ },
 
-  // Settings
+ // Settings
   getSettings: async (): Promise<Record<string, any>> => {
     const inv = await getTauriInvoke();
     if (inv) {
@@ -1042,7 +1046,7 @@ export const api = {
     }
     return request<any>("/api/models");
   },
-  exportGguf: async (modelId: string, quant: "Q8_0" | "F16" = "Q8_0", arch: "auto" | "llama" | "rocanon" = "auto"): Promise<any> => {
+  exportGguf: async (modelId: string, quant: "Q8_0" | "F16" = "Q8_0", arch: "auto" | "llama" | "general_causal" = "auto"): Promise<any> => {
     const inv = await getTauriInvoke();
     if (inv) {
       try {

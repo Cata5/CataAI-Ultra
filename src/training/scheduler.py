@@ -1,5 +1,5 @@
 """
-Learning rate and stage-wise batch size scheduling for RoCanon-48.5M.
+Learning rate and stage-wise batch size scheduling for General Causal LM 48.5M.
 
 Implements:
 1. Warmup-Stable-Decay (WSD):
@@ -199,7 +199,7 @@ class WSDScheduler:
 
 class StageBatchScheduler:
     """
-    Stage-wise Batch Size Scheduler for RoCanon-48.5M training.
+    Stage-wise Batch Size Scheduler for General Causal LM 48.5M training.
 
     Manages sequence length, micro-batch size, and gradient accumulation steps:
     - Stage 1 Early (0 to 3.5B tokens): grad_accum=8, seq_len=1024, micro_batch=8 (65,536 tok/step)

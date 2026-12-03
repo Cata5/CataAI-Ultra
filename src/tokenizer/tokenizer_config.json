@@ -1,5 +1,5 @@
 {
-  "tokenizer_class": "RoCanonTokenizer",
+  "tokenizer_class": "ModelTokenizer",
   "model_type": "bpe",
   "vocab_size": 12288,
   "special_tokens": [

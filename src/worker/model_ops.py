@@ -145,7 +145,7 @@ def _pick_checkpoint(mode: str, dirs: list[Path]) -> Path:
 
 
 def save_model_package(
-    model_id: str = "rocanon_48m",
+    model_id: str = "general_causal_48m",
     name: str | None = None,
     mode: str = "best",
     db: Any = None,
@@ -240,7 +240,7 @@ def export_saved_model_gguf(
         quant=quant,
         metadata={
             "general.name": safe_id,
-            "rocanon.source_checkpoint": str(checkpoint),
+            "general_causal.source_checkpoint": str(checkpoint),
         },
         architecture=arch,
         config=config,
@@ -259,7 +259,7 @@ def main() -> None:
     export.add_argument("--arch", default="auto")
     export.add_argument("--tokenizer", default=None)
     save_model = sub.add_parser("save-model")
-    save_model.add_argument("--model-id", default="rocanon_48m")
+    save_model.add_argument("--model-id", default="general_causal_48m")
     save_model.add_argument("--name", default=None)
     save_model.add_argument("--mode", choices=["best", "current"], default="best")
     save_ckpt = sub.add_parser("save-checkpoint")

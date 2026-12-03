@@ -87,8 +87,18 @@ impl HardwareMonitor {
         let system_ram_used_gb = ram_used_mb / 1024.0;
         let system_ram_total_gb = ram_total_mb / 1024.0;
 
-        let (has_gpu, gpu_name, vram_used, vram_total, gpu_util, gpu_temp, pwr_draw, pwr_limit, sm_clk, mem_clk) =
-            Self::query_nvidia_smi();
+        let (
+            has_gpu,
+            gpu_name,
+            vram_used,
+            vram_total,
+            gpu_util,
+            gpu_temp,
+            pwr_draw,
+            pwr_limit,
+            sm_clk,
+            mem_clk,
+        ) = Self::query_nvidia_smi();
 
         let vram_free = (vram_total - vram_used).max(0.0);
         let vram_pct = if vram_total > 0.0 {
@@ -171,15 +181,7 @@ impl HardwareMonitor {
                         let mem_clk = parts[8].parse::<f32>().unwrap_or(0.0);
 
                         return (
-                            true,
-                            name,
-                            used_mb,
-                            total_mb,
-                            util,
-                            temp,
-                            pwr_draw,
-                            pwr_limit,
-                            sm_clk,
+                            true, name, used_mb, total_mb, util, temp, pwr_draw, pwr_limit, sm_clk,
                             mem_clk,
                         );
                     }
@@ -187,6 +189,17 @@ impl HardwareMonitor {
             }
         }
 
-        (false, "No GPU Detected".to_string(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        (
+            false,
+            "No GPU Detected".to_string(),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        )
     }
 }

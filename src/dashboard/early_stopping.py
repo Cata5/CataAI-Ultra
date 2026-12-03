@@ -1,6 +1,6 @@
 """
 src/dashboard/early_stopping.py
-Early stopping and overfitting detection engine for RoCanon-48.5M.
+Early stopping and overfitting detection engine for General Causal LM 48.5M.
 """
 
 from __future__ import annotations

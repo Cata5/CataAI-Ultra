@@ -1,6 +1,6 @@
 """
 src/training/factory.py
-Dynamic factory for RoCanon-48.5M model architecture, optimizers, schedulers,
+Dynamic factory for General Causal LM 48.5M model architecture, optimizers, schedulers,
 and analytical parameter calculations for UI control.
 """
 
@@ -16,7 +16,7 @@ import torch
 import torch.nn as nn
 from torch.optim import Optimizer
 
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
+from ..model.architecture import ModelConfig, CausalLM
 from .optimizer import configure_optimizers
 from .scheduler import WSDScheduler
 
@@ -30,68 +30,65 @@ def calculate_analytical_parameters(
     d_ff: int = 1280,
     kernel_size: int = 4,
     tie_word_embeddings: bool = True,
+    use_local_conv: bool = True,
+    qk_norm: bool = True,
+    d_h: Optional[int] = None,
+    activation: str = "swiglu",
 ) -> Dict[str, Any]:
     """
-    Computes exact parameter counts and memory estimates according to
-    analytical formulas in doc.md Section D.
+    Computes exact parameter counts and memory estimates using shared
+    analytical formulas. All dimensions are general; MQA/GQA/MHA are
+    expressed solely through n_q/n_kv.
     """
-    d_h = d_model // n_q
+    d_h = int(d_h or (d_model // n_q))
     d_kv = n_kv * d_h
 
     # Embeddings
     emb_params = vocab_size * d_model
     lm_head_params = 0 if tie_word_embeddings else (vocab_size * d_model)
 
-    # Attention & Normalization per layer
-    q_params = d_model * d_model
+    # Attention and normalization, per layer
+    q_params = d_model * (n_q * d_h)
     kv_params = 2 * (d_model * d_kv)
-    o_params = d_model * d_model
-    qk_norm_params = 2 * d_h
+    o_params = (n_q * d_h) * d_model
+    qk_norm_params = (2 * d_h) if qk_norm else 0
     attn_norm_params = d_model
 
-    # SwiGLU FFN per layer
-    ffn_params = 3 * (d_model * d_ff)
+    # Feed-forward, per layer
+    gated = str(activation).lower() in ("swiglu", "geglu")
+    ffn_params = (3 if gated else 2) * (d_model * d_ff)
     ffn_norm_params = d_model
 
-    # Canon Convolutions per layer
-    canon_a_params = d_model * kernel_size
-    canon_b_params = (d_model + 2 * d_kv) * kernel_size
-    canon_c_params = d_model * kernel_size
-    canon_d_params = (2 * d_ff) * kernel_size
-    canon_params = canon_a_params + canon_b_params + canon_c_params + canon_d_params
+    # Optional residual causal depthwise convolutions, per layer
+    local_conv_params = 0
+    if use_local_conv:
+        local_conv_params = (
+            d_model * kernel_size
+            + (d_model + 2 * d_kv) * kernel_size
+            + d_model * kernel_size
+            + (2 * d_ff) * kernel_size
+        )
 
-    # Single block total
     params_per_block = (
-        q_params + kv_params + o_params + qk_norm_params + attn_norm_params +
-        ffn_params + ffn_norm_params + canon_params
+        q_params + kv_params + o_params + qk_norm_params + attn_norm_params
+        + ffn_params + ffn_norm_params + local_conv_params
     )
-
-    # Final norm
     final_norm_params = d_model
-
-    # Totals
     backbone_params = (n_layers * params_per_block) + final_norm_params
     total_params = emb_params + lm_head_params + backbone_params
 
-    # Muon (2D weights) vs AdamW (1D, Embeddings, Convolutions)
     muon_per_block = q_params + kv_params + o_params + ffn_params
     muon_total = n_layers * muon_per_block
-
     adamw_total = total_params - muon_total
 
-    # Static memory estimates (BF16 weights + FP32 master + FP32 grads + Muon/AdamW states)
-    # Weights BF16 (2B) + FP32 Master (4B) = 6B
-    # Gradients FP32 (4B)
-    # Muon state (4B) for 2D params, AdamW state (8B) for 1D/emb params
     static_bytes = (
-        (total_params * 6) +
-        (total_params * 4) +
-        (muon_total * 4) +
-        (adamw_total * 8)
+        (total_params * 6)
+        + (total_params * 4)
+        + (muon_total * 4)
+        + (adamw_total * 8)
     )
     static_mib = static_bytes / (1024 * 1024)
 
-    # Dynamic hardware ceiling calculation (85% of detected VRAM or 70% of system RAM)
     safe_vram_ceiling = 4.8
     try:
         from ..telemetry.hardware import HardwareMonitor
@@ -111,8 +108,8 @@ def calculate_analytical_parameters(
         "parameters_per_layer": params_per_block,
         "muon_parameters": muon_total,
         "adamw_parameters": adamw_total,
-        "muon_percentage": round((muon_total / total_params) * 100, 2),
-        "adamw_percentage": round((adamw_total / total_params) * 100, 2),
+        "muon_percentage": round((muon_total / max(1, total_params)) * 100, 2),
+        "adamw_percentage": round((adamw_total / max(1, total_params)) * 100, 2),
         "static_memory_mib": round(static_mib, 1),
         "static_memory_gb": round(static_mib / 1024, 2),
         "safe_vram_ceiling_gb": safe_vram_ceiling,
@@ -120,15 +117,15 @@ def calculate_analytical_parameters(
         "fits_rtx_3060": (static_mib / 1024) <= 4.8,
     }
 
-
 def create_model_from_dict(cfg: Dict[str, Any]) -> nn.Module:
-    """Instantiates a model from a dictionary config, supporting RoCanon and custom architectures."""
+    """Instantiates a model from a dictionary config, supporting General Causal LM and custom architectures."""
     family = cfg.get("architecture_family", "").lower()
-    if family and family not in ("rocanon_native",):
+    uses_custom_graph = bool(cfg.get("layers_config"))
+    if family in ("encoder_only", "encoder_decoder", "mlp", "cnn") or uses_custom_graph:
         from ..networks.factory import ModelFactory
         return ModelFactory.create(cfg)
 
-    model_cfg = RoCanonConfig(
+    model_cfg = ModelConfig(
         vocab_size=int(cfg.get("vocab_size", 12288)),
         d_model=int(cfg.get("d_model", 512)),
         n_layers=int(cfg.get("n_layers", 16)),
@@ -142,12 +139,12 @@ def create_model_from_dict(cfg: Dict[str, Any]) -> nn.Module:
         max_seq_len=int(cfg.get("max_seq_len", 2048)),
         initializer_range=float(cfg.get("initializer_range", 0.02)),
         tie_word_embeddings=bool(cfg.get("tie_word_embeddings", True)),
-        canon_enabled=bool(cfg.get("canon_enabled", cfg.get("has_conv1d", True))),
-        qk_norm=bool(cfg.get("qk_norm", True)),
-        residual_scale=bool(cfg.get("residual_scale", cfg.get("scale_residual_with_layers", True))),
-        architecture=str(cfg.get("architecture", "rocanon")),
+        use_local_conv=bool(cfg.get("use_local_conv", False)),
+        qk_norm=bool(cfg.get("qk_norm", False)),
+        residual_scale=bool(cfg.get("residual_scale", cfg.get("scale_residual_with_layers", False))),
+        architecture=str(cfg.get("architecture", "transformer")),
     )
-    return RoCanonForCausalLM(model_cfg)
+    return CausalLM(model_cfg)
 
 
 def create_optimizers_from_dict(

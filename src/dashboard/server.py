@@ -1,6 +1,6 @@
 """
 src/dashboard/server.py
-Real-time aiohttp web server hosting RoCanon-48.5M Studio & Experimentation Platform v2.
+Real-time aiohttp web server hosting General Causal LM 48.5M Studio & Experimentation Platform v2.
 Integrates SQLite persistence, decoupled worker process management, NVML hardware telemetry,
 dynamic VRAM protection, dataset management, scheduler visualizer, and evaluation lab.
 """
@@ -29,7 +29,7 @@ from ..db.database import StudioDatabase
 from ..eval.benchmarks import BenchmarkManager
 from ..eval.inference import InferenceEngine
 from ..infer.export import export_to_safetensors
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
+from ..model.architecture import ModelConfig, CausalLM
 from ..networks import (
     ALL_TEMPLATES,
     ArchitectureValidator,
@@ -239,7 +239,7 @@ async def handle_system_status(request: web.Request) -> web.Response:
     return web.json_response({
         "state": state_val,
         "run_id": WORKER_MGR.current_run_id,
-        "active_network": active_net or "rocanon_48m",
+        "active_network": active_net or "general_causal_48m",
         "latest_metrics": metrics,
         "alerts_count": len(WORKER_MGR.latest_alerts),
         "last_run": last_run,
@@ -537,7 +537,7 @@ async def handle_save_local_model(request: web.Request) -> web.Response:
     except Exception:
         data = {}
 
-    model_id = data.get("model_id") or "rocanon_48m"
+    model_id = data.get("model_id") or "general_causal_48m"
     custom_name = data.get("custom_name") or model_id
     save_mode = data.get("save_mode") or "best"
 
@@ -1381,7 +1381,7 @@ async def handle_delete_network(request: web.Request) -> web.Response:
     try:
         success = NETWORK_REGISTRY.delete_network(net_id)
         if not success:
-            return web.json_response({"error": f"Could not delete network '{net_id}'. RoCanon baseline is protected or network was not found."}, status=400)
+            return web.json_response({"error": f"Could not delete network '{net_id}'. General Causal LM baseline is protected or network was not found."}, status=400)
         return web.json_response({"success": True, "id": net_id})
     except ValueError as ve:
         return web.json_response({"error": str(ve)}, status=400)
@@ -1489,10 +1489,48 @@ async def handle_budget_recommend(request: web.Request) -> web.Response:
         data = await request.json()
     except Exception:
         data = {}
-    target = int(data.get("target_params", 15_000_000))
-    rec = BudgetAssistant.recommend(target)
-    return web.json_response(rec)
 
+    raw_target = data.get("target_params", data.get("target_parameters", 15_000_000))
+    try:
+        if isinstance(raw_target, str):
+            cleaned = raw_target.strip().lower().replace(",", "").replace("_", "").replace(" ", "")
+            multiplier = 1
+            if cleaned.endswith("b"):
+                multiplier, cleaned = 1_000_000_000, cleaned[:-1]
+            elif cleaned.endswith("m"):
+                multiplier, cleaned = 1_000_000, cleaned[:-1]
+            elif cleaned.endswith("k"):
+                multiplier, cleaned = 1_000, cleaned[:-1]
+            target = int(float(cleaned) * multiplier)
+        else:
+            target = int(raw_target)
+    except (TypeError, ValueError):
+        return web.json_response({"error": "target_params must be a positive parameter count (for example 48500000 or 48.5M)."}, status=400)
+    if target < 1_000:
+        return web.json_response({"error": "target_params must be at least 1,000."}, status=400)
+
+    architecture = data.get("architecture")
+    if not isinstance(architecture, dict):
+        architecture = data.get("config") if isinstance(data.get("config"), dict) else {}
+
+    attention_type = data.get("attention_type")
+    preferred_head_dim = data.get("preferred_head_dim")
+    max_layers = data.get("max_layers")
+    tie_word_embeddings = data.get("tie_word_embeddings")
+    try:
+        rec = BudgetAssistant.recommend(
+            target,
+            vocab_size=data.get("vocab_size"),
+            architecture=architecture,
+            attention_type=attention_type,
+            preferred_head_dim=preferred_head_dim,
+            max_layers=max_layers,
+            tie_word_embeddings=tie_word_embeddings,
+        )
+    except Exception as e:
+        logger.warning("Budget recommendation failed: %s", e)
+        return web.json_response({"error": str(e)}, status=400)
+    return web.json_response(rec)
 
 async def handle_custom_modules(request: web.Request) -> web.Response:
     CUSTOM_MODULE_REG.reload()
@@ -1511,7 +1549,7 @@ async def handle_get_state(request: web.Request) -> web.Response:
             "is_paused": WORKER_MGR.current_state == RunState.PAUSED,
             "current_step": WORKER_MGR.latest_metrics.get("step", 0),
             "total_tokens_processed": WORKER_MGR.latest_metrics.get("tokens", 0),
-            "current_stage": "RoCanon Studio v2",
+            "current_stage": "General Causal LM Studio v2",
             "active_device": "cuda" if HW_MONITOR.read_telemetry().cuda_available else "cpu",
         },
         "latest_metric": WORKER_MGR.latest_metrics,
@@ -1913,9 +1951,9 @@ async def handle_v1_chat_completions(request: web.Request) -> web.Response:
     max_tokens = int(data.get("max_tokens", 256))
 
     from ..tokenizer.chat_template import ChatTemplateRenderer
-    # SFT and the evaluation tab use the native RoCanon markers. Rendering
+    # SFT and the evaluation tab use the native General Causal LM markers. Rendering
     # ChatML here tokenizes <|im_start|> as plain characters and derails the model.
-    renderer = ChatTemplateRenderer("rocanon")
+    renderer = ChatTemplateRenderer("general_causal")
     formatted_prompt = renderer.render(messages, add_generation_prompt=True)
 
     request_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
@@ -1990,7 +2028,7 @@ async def handle_export_ollama(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "error": (
-                "Ollama cannot load a RoCanon checkpoint: the Canon depthwise convolutions "
+                "Ollama cannot load a General Causal LM checkpoint: the LocalConv depthwise convolutions "
                 "are not representable in stock llama.cpp. Use /export_gguf for a lossless "
                 "custom-architecture GGUF, or export safetensors for PyTorch inference."
             )
@@ -2368,5 +2406,5 @@ async def start_dashboard_server(host: str = "127.0.0.1", port: int = 8080) -> w
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
-    logger.info("RoCanon Studio v2 listening at http://%s:%d", host, port)
+    logger.info("General Causal LM Studio v2 listening at http://%s:%d", host, port)
     return runner

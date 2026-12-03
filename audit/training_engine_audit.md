@@ -119,7 +119,7 @@ best val loss/step, epoch and dataset stats.
 
 ## 8. Model architecture notes
 
-`RoCanonForCausalLM` is a decoder-only transformer with RMSNorm, RoPE, grouped-query attention
+`CausalLM` is a decoder-only transformer with RMSNorm, RoPE, grouped-query attention
 (`n_q` query heads, `n_kv` KV heads) and SwiGLU feed-forward blocks. `create_model_from_dict` also
 dispatches to `NetworkRegistry`/`ModelFactory` for user-designed architectures.
 

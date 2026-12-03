@@ -316,7 +316,7 @@ class GenericTransformerBlock(nn.Module):
     - RMSNorm / LayerNorm
     - GQA / MHA / MQA Attention
     - SwiGLU / Standard MLP
-    - Optional depthwise causal convolution (Canon-style)
+    - Optional depthwise causal convolution (LocalConv-style)
     - Residual scaling (e.g. 1 / sqrt(2L))
     """
 
@@ -333,7 +333,7 @@ class GenericTransformerBlock(nn.Module):
         dropout: float = 0.0,
         pre_norm: bool = True,
         residual_scale: float = 1.0,
-        has_conv1d: bool = False,
+        use_local_conv: bool = False,
         conv_kernel_size: int = 4,
         qk_norm: bool = False,
         use_rope: bool = False,
@@ -342,7 +342,7 @@ class GenericTransformerBlock(nn.Module):
         super().__init__()
         self.pre_norm = pre_norm
         self.residual_scale = residual_scale
-        self.has_conv1d = has_conv1d
+        self.use_local_conv = use_local_conv
 
         self.norm1 = get_norm_layer(norm_type, d_model)
         self.norm2 = get_norm_layer(norm_type, d_model)
@@ -361,7 +361,7 @@ class GenericTransformerBlock(nn.Module):
         )
 
         # Optional Convolutions
-        if has_conv1d:
+        if use_local_conv:
             self.conv = CausalDepthwiseConv1d(d_model, kernel_size=conv_kernel_size)
 
         # FFN
@@ -377,7 +377,7 @@ class GenericTransformerBlock(nn.Module):
         if self.pre_norm:
             # Pre-Norm attention
             h = self.norm1(x)
-            if self.has_conv1d:
+            if self.use_local_conv:
                 h = h + self.conv(h)
             x = x + (self.attention(h, mask=mask) * self.residual_scale)
 
@@ -386,7 +386,7 @@ class GenericTransformerBlock(nn.Module):
         else:
             # Post-Norm
             attn_in = x
-            if self.has_conv1d:
+            if self.use_local_conv:
                 attn_in = attn_in + self.conv(attn_in)
             x = self.norm1(x + (self.attention(attn_in, mask=mask) * self.residual_scale))
             x = self.norm2(x + (self.ffn(x) * self.residual_scale))

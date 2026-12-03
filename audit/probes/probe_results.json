@@ -1,6 +1,6 @@
 [
   {
-    "probe": "P1 RoCanon parameter count",
+    "probe": "P1 General Causal LM parameter count",
     "status": "PASS",
     "detail": "sum(numel)=48,531,968 unique=48,531,968 (claimed 48,531,968)",
     "evidence": ""
@@ -15,7 +15,7 @@
     "probe": "P2 registry templates instantiate/forward",
     "status": "INFO",
     "detail": "see evidence",
-    "evidence": "conv1d_network_4m                fam=cnn            actual=   3,599,234 calc=   3,599,234 match=True FORWARD FAILED: RuntimeError: running_mean should contain 16 elements not 384\ndeep_mlp_5m                      fam=mlp            actual=   6,444,554 calc=   6,444,554 match=True forward OK [2, 10]\nhybrid_cnn_transformer_20m       fam=hybrid         actual=  22,443,824 calc=  22,443,824 match=True forward OK [2, 16, 12288]\nbert_encoder_25m                 fam=encoder_only   actual=  25,824,514 calc=  25,824,514 match=True forward OK [2, 2]\nmini_gpt_15m                     fam=decoder_only   actual=  16,921,344 calc=  16,921,344 match=True forward OK [2, 16, 12288]\nrocanon_48m                      fam=decoder_only   actual=  48,531,968 calc=  48,531,968 match=True forward OK [2, 16, 12288]"
+    "evidence": "conv1d_network_4m                fam=cnn            actual=   3,599,234 calc=   3,599,234 match=True FORWARD FAILED: RuntimeError: running_mean should contain 16 elements not 384\ndeep_mlp_5m                      fam=mlp            actual=   6,444,554 calc=   6,444,554 match=True forward OK [2, 10]\nhybrid_cnn_transformer_20m       fam=hybrid         actual=  22,443,824 calc=  22,443,824 match=True forward OK [2, 16, 12288]\nbert_encoder_25m                 fam=encoder_only   actual=  25,824,514 calc=  25,824,514 match=True forward OK [2, 2]\nmini_gpt_15m                     fam=decoder_only   actual=  16,921,344 calc=  16,921,344 match=True forward OK [2, 16, 12288]\ngeneral_causal_48m                      fam=decoder_only   actual=  48,531,968 calc=  48,531,968 match=True forward OK [2, 16, 12288]"
   },
   {
     "probe": "P3 three custom architectures",
@@ -33,7 +33,7 @@
     "probe": "P5 training-engine model compatibility",
     "status": "INFO",
     "detail": "worker always feeds int64 tokens + shifted causal-CE",
-    "evidence": "rocanon_48m: TOKEN-FEED OK, LM-LOSS OK (loss=9.525)\nmini_gpt_15m: TOKEN-FEED OK, LM-LOSS OK (loss=238.731)\nbert_encoder_25m: forward OK but LM/LOSS FAILED -> ValueError: Expected input batch_size (1) to match target batch_size (30).\ndeep_mlp_5m: TOKEN-FEED FORWARD FAILED -> RuntimeError: mat1 and mat2 must have the same dtype, but got Long and Float\nconv1d_network_4m: TOKEN-FEED FORWARD FAILED -> RuntimeError: mat1 and mat2 must have the same dtype, but got Long and Float\nhybrid_cnn_transformer_20m: TOKEN-FEED OK, LM-LOSS OK (loss=317.774)"
+    "evidence": "general_causal_48m: TOKEN-FEED OK, LM-LOSS OK (loss=9.525)\nmini_gpt_15m: TOKEN-FEED OK, LM-LOSS OK (loss=238.731)\nbert_encoder_25m: forward OK but LM/LOSS FAILED -> ValueError: Expected input batch_size (1) to match target batch_size (30).\ndeep_mlp_5m: TOKEN-FEED FORWARD FAILED -> RuntimeError: mat1 and mat2 must have the same dtype, but got Long and Float\nconv1d_network_4m: TOKEN-FEED FORWARD FAILED -> RuntimeError: mat1 and mat2 must have the same dtype, but got Long and Float\nhybrid_cnn_transformer_20m: TOKEN-FEED OK, LM-LOSS OK (loss=317.774)"
   },
   {
     "probe": "P6a checkpoint full-restore (optimizer+scheduler)",
@@ -98,7 +98,7 @@
   {
     "probe": "P11 ParameterCalculator cost",
     "status": "INFO",
-    "detail": "24.25M-style calculator instantiates the real model each call: 868 ms then 912 ms for rocanon_48m",
+    "detail": "24.25M-style calculator instantiates the real model each call: 868 ms then 912 ms for general_causal_48m",
     "evidence": ""
   }
 ]

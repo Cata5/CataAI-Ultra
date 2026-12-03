@@ -14,12 +14,12 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from src.tokenizer.tokenizer import RoCanonTokenizer
+from src.tokenizer.tokenizer import ModelTokenizer
 SOURCE_PRETRAIN = Path(r"d:\proiecte\LLM from Scratch\data\phase1_pretrain_tech_history_v2.txt")
 SOURCE_CHAT = Path(r"d:\proiecte\LLM from Scratch\data\phase2_chat_ro.txt")
 SOURCE_ALPACA = Path(r"d:\proiecte\LLM from Scratch\data\alpaca_ro.txt")
 
-def build_10m_pretrain(tokenizer: RoCanonTokenizer, target_tokens: int = 10_000_000):
+def build_10m_pretrain(tokenizer: ModelTokenizer, target_tokens: int = 10_000_000):
     print(f"\n--- [1/2] Building 10M Pretrain Dataset from {SOURCE_PRETRAIN.name} ---")
     if not SOURCE_PRETRAIN.exists():
         raise FileNotFoundError(f"Missing {SOURCE_PRETRAIN}")
@@ -87,7 +87,7 @@ def parse_chatml_file(file_path: Path):
     return turns
 
 
-def build_1m_chat_and_instruction(tokenizer: RoCanonTokenizer, target_tokens: int = 1_000_000):
+def build_1m_chat_and_instruction(tokenizer: ModelTokenizer, target_tokens: int = 1_000_000):
     print(f"\n--- [2/2] Building 1M Chat & Instruction Dataset ---")
     chat_turns = parse_chatml_file(SOURCE_CHAT) if SOURCE_CHAT.exists() else []
     alpaca_turns = parse_chatml_file(SOURCE_ALPACA) if SOURCE_ALPACA.exists() else []
@@ -206,7 +206,7 @@ def build_1m_chat_and_instruction(tokenizer: RoCanonTokenizer, target_tokens: in
 
 
 def main():
-    tokenizer = RoCanonTokenizer()
+    tokenizer = ModelTokenizer()
     build_10m_pretrain(tokenizer, target_tokens=10_000_000)
     build_1m_chat_and_instruction(tokenizer, target_tokens=1_000_000)
     print("\n[SUCCESS] Datasets generated cleanly in project root!")

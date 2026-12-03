@@ -15,7 +15,7 @@ const packageResult = {
 };
 
 function openModal() {
-  return render(<SaveModelModal isOpen onClose={vi.fn()} defaultModelId="rocanon_48m" />);
+  return render(<SaveModelModal isOpen onClose={vi.fn()} defaultModelId="general_causal_48m" />);
 }
 
 afterEach(() => {
@@ -40,8 +40,8 @@ describe("SaveModelModal", () => {
 
     await waitFor(() => {
       expect(save).toHaveBeenCalledWith({
-        model_id: "rocanon_48m",
-        custom_name: "rocanon_48m",
+        model_id: "general_causal_48m",
+        custom_name: "general_causal_48m",
         save_mode: "best",
       });
     });

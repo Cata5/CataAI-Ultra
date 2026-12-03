@@ -1,7 +1,7 @@
 """
 src/dashboard/state.py
 Thread-safe training state manager, configuration repository, and event broadcaster
-for the RoCanon-48.5M full control cockpit.
+for the General Causal LM 48.5M full control cockpit.
 """
 
 from __future__ import annotations

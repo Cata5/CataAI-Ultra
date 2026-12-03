@@ -156,7 +156,7 @@ fn migrate_legacy_database(target: &Path) {
     let root = worker::project_root();
     let mut candidates = vec![
         root.join("studio.db"),
-        root.join("data").join("rocanon_studio.db"),
+        root.join("data").join("neuralfoundry.db"),
     ];
     if let Some(legacy_root) = platform_data_root() {
         candidates.insert(0, legacy_root.join("studio.db"));

@@ -8,7 +8,7 @@ describes what protects that data, where it lives, and how to recover.
 | Path | Contents |
 | --- | --- |
 | `<data>/studio.db` | Desktop runs, metrics, alerts, settings, checkpoints, datasets, workspaces |
-| `data/rocanon_studio.db` | Database used by the browser/server workflow (kept separate by design) |
+| `data/neuralfoundry.db` | Database used by the browser/server workflow (kept separate by design) |
 | `.secrets.key` next to the database | Encrypted data key for notification secrets; never commit or share it |
 | `<install>/checkpoints/` | Model checkpoints; Settings can point this at another drive |
 | `<data>/workspaces/`, `<data>/data/uploads/` | Workspace files and uploaded datasets |
@@ -56,7 +56,7 @@ the recovery point.
 
 1. Close the app and make sure no worker is running.
 2. Copy the chosen `backups/<database>-*.db` over the live database (`studio.db`
-   on desktop, `data/rocanon_studio.db` for the server).
+   on desktop, `data/neuralfoundry.db` for the server).
 3. Delete `studio.db-wal` and `studio.db-shm` if present.
 4. Start the app and check the run list.
 

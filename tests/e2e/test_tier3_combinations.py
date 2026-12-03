@@ -1,15 +1,15 @@
 """
 tests/e2e/test_tier3_combinations.py
-Tier 3: Pairwise Cross-Feature Combinations and Subsystem Invariants for RoCanon-48.5M.
+Tier 3: Pairwise Cross-Feature Combinations and Subsystem Invariants for General Causal LM 48.5M.
 
 Covers:
 1. Tokenizer + Data Packing: Raw multilingual text -> encode -> sequence packing -> cu_seqlens.
-2. Tokenizer + Model Forward: Tokenize text -> feed into RoCanonForCausalLM -> logits & tied embedding check.
+2. Tokenizer + Model Forward: Tokenize text -> feed into CausalLM -> logits & tied embedding check.
 3. Packed Sequences + cu_seqlens Attention Isolation: Zero cross-document attention leakage under block-diagonal mask.
 4. Model Architecture + Hybrid Optimizer Partition: Exact 48,531,968 parameter partition between Muon & AdamW.
-5. Canon Conv1d Zero-Init & Residual Identity: Canon-A/B/C/D bitwise identity pass-through at step 0.
+5. LocalConv Conv1d Zero-Init & Residual Identity: AttnConv/B/C/D bitwise identity pass-through at step 0.
 6. QK-Norm + RoPE Interaction: RMS normalization followed by norm-preserving orthogonal rotary transformation.
-7. SwiGLU + Canon-D Interaction: Post-gate/up causal convolution integration and gradient flow.
+7. SwiGLU + GateConv Interaction: Post-gate/up causal convolution integration and gradient flow.
 8. Chunked Loss + Token-Mean Normalization: Masked token invariance and parity with CrossEntropyLoss.
 Total: 8 tests.
 """
@@ -29,19 +29,19 @@ import torch.nn.functional as F
 
 from src.model.architecture import (
     RMSNorm,
-    RoCanonAttention,
-    RoCanonBlock,
-    RoCanonConfig,
-    RoCanonForCausalLM,
-    RoCanonMLP,
+    CausalSelfAttention,
+    TransformerBlock,
+    ModelConfig,
+    CausalLM,
+    SwiGLUFeedForward,
     RotaryEmbedding,
     apply_rope,
 )
-from src.model.canon import CausalDepthwiseConv1d
+from src.model.local_conv import CausalDepthwiseConv1d
 from src.tokenizer.tokenizer import (
     DEFAULT_VOCAB_SIZE,
     SPECIAL_TOKENS,
-    RoCanonTokenizer,
+    ModelTokenizer,
 )
 from tests.e2e.conftest import (
     BatchSizeScheduler,
@@ -56,16 +56,16 @@ from tests.e2e.conftest import (
 
 
 class TestTier3Combinations:
-    """Pairwise cross-feature combinatorial test suite for RoCanon-48.5M."""
+    """Pairwise cross-feature combinatorial test suite for General Causal LM 48.5M."""
 
-    def test_tier3_tokenizer_and_data_packing(self, dummy_tokenizer: RoCanonTokenizer, tmp_path: Path):
+    def test_tier3_tokenizer_and_data_packing(self, dummy_tokenizer: ModelTokenizer, tmp_path: Path):
         """Verifies end-to-end flow from raw diverse texts to uint16 packed binary shard and int32 cu_seqlens."""
         docs = [
             "Ştefan cel Mare şi Sfânt a domnit 47 de ani în Ţara Românească şi Moldova.",
             "Transformer architectures rely on grouped query attention for KV cache efficiency.",
             "Calculul numeric este 12 + 34 = 46 şi 100 * 2 = 200.",
             "    def calculate(x, y):\n        return x + y",
-            "<|user|>Cum funcționează RoCanon-48.5M?<|end_turn|>",
+            "<|user|>Cum funcționează General Causal LM 48.5M?<|end_turn|>",
         ]
         out_bin = str(tmp_path / "combined_pack.bin")
         out_idx = str(tmp_path / "combined_pack.idx")
@@ -94,7 +94,7 @@ class TestTier3Combinations:
         assert len(decoded_text) > 0
 
     def test_tier3_tokenizer_and_model_forward(
-        self, dummy_tokenizer: RoCanonTokenizer, mini_model: RoCanonForCausalLM, device: torch.device
+        self, dummy_tokenizer: ModelTokenizer, mini_model: CausalLM, device: torch.device
     ):
         """Verifies text tokenization fed directly into model forward pass generates finite logits with tied head."""
         prompt = "Ştefan cel Mare şi Sfânt a domnit 47 de ani şi a apărat ţara."
@@ -111,7 +111,7 @@ class TestTier3Combinations:
         assert mini_model.lm_head.weight.data_ptr() == mini_model.embed_tokens.weight.data_ptr()
 
     def test_tier3_packed_sequences_and_cu_seqlens_attention_isolation(
-        self, mini_model: RoCanonForCausalLM, device: torch.device
+        self, mini_model: CausalLM, device: torch.device
     ):
         """
         Verifies block-diagonal attention mask constructed from cu_seqlens prevents attention leakage across documents:
@@ -145,29 +145,29 @@ class TestTier3Combinations:
             f"Attention leakage detected across document boundaries! Max diff on Doc B: {max_diff}"
         )
 
-    def test_tier3_model_architecture_and_hybrid_optimizer_partition(self, full_rocanon_config: RoCanonConfig):
+    def test_tier3_model_architecture_and_hybrid_optimizer_partition(self, full_general_causal_config: ModelConfig):
         """
         Verifies exact 48,531,968 parameter partition:
         - Muon: exactly 112 2D hidden linear matrices (41,943,040 params, WD=0.01)
-        - AdamW: tied embeddings (6,291,456 params, WD=0.01), 1D norms (18,944 params, WD=0.0), Canon 3D (278,528 params, WD=0.0)
+        - AdamW: tied embeddings (6,291,456 params, WD=0.01), 1D norms (18,944 params, WD=0.0), LocalConv 3D (278,528 params, WD=0.0)
         - Total: strictly 48,531,968 params.
         """
-        L = full_rocanon_config.n_layers
-        d = full_rocanon_config.d_model
-        d_h = full_rocanon_config.d_h
-        d_kv = full_rocanon_config.n_kv * d_h
-        d_ff = full_rocanon_config.d_ff
-        V = full_rocanon_config.vocab_size
-        k = full_rocanon_config.kernel_size
+        L = full_general_causal_config.n_layers
+        d = full_general_causal_config.d_model
+        d_h = full_general_causal_config.d_h
+        d_kv = full_general_causal_config.n_kv * d_h
+        d_ff = full_general_causal_config.d_ff
+        V = full_general_causal_config.vocab_size
+        k = full_general_causal_config.kernel_size
 
         # 7 hidden linear matrices per layer * 16 layers = 112 matrices
         num_muon_matrices = L * 7
         assert num_muon_matrices == 112
 
-        w_q = d * (full_rocanon_config.n_q * d_h)
+        w_q = d * (full_general_causal_config.n_q * d_h)
         w_k = d * d_kv
         w_v = d * d_kv
-        w_o = (full_rocanon_config.n_q * d_h) * d
+        w_o = (full_general_causal_config.n_q * d_h) * d
         w_gate = d * d_ff
         w_up = d * d_ff
         w_down = d_ff * d
@@ -182,21 +182,21 @@ class TestTier3Combinations:
         assert adamw_params == 6588928
         assert muon_params + adamw_params == 48531968
 
-    def test_tier3_canon_conv1d_zero_init_and_residual_identity(self, device: torch.device):
-        """Verifies all four Canon layer types (A, B, C, D) are zero-initialized and provide exact bitwise identity."""
+    def test_tier3_ffn_convonv1d_zero_init_and_residual_identity(self, device: torch.device):
+        """Verifies all four local convolution layer types (A, B, C, D) are zero-initialized and provide exact bitwise identity."""
         channels = [512, 768, 512, 2560]
         k = 4
 
         for c in channels:
-            canon = CausalDepthwiseConv1d(channels=c, kernel_size=k).to(device)
+            local_conv = CausalDepthwiseConv1d(channels=c, kernel_size=k).to(device)
 
             # Check zero-initialization
-            assert torch.all(canon.conv.weight == 0.0), f"Canon layer (C={c}) not zero-initialized"
+            assert torch.all(local_conv.conv.weight == 0.0), f"local convolution layer (C={c}) not zero-initialized"
 
             # Check identity pass-through
             x = torch.randn(2, 16, c, device=device)
-            out = canon(x)
-            assert torch.equal(out, x), f"Canon layer (C={c}) failed identity pass-through at init"
+            out = local_conv(x)
+            assert torch.equal(out, x), f"local convolution layer (C={c}) failed identity pass-through at init"
 
     def test_tier3_qk_norm_and_rope_interaction(self, device: torch.device):
         """Verifies QK-Norm normalizes head dimension to RMS 1.0, and RoPE preserves vector L2 norm (orthogonal rotation)."""
@@ -221,24 +221,24 @@ class TestTier3Combinations:
         norm_after = torch.norm(q_rotated, dim=-1)
         assert torch.allclose(norm_before, norm_after, atol=1e-5), "RoPE rotation did not preserve L2 vector norm!"
 
-    def test_tier3_swiglu_and_canon_d_interaction(
-        self, mini_model: RoCanonForCausalLM, minimal_rocanon_config: RoCanonConfig, device: torch.device
+    def test_tier3_swiglu_and_gate_conv_interaction(
+        self, mini_model: CausalLM, minimal_general_causal_config: ModelConfig, device: torch.device
     ):
-        """Verifies Canon-D operates on concatenated gate+up representations, feeds SwiGLU activation, and propagates gradients."""
+        """Verifies GateConv operates on concatenated gate+up representations, feeds SwiGLU activation, and propagates gradients."""
         layer = mini_model.layers[0]
         mlp = layer.mlp
-        d_model = minimal_rocanon_config.d_model
-        d_ff = minimal_rocanon_config.d_ff
+        d_model = minimal_general_causal_config.d_model
+        d_ff = minimal_general_causal_config.d_ff
 
         x = torch.randn(2, 16, d_model, device=device, requires_grad=True)
 
-        # Project gate and up, concatenate for Canon-D
+        # Project gate and up, concatenate for GateConv
         gate = mlp.gate_proj(x)
         up = mlp.up_proj(x)
         assert gate.shape == (2, 16, d_ff)
         assert up.shape == (2, 16, d_ff)
 
-        gu = mlp.canon_d(torch.cat([gate, up], dim=-1))
+        gu = mlp.gate_conv(torch.cat([gate, up], dim=-1))
         assert gu.shape == (2, 16, 2 * d_ff)
 
         g, u = torch.split(gu, [d_ff, d_ff], dim=-1)
@@ -249,11 +249,11 @@ class TestTier3Combinations:
         loss = out.sum()
         loss.backward()
 
-        assert mlp.canon_d.conv.weight.grad is not None
+        assert mlp.gate_conv.conv.weight.grad is not None
         assert mlp.gate_proj.weight.grad is not None
         assert mlp.up_proj.weight.grad is not None
         assert mlp.down_proj.weight.grad is not None
-        assert torch.isfinite(mlp.canon_d.conv.weight.grad).all()
+        assert torch.isfinite(mlp.gate_conv.conv.weight.grad).all()
 
     def test_tier3_loss_computation_and_token_mean_normalization(self, device: torch.device):
         """Verifies chunked cross-entropy parity with CrossEntropyLoss and invariance to masked (-100) positions."""

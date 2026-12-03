@@ -1,4 +1,4 @@
-"""Worker package for decoupled RoCanon-48.5M training."""
+"""Worker package for decoupled General Causal LM 48.5M training."""
 
 from .protocol import CommandType, EventType, RunState, WorkerCommand, WorkerEvent
 from .state_machine import InvalidStateTransitionError, RunStateMachine

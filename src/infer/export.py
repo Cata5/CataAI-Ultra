@@ -1,6 +1,6 @@
 """
 src/infer/export.py
-Exports RoCanon-48.5M weights to safetensors format and Hugging Face layout.
+Exports General Causal LM 48.5M weights to safetensors format and Hugging Face layout.
 """
 
 from __future__ import annotations
@@ -14,11 +14,11 @@ from typing import Optional
 import torch
 from safetensors.torch import save_file
 
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
+from ..model.architecture import ModelConfig, CausalLM
 
 
 def export_to_safetensors(
-    model: RoCanonForCausalLM,
+    model: CausalLM,
     output_dir: str | Path,
     tokenizer_path: Optional[str | Path] = None,
 ) -> Path:
@@ -26,7 +26,7 @@ def export_to_safetensors(
     Exports model weights to safetensors format along with config.json and tokenizer files.
 
     Args:
-        model: Trained RoCanonForCausalLM model instance.
+        model: Trained CausalLM model instance.
         output_dir: Destination directory.
         tokenizer_path: Optional path to tokenizer files to copy over.
 
@@ -38,8 +38,8 @@ def export_to_safetensors(
 
     # 1. Save config
     config_dict = {
-        "architectures": ["RoCanonForCausalLM"],
-        "model_type": "rocanon",
+        "architectures": ["CausalLM"],
+        "model_type": "general_causal",
         "vocab_size": model.config.vocab_size,
         "d_model": model.config.d_model,
         "n_layers": model.config.n_layers,
@@ -52,10 +52,10 @@ def export_to_safetensors(
         "rope_theta": model.config.rope_theta,
         "max_seq_len": model.config.max_seq_len,
         "tie_word_embeddings": model.config.tie_word_embeddings,
-        "canon_enabled": getattr(model.config, "canon_enabled", True),
+        "use_local_conv": getattr(model.config, "use_local_conv", True),
         "qk_norm": getattr(model.config, "qk_norm", True),
         "residual_scale": getattr(model.config, "residual_scale", True),
-        "architecture": getattr(model.config, "architecture", "rocanon"),
+        "architecture": getattr(model.config, "architecture", "general_causal"),
         "torch_dtype": "bfloat16",
     }
     with open(out_path / "config.json", "w", encoding="utf-8") as f:

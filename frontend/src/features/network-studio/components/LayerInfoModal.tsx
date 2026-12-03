@@ -10,7 +10,7 @@ export interface LayerDocumentation {
   description: string;
   parameterFormula: string;
   memoryAndVram: string;
-  rocanonContext: string;
+  general_causalContext: string;
   bestPractices: string;
 }
 
@@ -22,7 +22,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Maps discrete vocabulary token IDs into a continuous d-dimensional latent representation vector space.",
     parameterFormula: "Params = V \\times d",
     memoryAndVram: "Weights: ~12.58 MB in BF16. Tied embedding shares overhead with 0 additional parameters.",
-    rocanonContext: "Uses tied word embeddings where input embedding is reused as output projection head.",
+    general_causalContext: "Uses tied word embeddings where input embedding is reused as output projection head.",
     bestPractices: "Scale initial weights by 1/sqrt(d_model). Use tied embeddings for sub-100M models.",
   },
   PositionalEncoding: {
@@ -32,7 +32,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Encodes spatial token sequence order applied directly to Query and Key tensors.",
     parameterFormula: "0 learnable parameters (uses fixed frequency buffers).",
     memoryAndVram: "Precomputed cos/sin cache occupies negligible VRAM (< 1 MB).",
-    rocanonContext: "Implements RoPE with base frequency 10,000 for sequence extrapolation.",
+    general_causalContext: "Implements RoPE with base frequency 10,000 for sequence extrapolation.",
     bestPractices: "Apply RoPE only to Query and Key projections before attention dot products.",
   },
   GQAAttention: {
@@ -42,7 +42,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Groups multiple query attention heads to share a smaller number of Key/Value heads.",
     parameterFormula: "W_q (d \\times d) + W_k (d \\times (n_{kv} \\cdot d_h)) + W_v (d \\times (n_{kv} \\cdot d_h)) + W_o (d \\times d)",
     memoryAndVram: "Significantly reduces KV cache memory footprint compared to full multi-head attention.",
-    rocanonContext: "Uses 8 Q-heads and 2 KV-heads for rapid generation throughput.",
+    general_causalContext: "Uses 8 Q-heads and 2 KV-heads for rapid generation throughput.",
     bestPractices: "For consumer accelerators, GQA 8:2 or 8:4 provides optimal throughput-to-VRAM balance.",
   },
   MultiheadAttention: {
@@ -52,7 +52,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Full multi-head scaled dot product where every attention head maintains an independent Key and Value projection.",
     parameterFormula: "4 \\times d^2 \\text{ params/layer}",
     memoryAndVram: "Higher KV-cache consumption during generation.",
-    rocanonContext: "Standard reference baseline attention mechanism.",
+    general_causalContext: "Standard reference baseline attention mechanism.",
     bestPractices: "Ensure d_model is evenly divisible by n_heads. Apply casual masking for autoregressive models.",
   },
   MQAAttention: {
@@ -62,7 +62,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Extreme variant of GQA where all query heads share a single Key and Value head.",
     parameterFormula: "W_q (d \\times d) + W_k (d \\times d_h) + W_v (d \\times d_h) + W_o (d \\times d)",
     memoryAndVram: "Extremely lightweight KV cache, optimal for mobile or edge deployment.",
-    rocanonContext: "Available in Network Studio for ultra-compact models.",
+    general_causalContext: "Available in Network Studio for ultra-compact models.",
     bestPractices: "May cause minor degradation in complex syntax reasoning compared to GQA 8:2.",
   },
   SwiGLU: {
@@ -72,7 +72,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Gated linear unit with Swish/SiLU activation offering superior gradient flow.",
     parameterFormula: "3 \\times d \\times d_{ff} \\text{ params/layer}",
     memoryAndVram: "Allocates 8/3 d_model hidden dimension for optimal FLOPS-to-parameter ratio.",
-    rocanonContext: "Core MLP component for expressive feature representation.",
+    general_causalContext: "Core MLP component for expressive feature representation.",
     bestPractices: "Set d_ff to multiple of 64 or 256 for tensor core alignment.",
   },
   RMSNorm: {
@@ -82,7 +82,7 @@ export const LAYER_DOCS: Record<string, LayerDocumentation> = {
     description: "Computationally efficient alternative to LayerNorm that scales input without calculating mean offset.",
     parameterFormula: "d \\text{ learnable gain parameters per layer}",
     memoryAndVram: "Minimal VRAM footprint, eliminates one reduction pass compared to LayerNorm.",
-    rocanonContext: "Used for pre-attention and pre-FFN normalization layers.",
+    general_causalContext: "Used for pre-attention and pre-FFN normalization layers.",
     bestPractices: "Use epsilon = 1e-5 or 1e-6 to maintain numerical stability in BF16.",
   },
 };
@@ -107,7 +107,7 @@ export const LayerInfoModal: React.FC<LayerInfoModalProps> = ({
     description: "Standard architectural component for deep neural network topologies.",
     parameterFormula: "Configured dynamically based on input and output tensor shapes.",
     memoryAndVram: "VRAM footprint depends on active precision and batch sequence dimension.",
-    rocanonContext: "Supported in custom model architectures.",
+    general_causalContext: "Supported in custom model architectures.",
     bestPractices: "Maintain consistent hidden dimension throughout residual blocks.",
   };
 
@@ -172,7 +172,7 @@ export const LayerInfoModal: React.FC<LayerInfoModalProps> = ({
             <span className="text-[10px] text-[#737373] uppercase block mb-1">
               Architecture Context
             </span>
-            <p className="text-[#A3A3A3] text-xs leading-relaxed">{doc.rocanonContext}</p>
+            <p className="text-[#A3A3A3] text-xs leading-relaxed">{doc.general_causalContext}</p>
           </div>
 
           {/* Best Practices */}

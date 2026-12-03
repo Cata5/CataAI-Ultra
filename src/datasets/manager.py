@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..db.database import StudioDatabase
-from ..tokenizer.tokenizer import RoCanonTokenizer
+from ..tokenizer.tokenizer import ModelTokenizer
 from ..utils.paths import cache_dir, datasets_dir, project_root, uploads_dir, workspaces_dir
 from .analyzer import DatasetAnalyzer
 from .validator import DatasetValidator
@@ -33,12 +33,12 @@ class DatasetManager:
         self,
         upload_dir: Path | str = DEFAULT_UPLOAD_DIR,
         db: Optional[StudioDatabase] = None,
-        tokenizer: Optional[RoCanonTokenizer] = None,
+        tokenizer: Optional[ModelTokenizer] = None,
     ) -> None:
         self.upload_dir = Path(upload_dir)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.db = db or StudioDatabase()
-        self.tokenizer = tokenizer or RoCanonTokenizer()
+        self.tokenizer = tokenizer or ModelTokenizer()
         self.validator = DatasetValidator()
         self.analyzer = DatasetAnalyzer(tokenizer=self.tokenizer)
         self.deleted_dataset_ids: set[str] = set()
@@ -247,7 +247,7 @@ class DatasetManager:
             if legacy_path.is_file():
                 presets.append({
                     "id": "tech_wiki_ro",
-                    "name": "RoCanon Pretrain Corpus (tech_wiki_ro)",
+                    "name": "General Causal LM Pretrain Corpus (tech_wiki_ro)",
                     "source": "preset",
                     "status": "ready",
                     "size_mb": round(legacy_path.stat().st_size / (1024 * 1024), 2),

@@ -3,7 +3,7 @@
 import torch
 
 from src.eval.inference import InferenceEngine
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 
 
 class _DummyTokenizer:
@@ -14,8 +14,8 @@ class _DummyTokenizer:
         return f"t{token_id}"
 
 
-def _tiny_model() -> RoCanonForCausalLM:
-    cfg = RoCanonConfig()
+def _tiny_model() -> CausalLM:
+    cfg = ModelConfig()
     cfg.vocab_size = 64
     cfg.d_model = 32
     cfg.n_layers = 2
@@ -25,7 +25,7 @@ def _tiny_model() -> RoCanonForCausalLM:
     cfg.d_ff = 64
     cfg.max_seq_len = 64
     cfg.kernel_size = 4
-    return RoCanonForCausalLM(cfg)
+    return CausalLM(cfg)
 
 
 def test_attention_map_has_causal_shape() -> None:

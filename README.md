@@ -241,14 +241,14 @@ secrets are absent; the Tauri updater signature is mandatory.
   F32 because llama.cpp applies them to F32 activations. Other tensors fall
   back to F16. The manifest reports the exact tensor-type counts.
 - `arch=llama` writes the standard Llama tensor layout and metadata. It refuses
-  Canon depthwise convolutions and tokenizer/embedding-vocabulary mismatches
-  instead of producing a file that will not load. `arch=rocanon` keeps the
-  Canon tensors in a lossless custom layout.
+  LocalConv depthwise convolutions and tokenizer/embedding-vocabulary mismatches
+  instead of producing a file that will not load. `arch=general_causal` keeps the
+  LocalConv tensors in a lossless custom layout.
 
 > **Verified runtime:** llama.cpp build `b12723` (CPU, Windows x64) loaded and
 > generated from test exports in Q8_0, F16 and F32. The repeatable smoke test is
 > `scripts/verify_gguf_runtime.ps1 -LlamaCli <path> -Gguf <file>`. Ollama is
-> still unverified because it is not installed here. A RoCanon GGUF is a
+> still unverified because it is not installed here. A General Causal LM GGUF is a
 > lossless custom container, not a llama.cpp-executable model, and Q4_K_M is
 > rejected rather than silently downgraded.
 >
@@ -331,7 +331,7 @@ llm-maker/
 │   ├── datasets/              # Binary memmap tokenization & streaming loaders
 │   ├── db/                    # SQLite WAL persistence for metrics & runs
 │   ├── eval/                  # Real-time inference engine & benchmark lab
-│   ├── model/                 # Baseline RoCanon architectures & layers
+│   ├── model/                 # Baseline General Causal LM architectures & layers
 │   ├── networks/              # Visual Builder factory & MemoryEstimator
 │   ├── optimizers/            # Hybrid Muon + AdamW implementations
 │   ├── telemetry/             # NVML hardware monitoring & compute topology

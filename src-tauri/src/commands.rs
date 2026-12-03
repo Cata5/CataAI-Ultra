@@ -297,7 +297,8 @@ pub async fn list_datasets(
                     let path = entry.path();
                     if path.is_file() {
                         if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-                            if matches!(ext, "txt" | "json" | "jsonl" | "parquet" | "arrow" | "csv") {
+                            if matches!(ext, "txt" | "json" | "jsonl" | "parquet" | "arrow" | "csv")
+                            {
                                 let stem = path.file_stem().unwrap().to_string_lossy().to_string();
                                 if seen_stems.contains(&stem) {
                                     continue;
@@ -1501,8 +1502,8 @@ pub fn get_network(id: String) -> Result<serde_json::Value, String> {
 pub fn get_network_templates() -> serde_json::Value {
     serde_json::json!([
         {
-            "id": "rocanon_48_5m",
-            "name": "RoCanon-48.5M (Bilingual Architecture)",
+            "id": "general_causal_48_5m",
+            "name": "General Causal LM 48.5M (Bilingual Architecture)",
             "d_model": 512,
             "n_heads": 8,
             "n_layers": 12,
@@ -1699,7 +1700,11 @@ pub fn estimate_network(
     };
     let budget_gb = manual_vram.or(detected_vram_gb);
     let hardware_label = if telemetry.total_vram_mb > 0.0 && !telemetry.device_name.is_empty() {
-        format!("{} ({:.1} GB)", telemetry.device_name, telemetry.total_vram_mb / 1024.0)
+        format!(
+            "{} ({:.1} GB)",
+            telemetry.device_name,
+            telemetry.total_vram_mb / 1024.0
+        )
     } else if let Some(budget) = budget_gb {
         format!("Manual budget ({budget:.1} GB)")
     } else {
@@ -1974,7 +1979,7 @@ pub async fn save_local_model(
     let model_id = data
         .get("model_id")
         .and_then(|v| v.as_str())
-        .unwrap_or("rocanon_48m")
+        .unwrap_or("general_causal_48m")
         .to_string();
     let custom_name = data
         .get("custom_name")
@@ -2394,21 +2399,67 @@ pub fn get_custom_modules() -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn recommend_budget(target_params: i64) -> serde_json::Value {
-    let preset = if target_params <= 3_000_000 {
-        serde_json::json!({"d_model": 128, "n_layers": 4, "n_q": 4, "n_kv": 2, "d_ff": 384, "vocab_size": 4096})
-    } else if target_params <= 10_000_000 {
-        serde_json::json!({"d_model": 256, "n_layers": 6, "n_q": 4, "n_kv": 2, "d_ff": 640, "vocab_size": 8192})
-    } else if target_params <= 20_000_000 {
-        serde_json::json!({"d_model": 384, "n_layers": 8, "n_q": 6, "n_kv": 2, "d_ff": 960, "vocab_size": 12288})
-    } else if target_params <= 35_000_000 {
-        serde_json::json!({"d_model": 448, "n_layers": 12, "n_q": 7, "n_kv": 2, "d_ff": 1120, "vocab_size": 12288})
-    } else if target_params <= 75_000_000 {
-        serde_json::json!({"d_model": 512, "n_layers": 16, "n_q": 8, "n_kv": 2, "d_ff": 1280, "vocab_size": 12288})
-    } else {
-        serde_json::json!({"d_model": 768, "n_layers": 16, "n_q": 12, "n_kv": 4, "d_ff": 2048, "vocab_size": 12288})
-    };
-    preset
+pub async fn recommend_budget(
+    state: State<'_, AppState>,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let payload = serde_json::to_string(&params)
+        .map_err(|e| format!("Could not encode budget request: {e}"))?;
+    let python = state.supervisor.python_path();
+    let project = state.supervisor.project_root();
+    let data_dir = state.supervisor.data_dir();
+
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = crate::new_command(&python);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.current_dir(&project);
+        cmd.env("PYTHONPATH", &project);
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        cmd.env("PYTHONUNBUFFERED", "1");
+        cmd.env("LLMMAKER_DATA_DIR", &data_dir);
+        cmd.args(["-m", "src.networks.budget_cli"]);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "Could not start the Python budget solver at {}: {e}",
+                python.display()
+            )
+        })?;
+        {
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| "Could not open stdin for the budget solver".to_string())?;
+            stdin
+                .write_all(payload.as_bytes())
+                .map_err(|e| format!("Could not send the budget request: {e}"))?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Budget solver did not finish: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let detail = stderr.trim();
+            return Err(format!(
+                "Budget solver failed: {}",
+                if detail.is_empty() {
+                    stdout.trim()
+                } else {
+                    detail
+                }
+            ));
+        }
+        let text = String::from_utf8(output.stdout)
+            .map_err(|e| format!("Budget solver returned invalid UTF-8: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("Budget solver returned invalid JSON: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Budget solver task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2440,7 +2491,7 @@ pub fn export_ollama(
     _options: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     Err(format!(
-        "Ollama cannot load RoCanon model {}: its Canon convolutions are not representable in stock llama.cpp. Export a custom GGUF from the dashboard or use safetensors for PyTorch inference.",
+        "Ollama cannot load General Causal LM model {}: its local convolutions are not representable in stock llama.cpp. Export a custom GGUF from the dashboard or use safetensors for PyTorch inference.",
         model_id
     ))
 }
@@ -2712,13 +2763,14 @@ pub fn get_storage_info(state: State<AppState>) -> StorageInfo {
 #[tauri::command]
 pub fn open_directory(state: State<AppState>, path: String) -> Result<(), String> {
     let candidate = PathBuf::from(path.trim());
-    let canonical = fs::canonicalize(&candidate)
-        .map_err(|err| format!("Folder does not exist: {err}"))?;
+    let canonical =
+        fs::canonicalize(&candidate).map_err(|err| format!("Folder does not exist: {err}"))?;
     if !canonical.is_dir() {
         return Err("Path is not a folder".to_string());
     }
     let data_root = fs::canonicalize(crate::data_dir()).unwrap_or_else(|_| crate::data_dir());
-    let install_root = fs::canonicalize(crate::install_root()).unwrap_or_else(|_| crate::install_root());
+    let install_root =
+        fs::canonicalize(crate::install_root()).unwrap_or_else(|_| crate::install_root());
     let checkpoint_root = fs::canonicalize(configured_checkpoints_dir(&state))
         .unwrap_or_else(|_| configured_checkpoints_dir(&state));
     if !canonical.starts_with(&data_root)
@@ -2784,7 +2836,10 @@ pub fn get_runtime_status(state: State<AppState>) -> RuntimeStatus {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
-                    torch_ready = value.get("torch").and_then(|v| v.as_bool()).unwrap_or(false);
+                    torch_ready = value
+                        .get("torch")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     version = value
                         .get("version")
                         .and_then(|v| v.as_str())

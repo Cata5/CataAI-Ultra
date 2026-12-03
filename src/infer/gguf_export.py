@@ -1,9 +1,9 @@
 """GGUF v3 writer with two honest export modes.
 
-* ``rocanon`` keeps the custom Canon-A..D depthwise convolutions. Stock
+* ``general_causal`` keeps the custom AttnConv..D depthwise convolutions. Stock
   llama.cpp/Ollama cannot execute those tensors; the manifest says so.
 * ``llama`` writes the Llama tensor layout and metadata for checkpoints trained
-  with the Llama-compatible preset (no Canon, no QK-Norm, no residual scaling).
+  with the Llama-compatible preset (no LocalConv, no QK-Norm, no residual scaling).
   This layout is loadable by stock llama.cpp when tokenizer metadata is embedded.
 
 Supported tensor encodings: F32, F16 and Q8_0. Q4_K_M is deliberately rejected:
@@ -38,7 +38,7 @@ GGML_TYPE_F16 = 1
 GGML_TYPE_Q8_0 = 8
 
 SUPPORTED_QUANTS = {"F32", "F16", "Q8_0"}
-SUPPORTED_ARCHITECTURES = {"auto", "rocanon", "llama"}
+SUPPORTED_ARCHITECTURES = {"auto", "general_causal", "llama"}
 
 
 class GGUFUnsupportedError(ValueError):
@@ -149,7 +149,7 @@ def _clean_state(state: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _llama_name(name: str) -> str | None:
-    """Maps RoCanon state names onto llama.cpp GGUF tensor names."""
+    """Maps General Causal LM state names onto llama.cpp GGUF tensor names."""
     if name == "embed_tokens.weight":
         return "token_embd.weight"
     if name == "lm_head.weight":
@@ -249,9 +249,9 @@ def _load_tokenizer_metadata(tokenizer_dir: str | Path | None) -> Dict[str, Any]
     meta: Dict[str, Any] = {
         "tokenizer.ggml.model": "gpt2",
         "tokenizer.ggml.pre": "default",
-        "rocanon.tokenizer.exact": exact_tokenizer,
-        "rocanon.tokenizer.pre_tokenizer": str(pre_kind or "none"),
-        "rocanon.tokenizer.normalizer": str(norm_kind or "none"),
+        "general_causal.tokenizer.exact": exact_tokenizer,
+        "general_causal.tokenizer.pre_tokenizer": str(pre_kind or "none"),
+        "general_causal.tokenizer.normalizer": str(norm_kind or "none"),
         "tokenizer.ggml.tokens": tokens,
         "tokenizer.ggml.token_type": token_types,
         "tokenizer.ggml.merges": merge_strings,
@@ -303,7 +303,7 @@ def _build_llama_metadata(
             "A Llama GGUF with a mismatched vocabulary is not runnable; export a matching tokenizer."
         )
     if not tokenizer_meta:
-        meta["rocanon.tokenizer_note"] = (
+        meta["general_causal.tokenizer_note"] = (
             "No tokenizer was embedded. llama.cpp can inspect tensors but cannot "
             "tokenize text until tokenizer.ggml.* metadata is present."
         )
@@ -322,8 +322,8 @@ def export_gguf(
 ) -> Dict[str, Any]:
     """Writes a GGUF v3 file and a JSON manifest next to it.
 
-    ``architecture="llama"`` requires a checkpoint trained without Canon layers.
-    ``architecture="auto"`` picks llama when no Canon tensors are present.
+    ``architecture="llama"`` requires a checkpoint trained without local convolution layers.
+    ``architecture="auto"`` picks llama when no LocalConv tensors are present.
     """
     quant = quant.upper()
     architecture = architecture.lower()
@@ -340,14 +340,14 @@ def export_gguf(
     state = _clean_state(_state_dict(payload))
     if not state:
         raise GGUFUnsupportedError("No tensors found in checkpoint")
-    has_canon = any("canon_" in name for name in state)
+    has_local_conv = any("attn_conv" in name for name in state)
     if architecture == "auto":
-        architecture = "rocanon" if has_canon else "llama"
-    if architecture == "llama" and has_canon:
+        architecture = "transformer" if has_local_conv else "llama"
+    if architecture == "llama" and has_local_conv:
         raise GGUFUnsupportedError(
-            "This checkpoint contains Canon-A..D convolutions and cannot be written as a "
+            "This checkpoint contains AttnConv..D convolutions and cannot be written as a "
             "stock Llama GGUF. Train the Llama-Compatible preset, or export with "
-            "architecture=rocanon for the lossless custom container."
+            "architecture=general_causal for the lossless custom container."
         )
 
     if architecture == "llama":
@@ -373,7 +373,7 @@ def export_gguf(
                 if key not in meta:
                     meta[key] = value
         runtime_compatible = bool(meta.get("tokenizer.ggml.tokens"))
-        tokenizer_exact = bool(meta.get("rocanon.tokenizer.exact", False))
+        tokenizer_exact = bool(meta.get("general_causal.tokenizer.exact", False))
         runtime_note = (
             "Llama tensor layout and metadata; stock llama.cpp can load this file. "
             + (
@@ -386,21 +386,21 @@ def export_gguf(
     else:
         tensors = dict(state)
         meta = {
-            "general.architecture": "rocanon",
-            "general.name": "RoCanon",
+            "general.architecture": "general_causal",
+            "general.name": "General Causal LM",
             "general.file_type": 7 if quant == "Q8_0" else (1 if quant == "F16" else 0),
-            "rocanon.runtime_compatible": False,
-            "rocanon.runtime_note": (
-                "Custom Canon depthwise convolutions are stored losslessly. "
+            "general_causal.runtime_compatible": False,
+            "general_causal.runtime_note": (
+                "Custom LocalConv depthwise convolutions are stored losslessly. "
                 "Stock llama.cpp/Ollama cannot execute this architecture until a "
-                "RoCanon runtime implements those tensors."
+                "General Causal LM runtime implements those tensors."
             ),
-            "rocanon.quantization": quant,
+            "general_causal.quantization": quant,
         }
         if metadata:
             meta.update(metadata)
         runtime_compatible = False
-        runtime_note = meta["rocanon.runtime_note"]
+        runtime_note = meta["general_causal.runtime_note"]
 
     encoded = []
     for name, tensor in tensors.items():
@@ -458,6 +458,6 @@ def export_gguf(
     }
     if architecture == "llama":
         manifest["tokenizer_embedded"] = bool(meta.get("tokenizer.ggml.tokens"))
-        manifest["tokenizer_exact"] = bool(meta.get("rocanon.tokenizer.exact", False))
+        manifest["tokenizer_exact"] = bool(meta.get("general_causal.tokenizer.exact", False))
     out.with_suffix(out.suffix + ".json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

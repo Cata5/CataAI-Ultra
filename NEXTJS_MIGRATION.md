@@ -1,8 +1,8 @@
-# RoCanon-48.5M — Next.js Sci-Fi Neural Research Workstation v2
+# General Causal LM 48.5M — Next.js Sci-Fi Neural Research Workstation v2
 ## Frontend Modernization & Migration Architecture Report
 
 ### Executive Summary
-The frontend of the **RoCanon-48.5M Training Platform** has been fully modernized from a monolithic inline HTML template into an advanced, futuristic neural research workstation built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS**, **@xyflow/react (React Flow)**, **Chart.js**, and **Lucide Icons**.
+The frontend of the **General Causal LM 48.5M Training Platform** has been fully modernized from a monolithic inline HTML template into an advanced, futuristic neural research workstation built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS**, **@xyflow/react (React Flow)**, **Chart.js**, and **Lucide Icons**.
 
 The decoupled Python backend (`aiohttp`, PyTorch CUDA, NVML telemetry, multiprocessing worker, SQLite WAL persistence) is 100% preserved. The application maintains full backward compatibility and operates at the standard browser address: `http://localhost:8080`.
 

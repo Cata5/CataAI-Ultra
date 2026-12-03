@@ -1,6 +1,6 @@
 """
 src/checkpoints/manager.py
-Robust, atomic checkpoint management for RoCanon-48.5M.
+Robust, atomic checkpoint management for General Causal LM 48.5M.
 Preserves model, dual optimizers, scheduler, RNG state, phase, and validation metrics.
 Ensures backward compatibility with existing legacy checkpoints.
 """
@@ -122,7 +122,7 @@ class CheckpointManager:
         scheduler: Optional[Any] = None,
         phase: str = "pretrain",
         dataset_rev: str = "v1",
-        tokenizer_ver: str = "rocanon-12k-v1",
+        tokenizer_ver: str = "general_causal-12k-v1",
         training_config: Optional[Dict[str, Any]] = None,
         val_loss: Optional[float] = None,
         train_loss: Optional[float] = None,
@@ -681,7 +681,7 @@ class CheckpointManager:
 
     def save_local_model_package(
         self,
-        model_id: str = "rocanon_48m",
+        model_id: str = "general_causal_48m",
         custom_name: Optional[str] = None,
         save_mode: str = "best",
         active_model: Optional[nn.Module] = None,
@@ -913,7 +913,7 @@ class CheckpointManager:
                     pass
                 if not base_cfg:
                     try:
-                        base_cfg = NetworkRegistry().get_network("rocanon_48m")
+                        base_cfg = NetworkRegistry().get_network("general_causal_48m")
                     except Exception:
                         pass
                 if base_cfg:

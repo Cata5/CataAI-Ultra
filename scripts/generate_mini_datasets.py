@@ -68,7 +68,7 @@ PRETRAIN_PARAGRAPHS = [
     ),
     (
         "Embeddings și codificarea pozițională: Deoarece mecanismul de auto-atenție este invariant la permutare, poziția tokenilor "
-        "trebuie injectată explicit. În loc de embeddings poziționale absolute aditive, arhitecturile moderne de top precum LLaMA și RoCanon "
+        "trebuie injectată explicit. În loc de embeddings poziționale absolute aditive, arhitecturile moderne de top precum LLaMA și General Causal LM "
         "utilizează Rotary Position Embedding (RoPE). RoPE rotește vectorii Query și Key în planul complex în funcție de poziția lor absolută, "
         "astfel încât produsul scalar dintre Q și K să depindă strict de distanța relativă dintre tokeni, favorizând extrapolarea pe contexte lungi."
     ),
@@ -392,7 +392,7 @@ CHAT_DIALOGUES = [
         {
             "role": "assistant",
             "content": (
-                "Da, exact! Practic toate arhitecturile de ultimă generație din familia LLaMA (LLaMA 1, 2, 3), Mistral, Gemma și RoCanon "
+                "Da, exact! Practic toate arhitecturile de ultimă generație din familia LLaMA (LLaMA 1, 2, 3), Mistral, Gemma și General Causal LM "
                 "folosesc exclusiv RMSNorm datorită vitezei superioare și stabilității numerice impecabile în antrenarea în precizie mixtă."
             ),
         },

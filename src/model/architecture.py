@@ -1,13 +1,13 @@
 """
-RoCanon-48.5M Model Architecture.
+General Causal LM 48.5M Model Architecture.
 
-Implements the decoder-only RoCanon-48.5M Transformer architecture as specified in doc.md
+Implements the decoder-only General Causal LM 48.5M Transformer architecture as specified in doc.md
 (Sections B, C, D, L, N):
 - 16 layers, d_model = 512, d_ff = 1,280 with SwiGLU activation
 - Grouped-Query Attention (GQA) with 8 Query heads and 2 Key/Value heads (d_h = 64)
 - Rotary Position Embeddings (RoPE) and QK-Norm (RMSNorm per head dimension on Q and K)
 - Pre-Norm with RMSNorm (eps = 1e-6), zero-bias linear projections, residual scaling (1/sqrt(2L))
-- Four residual causal depthwise 1D convolutions (Canon-A, Canon-B, Canon-C, Canon-D) with k = 4
+- Four residual causal depthwise 1D convolutions (AttnConv, QKVConv, FFNConv, GateConv) with k = 4
 - Tied input/output embeddings (lm_head.weight = embed_tokens.weight)
 - Exact analytical parameter count: 48,531,968 (42,240,512 non-embedding + 6,291,456 tied embedding)
 """
@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .canon import CausalDepthwiseConv1d
+from .local_conv import CausalDepthwiseConv1d
 
 
 def configure_sdpa_kernels(
@@ -48,9 +48,9 @@ def configure_sdpa_kernels(
 
 
 @dataclass
-class RoCanonConfig:
+class ModelConfig:
     """
-    Configuration hyperparameters for RoCanon-48.5M model architecture.
+    Configuration hyperparameters for General Causal LM 48.5M model architecture.
     """
     vocab_size: int = 12288
     d_model: int = 512
@@ -65,12 +65,12 @@ class RoCanonConfig:
     max_seq_len: int = 2048
     initializer_range: float = 0.02
     tie_word_embeddings: bool = True
-    # Compatibility switches. A standard Llama-style model disables Canon-A..D,
+    # Compatibility switches. A standard Llama-style model disables AttnConv..D,
     # QK-Norm and residual scaling so its tensors map 1:1 to a llama.cpp GGUF.
-    canon_enabled: bool = True
+    use_local_conv: bool = True
     qk_norm: bool = True
     residual_scale: bool = True
-    architecture: str = "rocanon"
+    architecture: str = "transformer"
 
 
 class RMSNorm(nn.Module):
@@ -177,21 +177,21 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     return (x * cos) + (rotate_half(x) * sin)
 
 
-class RoCanonAttention(nn.Module):
+class CausalSelfAttention(nn.Module):
     """
-    Grouped-Query Attention (GQA) with Canon-B convolution and QK-Norm.
+    Grouped-Query Attention (GQA) with QKVConv convolution and QK-Norm.
 
     Specifications:
     - 4:1 GQA ratio (8 Query heads, 2 Key/Value heads, d_h = 64)
     - W_Q (512 -> 512), W_K (512 -> 128), W_V (512 -> 128), W_O (512 -> 512), bias=False
-    - Canon-B: CausalDepthwiseConv1d(channels=768, kernel_size=4) on concatenated [Q, K, V]
+    - QKVConv: CausalDepthwiseConv1d(channels=768, kernel_size=4) on concatenated [Q, K, V]
     - QK-Norm: RMSNorm(64) on Q and K per head dimension prior to dot-product attention
     - RoPE applied to normalized Q and K
     - Scaled dot-product attention with causal mask
     - Residual scaling: Output multiplied by 1/sqrt(2L)
     """
 
-    def __init__(self, config: RoCanonConfig):
+    def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
         self.d_model = config.d_model
@@ -207,9 +207,9 @@ class RoCanonAttention(nn.Module):
         self.o_proj = nn.Linear(config.n_q * config.d_h, config.d_model, bias=False)
         self.o_proj._is_residual_proj = True
 
-        # Canon-B channels: 512 (Q) + 128 (K) + 128 (V) = 768
-        if config.canon_enabled:
-            self.canon_b = CausalDepthwiseConv1d(
+        # QKVConv channels: 512 (Q) + 128 (K) + 128 (V) = 768
+        if config.use_local_conv:
+            self.qkv_conv = CausalDepthwiseConv1d(
                 channels=config.d_model + 2 * config.n_kv * config.d_h,
                 kernel_size=config.kernel_size,
             )
@@ -233,9 +233,9 @@ class RoCanonAttention(nn.Module):
         k = self.k_proj(x)
         v = self.v_proj(x)
 
-        # Canon-B: causal depthwise conv on concatenated [Q, K, V]
-        if self.config.canon_enabled:
-            qkv = self.canon_b(torch.cat([q, k, v], dim=-1))
+        # QKVConv: causal depthwise conv on concatenated [Q, K, V]
+        if self.config.use_local_conv:
+            qkv = self.qkv_conv(torch.cat([q, k, v], dim=-1))
             q, k, v = torch.split(
                 qkv,
                 [self.n_q * self.d_h, self.n_kv * self.d_h, self.n_kv * self.d_h],
@@ -303,18 +303,18 @@ class RoCanonAttention(nn.Module):
         return out * self.scale
 
 
-class RoCanonMLP(nn.Module):
+class SwiGLUFeedForward(nn.Module):
     """
-    SwiGLU Feed-Forward Network with Canon-D convolution.
+    SwiGLU Feed-Forward Network with GateConv convolution.
 
     Specifications:
     - W_gate (512 -> 1280), W_up (512 -> 1280), W_down (1280 -> 512), bias=False
-    - Canon-D: CausalDepthwiseConv1d(channels=2560, kernel_size=4) on concatenated [Gate, Up]
+    - GateConv: CausalDepthwiseConv1d(channels=2560, kernel_size=4) on concatenated [Gate, Up]
     - SwiGLU activation: SiLU(gate) * up
     - Residual scaling: Output multiplied by 1/sqrt(2L)
     """
 
-    def __init__(self, config: RoCanonConfig):
+    def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
         self.d_model = config.d_model
@@ -326,19 +326,19 @@ class RoCanonMLP(nn.Module):
         self.down_proj = nn.Linear(config.d_ff, config.d_model, bias=False)
         self.down_proj._is_residual_proj = True
 
-        # Canon-D channels: 1280 (Gate) + 1280 (Up) = 2560
-        if config.canon_enabled:
-            self.canon_d = CausalDepthwiseConv1d(
+        # GateConv channels: 1280 (Gate) + 1280 (Up) = 2560
+        if config.use_local_conv:
+            self.gate_conv = CausalDepthwiseConv1d(
                 channels=2 * config.d_ff,
                 kernel_size=config.kernel_size,
             )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # Project gate and up, concatenate for optional Canon-D convolution
+        # Project gate and up, concatenate for optional GateConv convolution
         gate = self.gate_proj(x)
         up = self.up_proj(x)
-        if self.config.canon_enabled:
-            gu = self.canon_d(torch.cat([gate, up], dim=-1))
+        if self.config.use_local_conv:
+            gu = self.gate_conv(torch.cat([gate, up], dim=-1))
             gate, up = torch.split(gu, [self.d_ff, self.d_ff], dim=-1)
 
         # SwiGLU activation and down projection
@@ -347,34 +347,34 @@ class RoCanonMLP(nn.Module):
         return out * self.scale
 
 
-class RoCanonBlock(nn.Module):
+class TransformerBlock(nn.Module):
     """
-    Transformer block consisting of Pre-Norm RMSNorm, Canon-A, Attention,
-    FFN Pre-Norm RMSNorm, Canon-C, and SwiGLU MLP.
+    Transformer block consisting of Pre-Norm RMSNorm, AttnConv, Attention,
+    FFN Pre-Norm RMSNorm, FFNConv, and SwiGLU MLP.
 
     Sublayer 1: Attention branch
         norm_attn = attn_norm(x)
-        in_attn = canon_a(norm_attn)
+        in_attn = attn_conv(norm_attn)
         x = x + attn(in_attn, cos, sin)
 
     Sublayer 2: MLP branch
         norm_ffn = ffn_norm(x)
-        in_mlp = canon_c(norm_ffn)
+        in_mlp = ffn_conv(norm_ffn)
         x = x + mlp(in_mlp)
     """
 
-    def __init__(self, config: RoCanonConfig):
+    def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
         self.attn_norm = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        if config.canon_enabled:
-            self.canon_a = CausalDepthwiseConv1d(config.d_model, config.kernel_size)
-        self.attn = RoCanonAttention(config)
+        if config.use_local_conv:
+            self.attn_conv = CausalDepthwiseConv1d(config.d_model, config.kernel_size)
+        self.attn = CausalSelfAttention(config)
 
         self.ffn_norm = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        if config.canon_enabled:
-            self.canon_c = CausalDepthwiseConv1d(config.d_model, config.kernel_size)
-        self.mlp = RoCanonMLP(config)
+        if config.use_local_conv:
+            self.ffn_conv = CausalDepthwiseConv1d(config.d_model, config.kernel_size)
+        self.mlp = SwiGLUFeedForward(config)
 
     def forward(
         self,
@@ -385,28 +385,28 @@ class RoCanonBlock(nn.Module):
     ) -> torch.Tensor:
         # Attention sublayer
         norm_attn = self.attn_norm(x)
-        in_attn = self.canon_a(norm_attn) if self.config.canon_enabled else norm_attn
+        in_attn = self.attn_conv(norm_attn) if self.config.use_local_conv else norm_attn
         attn_out = self.attn(in_attn, cos, sin, cu_seqlens=cu_seqlens)
         x = x + attn_out
 
         # MLP sublayer
         norm_ffn = self.ffn_norm(x)
-        in_mlp = self.canon_c(norm_ffn) if self.config.canon_enabled else norm_ffn
+        in_mlp = self.ffn_conv(norm_ffn) if self.config.use_local_conv else norm_ffn
         mlp_out = self.mlp(in_mlp)
         x = x + mlp_out
 
         return x
 
 
-class RoCanonForCausalLM(nn.Module):
+class CausalLM(nn.Module):
     """
-    RoCanon-48.5M Causal Language Model.
+    General Causal LM 48.5M Causal Language Model.
 
     Full decoder-only Transformer with 16 blocks, tied embeddings, final RMSNorm,
     and causal language modeling head.
     """
 
-    def __init__(self, config: RoCanonConfig):
+    def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
 
@@ -416,7 +416,7 @@ class RoCanonForCausalLM(nn.Module):
             max_seq_len=config.max_seq_len,
             base=config.rope_theta,
         )
-        self.layers = nn.ModuleList([RoCanonBlock(config) for _ in range(config.n_layers)])
+        self.layers = nn.ModuleList([TransformerBlock(config) for _ in range(config.n_layers)])
         self.norm = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
 
@@ -491,7 +491,7 @@ class RoCanonForCausalLM(nn.Module):
         labels: Optional[torch.Tensor] = None,
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """
-        Forward pass of RoCanonForCausalLM.
+        Forward pass of CausalLM.
 
         Args:
             input_ids: Input token tensor of shape [batch_size, seq_len] or [seq_len].

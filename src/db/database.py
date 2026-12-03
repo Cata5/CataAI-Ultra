@@ -1,5 +1,5 @@
 """
-Database manager for RoCanon-48.5M Studio.
+Database manager for General Causal LM 48.5M Studio.
 Provides SQLite persistence for runs, metrics, checkpoints, alerts, pipelines, datasets, and benchmark results.
 """
 

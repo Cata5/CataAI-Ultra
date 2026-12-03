@@ -4,7 +4,7 @@ Regression tests for safe deletion endpoints (datasets & network architectures).
 Verifies:
 1. Cannot delete dataset during active training (409 Conflict).
 2. Cannot delete network architecture during active training (409 Conflict).
-3. Cannot delete built-in baseline models (e.g. rocanon_48m) (400/403 status).
+3. Cannot delete built-in baseline models (e.g. general_causal_48m) (400/403 status).
 """
 
 import asyncio
@@ -51,10 +51,10 @@ def test_cannot_delete_network_during_active_training():
 
 
 def test_cannot_delete_builtin_model():
-    """Attempting to delete built-in templates (rocanon_48m) must fail."""
+    """Attempting to delete built-in templates (general_causal_48m) must fail."""
     async def _test():
         request = MagicMock(spec=web.Request)
-        request.match_info = {"id": "rocanon_48m"}
+        request.match_info = {"id": "general_causal_48m"}
 
         with patch("src.dashboard.server.WORKER_MGR") as mock_mgr:
             mock_mgr.current_state = RunState.IDLE

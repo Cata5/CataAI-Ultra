@@ -5,7 +5,7 @@
 //! can read the same database. Windows protects the AES key with per-user
 //! DPAPI; other platforms keep a 0600 key file next to the database.
 
-use aes_gcm::aead::{Aead, KeyInit, OsRng, Payload, rand_core::RngCore};
+use aes_gcm::aead::{rand_core::RngCore, Aead, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -50,7 +50,10 @@ impl SecretStore {
         let record: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("cannot parse key file {}: {}", path.display(), e))?;
         if record.get("version").and_then(|v| v.as_i64()) != Some(1) {
-            return Err(format!("unsupported key file version in {}", path.display()));
+            return Err(format!(
+                "unsupported key file version in {}",
+                path.display()
+            ));
         }
         let encoded = record
             .get("key")
@@ -97,8 +100,11 @@ impl SecretStore {
                 .map_err(|e| format!("cannot create key directory {}: {}", parent.display(), e))?;
         }
         let tmp = path.with_extension("key.tmp");
-        fs::write(&tmp, serde_json::to_vec(&record).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("cannot write key file {}: {}", tmp.display(), e))?;
+        fs::write(
+            &tmp,
+            serde_json::to_vec(&record).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("cannot write key file {}: {}", tmp.display(), e))?;
         restrict_key_permissions(&tmp)?;
         fs::rename(&tmp, path)
             .map_err(|e| format!("cannot install key file {}: {}", path.display(), e))?;
@@ -174,7 +180,7 @@ fn restrict_key_permissions(path: &Path) -> Result<(), String> {
 fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
 
     let mut input = data.to_vec();
@@ -212,9 +218,8 @@ fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
             std::io::Error::last_os_error()
         ));
     }
-    let result = unsafe {
-        std::slice::from_raw_parts(blob_out.pbData, blob_out.cbData as usize).to_vec()
-    };
+    let result =
+        unsafe { std::slice::from_raw_parts(blob_out.pbData, blob_out.cbData as usize).to_vec() };
     unsafe {
         LocalFree(blob_out.pbData as *mut core::ffi::c_void);
     }
@@ -239,9 +244,15 @@ mod tests {
         let store = SecretStore::load_or_create(&path).unwrap();
         let sealed = store.encrypt("https://example.invalid/hook").unwrap();
         assert!(sealed.starts_with(PREFIX));
-        assert_eq!(store.decrypt(&sealed).unwrap(), "https://example.invalid/hook");
+        assert_eq!(
+            store.decrypt(&sealed).unwrap(),
+            "https://example.invalid/hook"
+        );
         let reopened = SecretStore::load_or_create(&path).unwrap();
-        assert_eq!(reopened.decrypt(&sealed).unwrap(), "https://example.invalid/hook");
+        assert_eq!(
+            reopened.decrypt(&sealed).unwrap(),
+            "https://example.invalid/hook"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

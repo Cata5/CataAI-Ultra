@@ -1,4 +1,4 @@
-"""Unit tests for RoCanon-48.5M Byte-Level BPE Tokenizer.
+"""Unit tests for General Causal LM 48.5M Byte-Level BPE Tokenizer.
 
 Verifies:
 1. Exact vocabulary size 12,288 ($96 x 128$ Tensor Core aligned).
@@ -24,14 +24,14 @@ import pytest
 from src.tokenizer.tokenizer import (
     DEFAULT_VOCAB_SIZE,
     SPECIAL_TOKENS,
-    RoCanonTokenizer,
+    ModelTokenizer,
 )
 
 
 @pytest.fixture(scope="module")
 def tokenizer():
-    """Returns an initialized RoCanonTokenizer instance."""
-    return RoCanonTokenizer()
+    """Returns an initialized ModelTokenizer instance."""
+    return ModelTokenizer()
 
 
 # ==============================================================================
@@ -348,11 +348,11 @@ def test_save_and_from_pretrained(tokenizer):
 
         # Verify saved files exist
         assert (tmp_path / "tokenizer.json").exists()
-        assert (tmp_path / "rocanon_tokenizer.json").exists()
+        assert (tmp_path / "tokenizer.json").exists()
         assert (tmp_path / "tokenizer_config.json").exists()
 
         # Reload tokenizer
-        reloaded = RoCanonTokenizer.from_pretrained(tmp_path)
+        reloaded = ModelTokenizer.from_pretrained(tmp_path)
 
         assert reloaded.vocab_size == tokenizer.vocab_size
         assert reloaded.bos_token_id == tokenizer.bos_token_id

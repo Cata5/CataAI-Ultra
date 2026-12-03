@@ -28,7 +28,7 @@
 | **Tokenize Dataset** | `DatasetsView`, `TrainingView` | `api.tokenizeDataset` | `POST /api/datasets/{id}/tokenize` | `handle_tokenize_dataset` | `CustomDatasetEngine.load_dataset` (.pt cache) | PASS |
 | **Inspect Tokenizer** | `DatasetsView` | `api.inspectTokenizer` | `POST /api/tokenizer/inspect` | `handle_tokenizer_inspect` | `DatasetManager.inspect_tokenizer_sample` | PASS |
 | **List Networks** | `NetworkStudioView` | `api.listNetworks` | `GET /api/networks` | `handle_list_networks` | `NetworkRegistry.list_networks` | PASS |
-| **List Templates** | `NetworkStudioView` | `api.getNetworkTemplates` | `GET /api/networks/templates` | `handle_get_network_templates` | `ALL_TEMPLATES` (RoCanon, Transformer, MLP, CNN, etc.) | PASS |
+| **List Templates** | `NetworkStudioView` | `api.getNetworkTemplates` | `GET /api/networks/templates` | `handle_get_network_templates` | `ALL_TEMPLATES` (General Causal LM, Transformer, MLP, CNN, etc.) | PASS |
 | **Validate Architecture** | `NetworkStudioView` | `api.validateNetwork` | `POST /api/networks/validate` | `handle_validate_network` | `ArchitectureValidator.run_preflight_check` | PASS |
 | **Estimate Memory/Params**| `NetworkStudioView` | `api.estimateNetwork` | `POST /api/networks/estimate` | `handle_estimate_network` | `ParameterCalculator` & `MemoryEstimator` | PASS |
 | **Save Network** | `NetworkStudioView` | `api.saveNetwork` | `POST /api/networks` | `handle_save_network` | `NetworkRegistry.save_network` | PASS |

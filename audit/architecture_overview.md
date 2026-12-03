@@ -4,7 +4,7 @@ Audit date: 2026-11-24 · Repository: `D:\proiecte\CataAI Ultra` · Branch: `exp
 
 ## 1. What the product is
 
-LLM Maker (internal name *RoCanon Studio*) is a Windows desktop application for designing,
+LLM Maker (internal name *General Causal LM Studio*) is a Windows desktop application for designing,
 training, evaluating and exporting small language models on consumer hardware. It ships three
 execution surfaces that share one SQLite data model:
 
@@ -49,14 +49,14 @@ Key consequences observed during the audit:
   desktop list screens (this happened with `runs.final_loss`, see AUD-009).
 * The Python worker is the only component that touches tensors; Rust never loads a checkpoint.
 * The database path is resolved three different ways (Rust project root, Python `--db-path`, Python
-  module default `data/rocanon_studio.db`). Before this audit they could disagree, producing
+  module default `data/neuralfoundry.db`). Before this audit they could disagree, producing
   "runs disappear after restart" symptoms.
 
 ## 3. Repository layout
 
 | Path | LOC | Responsibility |
 | --- | ---: | --- |
-| `src/model/` | ~2.2k | RoCanon transformer (RMSNorm, RoPE, grouped-query attention, SwiGLU), custom network factory |
+| `src/model/` | ~2.2k | General Causal LM transformer (RMSNorm, RoPE, grouped-query attention, SwiGLU), custom network factory |
 | `src/training/` | ~3.4k | Trainer, Muon+AdamW optimizer, WSD/linear/cosine schedulers, task adapters, PEFT/LoRA, early stopping, VRAM guard |
 | `src/worker/` | ~2.6k | Worker state machine, JSON-lines protocol, standalone runner |
 | `src/checkpoints/` | ~1.2k | Save/load, atomic writes, package export, chart generation |
@@ -112,7 +112,7 @@ Key consequences observed during the audit:
 
 `studio.db` (project root, 25 runs / 2,051 metrics / 12 checkpoints / 3 datasets / 2 workspaces at audit
 time) contains: `runs`, `metrics`, `checkpoints`, `datasets`, `workspaces`, `settings`, `alerts`,
-`pipelines`, `benchmarks`. The browser server keeps its own `data/rocanon_studio.db`. Checkpoints live
+`pipelines`, `benchmarks`. The browser server keeps its own `data/neuralfoundry.db`. Checkpoints live
 in `checkpoints/` (default workspace) and `workspaces/<id>/checkpoints/`.
 
 ## 8. Where the architecture hurts

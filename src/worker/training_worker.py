@@ -1,6 +1,6 @@
 """
 src/worker/training_worker.py
-Decoupled training worker process running RoCanon-48.5M training loop.
+Decoupled training worker process running General Causal LM 48.5M training loop.
 Communicates via multiprocessing Queues using WorkerCommand and WorkerEvent.
 Guarantees GPU memory safety, loss stability monitoring, and atomic checkpointing.
 """
@@ -24,10 +24,10 @@ from ..checkpoints.manager import CheckpointManager
 from ..dashboard.early_stopping import EarlyStoppingConfig, OverfittingDetector
 from ..data.custom_loader import CustomDatasetEngine
 from ..db.database import StudioDatabase
-from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
+from ..model.architecture import ModelConfig, CausalLM
 from ..telemetry.hardware import HardwareMonitor
 from ..telemetry.vram_guard import VRAMAlertLevel, VRAMGuard, VRAMThresholdConfig
-from ..tokenizer.tokenizer import RoCanonTokenizer
+from ..tokenizer.tokenizer import ModelTokenizer
 from ..training.factory import create_model_from_dict, create_optimizers_from_dict
 from ..training.loss import ChunkedCrossEntropyLoss
 from ..training.scheduler import WSDScheduler
@@ -37,7 +37,7 @@ from ..utils.paths import checkpoints_dir, workspaces_dir
 from .protocol import CommandType, EventType, RunState, WorkerCommand, WorkerEvent
 from .state_machine import RunStateMachine
 
-logger = logging.getLogger("RoCanonWorker")
+logger = logging.getLogger("TrainingWorker")
 
 
 def _first_int(mapping: Dict[str, Any], keys: List[str], default: int) -> int:
@@ -583,7 +583,7 @@ class TrainingWorkerProcess:
             else:
                 self.db.create_run(
                     run_id=run_id,
-                    name=payload.get("run_name", f"RoCanon Run {run_id}"),
+                    name=payload.get("run_name", f"General Causal LM Run {run_id}"),
                     current_phase=phase,
                     dataset_source=str(dataset_source),
                     config={"arch": config_arch, "opt": config_opt, "es": config_es},
@@ -887,7 +887,7 @@ class TrainingWorkerProcess:
         detector = OverfittingDetector(es_cfg)
 
         # 5. Load Dataset
-        tokenizer = RoCanonTokenizer()
+        tokenizer = ModelTokenizer()
         dataset_engine = CustomDatasetEngine(tokenizer=tokenizer, db=self.db)
 
         def on_ds_progress(txt: str, pct: float):
@@ -1064,7 +1064,7 @@ class TrainingWorkerProcess:
             from ..notifications.webhook import get_notifier
             get_notifier(db=self.db).notify_run_started(
                 run_id=run_id,
-                model_name=config_arch.get("name", "RoCanon"),
+                model_name=config_arch.get("name", "General Causal LM"),
                 param_count=config_arch.get("parameters", {}).get("total_parameters"),
                 dataset_name=str(dataset_source),
                 target_steps=target_steps,
@@ -1967,7 +1967,7 @@ def worker_process_entrypoint(
     """Multiprocessing entrypoint safely initialized via spawn."""
     logging.basicConfig(
         level=logging.INFO,
-        format="[%(asctime)s] [%(levelname)s] [RoCanonWorker] %(message)s",
+        format="[%(asctime)s] [%(levelname)s] [TrainingWorker] %(message)s",
     )
     worker = TrainingWorkerProcess(
         cmd_queue=cmd_queue,

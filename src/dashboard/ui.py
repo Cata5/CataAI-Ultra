@@ -1,6 +1,6 @@
 """
 src/dashboard/ui.py
-Professional Dark Technical UI for RoCanon-48.5M Studio v2.
+Professional Dark Technical UI for General Causal LM 48.5M Studio v2.
 Featuring 7 primary navigation tabs including the custom Network Studio Architecture Builder,
 real-time WebSocket telemetry, interactive Chart.js charts, EMA smoothing, drag-and-drop dataset upload,
 tokenizer inspector, live inference, side-by-side checkpoint comparison, and benchmark suites.
@@ -11,7 +11,7 @@ INDEX_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RoCanon-48.5M | ML Training & Network Studio</title>
+  <title>General Causal LM 48.5M | ML Training & Network Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script>
@@ -145,12 +145,12 @@ INDEX_HTML = """<!DOCTYPE html>
         </div>
         <div>
           <div class="flex items-center gap-2.5">
-            <h1 class="text-lg font-bold text-white tracking-tight">RoCanon-48.5M</h1>
+            <h1 class="text-lg font-bold text-white tracking-tight">General Causal LM 48.5M</h1>
             <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-cyan-400 font-semibold border border-cyan-500/20">Studio v2</span>
             <span id="badge-connection" class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">CONNECTING...</span>
             <span id="badge-gpu" class="px-2 py-0.5 text-[11px] font-mono rounded bg-slate-800 text-slate-300">GPU: RTX 3060 (6GB)</span>
           </div>
-          <p class="text-xs text-slate-400">Deep-Thin Canon Transformer++ & Custom Architecture Studio</p>
+          <p class="text-xs text-slate-400">Deep-Thin LocalConv Transformer++ & Custom Architecture Studio</p>
         </div>
       </div>
 
@@ -369,7 +369,7 @@ INDEX_HTML = """<!DOCTYPE html>
           <div class="flex items-center gap-2 truncate">
             <span class="text-cyan-400">λ</span>
             <span class="text-slate-500">Pipeline:</span>
-            <span id="pipeline-live-log" class="text-slate-300 truncate">Ready. Click Start to stream tokens and train RoCanon-48.5M on CUDA.</span>
+            <span id="pipeline-live-log" class="text-slate-300 truncate">Ready. Click Start to stream tokens and train General Causal LM 48.5M on CUDA.</span>
           </div>
           <div class="flex items-center gap-3 text-[11px] text-slate-400 flex-shrink-0">
             <span>Vocab: <span class="text-slate-200">12,288</span></span>
@@ -393,7 +393,7 @@ INDEX_HTML = """<!DOCTYPE html>
             <div>
               <label class="text-[11px] font-semibold text-slate-400 uppercase">Architecture</label>
               <select id="config-network" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-cyan-300 font-semibold focus:outline-none focus:border-cyan-500">
-                <option value="rocanon_48m">RoCanon-48.5M (Default Baseline)</option>
+                <option value="general_causal_48m">General Causal LM 48.5M (Default Baseline)</option>
               </select>
             </div>
             <div>
@@ -654,7 +654,7 @@ INDEX_HTML = """<!DOCTYPE html>
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <h2 id="studio-active-title" class="text-base font-bold text-white">RoCanon-48.5M Baseline</h2>
+                <h2 id="studio-active-title" class="text-base font-bold text-white">General Causal LM 48.5M Baseline</h2>
                 <span id="studio-active-family" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 uppercase">DECODER_ONLY</span>
                 <span id="studio-active-params" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-800 text-slate-300">48,531,968 Params</span>
               </div>
@@ -685,7 +685,7 @@ INDEX_HTML = """<!DOCTYPE html>
           <div>
             <span class="text-slate-400 text-[11px] font-semibold block mb-1">Architecture Family Template:</span>
             <select id="studio-template-select" onchange="selectNetworkTemplate(this.value)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200">
-              <option value="rocanon_48m">RoCanon-48.5M (Deep-Thin Canon Transformer++)</option>
+              <option value="general_causal_48m">General Causal LM 48.5M (Deep-Thin LocalConv Transformer++)</option>
               <option value="mini_gpt_15m">Mini-GPT 15M (Lightweight Decoder-Only)</option>
               <option value="bert_encoder_25m">BERT Encoder 25M (Encoder-Only Transformer)</option>
               <option value="hybrid_cnn_transformer_20m">Hybrid CNN-Transformer 20M (1D Conv + GQA)</option>
@@ -726,7 +726,7 @@ INDEX_HTML = """<!DOCTYPE html>
                 <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-amber-300 font-mono">Standard MLP</span>
                 <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300 font-mono">RMSNorm</span>
                 <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300 font-mono">LayerNorm</span>
-                <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-rose-300 font-mono">Canon Conv1D (k=4)</span>
+                <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-rose-300 font-mono">LocalConv Conv1D (k=4)</span>
                 <span class="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-purple-300 font-mono">Custom Module (GatedConv)</span>
               </div>
             </div>
@@ -737,7 +737,7 @@ INDEX_HTML = """<!DOCTYPE html>
               <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div>
                   <label class="text-[10px] text-slate-400 font-semibold uppercase">Network Name</label>
-                  <input type="text" id="builder-name" value="RoCanon-48.5M" oninput="updateArchitectureFromForm()" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200">
+                  <input type="text" id="builder-name" value="General Causal LM 48.5M" oninput="updateArchitectureFromForm()" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200">
                 </div>
                 <div>
                   <label class="text-[10px] text-slate-400 font-semibold uppercase">Model Dim (d_model)</label>
@@ -807,7 +807,7 @@ INDEX_HTML = """<!DOCTYPE html>
                   </label>
                   <label class="inline-flex items-center gap-2 cursor-pointer mt-1">
                     <input type="checkbox" id="builder-conv" checked onchange="updateArchitectureFromForm()" class="accent-cyan-400">
-                    <span class="text-slate-300 text-xs">Canon Conv1D (k=4)</span>
+                    <span class="text-slate-300 text-xs">LocalConv Conv1D (k=4)</span>
                   </label>
                 </div>
               </div>
@@ -866,7 +866,7 @@ INDEX_HTML = """<!DOCTYPE html>
                 <span id="calc-ffn-params" class="text-amber-300">--</span>
               </div>
               <div class="flex justify-between py-1">
-                <span class="text-slate-400">Canon Convolutions:</span>
+                <span class="text-slate-400">LocalConv Convolutions:</span>
                 <span id="calc-conv-params" class="text-rose-300">--</span>
               </div>
             </div>
@@ -1156,7 +1156,7 @@ INDEX_HTML = """<!DOCTYPE html>
           </button>
         </div>
 
-        <textarea id="inspect-input-text" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500" placeholder="Tastează sau lipește un text în limba română (ex: Proiectarea modelului RoCanon-48.5M de către Manu Cătălin cu ecuația 2 + 3 = 5)..."></textarea>
+        <textarea id="inspect-input-text" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500" placeholder="Tastează sau lipește un text în limba română (ex: Proiectarea modelului General Causal LM 48.5M de către Manu Cătălin cu ecuația 2 + 3 = 5)..."></textarea>
 
         <!-- Inspection Result Output -->
         <div id="inspect-results" class="hidden space-y-3 pt-2">
@@ -1213,7 +1213,7 @@ INDEX_HTML = """<!DOCTYPE html>
           </button>
         </div>
 
-        <textarea id="infer-prompt" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500" placeholder="Scrie un prompt pentru RoCanon-48.5M (ex: Explică arhitectura RoCanon și avantajele filtrelor Canon...)..."></textarea>
+        <textarea id="infer-prompt" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500" placeholder="Scrie un prompt pentru General Causal LM 48.5M (ex: Explică arhitectura General Causal LM și avantajele filtrelor LocalConv...)..."></textarea>
 
         <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
           <div>
@@ -1427,7 +1427,7 @@ INDEX_HTML = """<!DOCTYPE html>
         <!-- Architecture Verification Card -->
         <div class="bg-darkcard border border-darkborder rounded-xl p-5 space-y-3">
           <h2 class="text-sm font-bold text-white flex items-center gap-2">
-            <span>🧬</span> RoCanon-48.5M Architecture Specifications
+            <span>🧬</span> General Causal LM 48.5M Architecture Specifications
           </h2>
           <div class="space-y-2 text-xs font-mono">
             <div class="flex justify-between py-1 border-b border-slate-800">
@@ -1451,7 +1451,7 @@ INDEX_HTML = """<!DOCTYPE html>
               <span class="text-white">1,280</span>
             </div>
             <div class="flex justify-between py-1 border-b border-slate-800">
-              <span class="text-slate-400">Canon Depthwise Convolutions:</span>
+              <span class="text-slate-400">LocalConv Depthwise Convolutions:</span>
               <span class="text-white">Kernel k=4 (A, B, C, D)</span>
             </div>
             <div class="flex justify-between py-1">
@@ -1587,8 +1587,8 @@ INDEX_HTML = """<!DOCTYPE html>
 
     // Active Network Studio Architecture State
     let activeNetworkConfig = {
-      id: "rocanon_48m",
-      name: "RoCanon-48.5M Baseline",
+      id: "general_causal_48m",
+      name: "General Causal LM 48.5M Baseline",
       architecture_family: "decoder_only",
       vocab_size: 12288,
       d_model: 512,
@@ -1601,7 +1601,7 @@ INDEX_HTML = """<!DOCTYPE html>
       activation: "swiglu",
       pos_encoding: "rope",
       max_seq_len: 2048,
-      has_conv1d: true,
+      use_local_conv: true,
       conv_kernel_size: 4,
       qk_norm: true,
       pre_norm: true,
@@ -2004,7 +2004,7 @@ INDEX_HTML = """<!DOCTYPE html>
       document.getElementById('builder-act').value = c.activation || 'swiglu';
       document.getElementById('builder-pos').value = c.pos_encoding || 'rope';
       document.getElementById('builder-tied').checked = c.tie_word_embeddings !== false;
-      document.getElementById('builder-conv').checked = Boolean(c.has_conv1d);
+      document.getElementById('builder-conv').checked = Boolean(c.use_local_conv);
       document.getElementById('studio-json-editor').value = JSON.stringify(c, null, 2);
     }
 
@@ -2022,7 +2022,7 @@ INDEX_HTML = """<!DOCTYPE html>
       activeNetworkConfig.activation = document.getElementById('builder-act').value;
       activeNetworkConfig.pos_encoding = document.getElementById('builder-pos').value;
       activeNetworkConfig.tie_word_embeddings = document.getElementById('builder-tied').checked;
-      activeNetworkConfig.has_conv1d = document.getElementById('builder-conv').checked;
+      activeNetworkConfig.use_local_conv = document.getElementById('builder-conv').checked;
 
       document.getElementById('studio-active-title').innerText = activeNetworkConfig.name;
       document.getElementById('studio-json-editor').value = JSON.stringify(activeNetworkConfig, null, 2);
@@ -2144,7 +2144,7 @@ INDEX_HTML = """<!DOCTYPE html>
               <span>• Attention: Grouped-Query Attention (GQA ${n_q}:${n_kv}, d_h=${c.d_h || Math.floor(d_model / n_q)})</span>
               <span class="text-slate-500">[B, S, ${d_model}]</span>
             </div>
-            ${c.has_conv1d ? `<div class="flex justify-between items-center text-rose-300"><span>• Convolutions: Causal Depthwise Conv1D (k=${c.conv_kernel_size || 4})</span><span class="text-slate-500">[B, S, ${d_model}]</span></div>` : ''}
+            ${c.use_local_conv ? `<div class="flex justify-between items-center text-rose-300"><span>• Convolutions: Causal Depthwise Conv1D (k=${c.conv_kernel_size || 4})</span><span class="text-slate-500">[B, S, ${d_model}]</span></div>` : ''}
             <div class="flex justify-between items-center text-amber-300">
               <span>• Feed-Forward: ${(c.activation || 'swiglu').toUpperCase()} FFN (Dim: ${d_ff})</span>
               <span class="text-slate-500">[B, S, ${d_model}]</span>
@@ -2332,7 +2332,7 @@ INDEX_HTML = """<!DOCTYPE html>
             <td class="py-2.5 text-right space-x-2">
               <button onclick="loadNetworkFromRegistry('${net.id}')" class="text-cyan-400 hover:text-cyan-300">Edit</button>
               <button onclick="cloneNetworkFromRegistry('${net.id}')" class="text-indigo-400 hover:text-indigo-300">Clone</button>
-              ${net.id !== 'rocanon_48m' ? `<button onclick="deleteNetworkFromRegistry('${net.id}')" class="text-rose-400 hover:text-rose-300">Delete</button>` : ''}
+              ${net.id !== 'general_causal_48m' ? `<button onclick="deleteNetworkFromRegistry('${net.id}')" class="text-rose-400 hover:text-rose-300">Delete</button>` : ''}
             </td>
           `;
           tbody.appendChild(tr);
@@ -2921,7 +2921,7 @@ INDEX_HTML = """<!DOCTYPE html>
       const adamwEl = document.getElementById('config-adamw-lr');
 
       const payload = {
-        network_id: (netEl && netEl.value) ? netEl.value : 'rocanon_48m',
+        network_id: (netEl && netEl.value) ? netEl.value : 'general_causal_48m',
         phase: (phaseEl && phaseEl.value) ? phaseEl.value : '1. General Pretraining',
         dataset_source: (dsEl && dsEl.value) ? dsEl.value : 'tech_wiki_ro',
         checkpoint_to_load: (chkEl && chkEl.value) ? chkEl.value : null,
@@ -3475,7 +3475,7 @@ INDEX_HTML = """<!DOCTYPE html>
         alert('Please select at least one checkpoint to evaluate.');
         return;
       }
-      const prompt = document.getElementById('infer-prompt').value || 'Explică arhitectura RoCanon-48.5M.';
+      const prompt = document.getElementById('infer-prompt').value || 'Explică arhitectura General Causal LM 48.5M.';
       const grid = document.getElementById('compare-results-grid');
       grid.classList.remove('hidden');
       grid.innerHTML = '<div class="text-cyan-400 italic text-xs col-span-2">Executing sequential GPU evaluation...</div>';

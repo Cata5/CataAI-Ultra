@@ -39,17 +39,17 @@ class TestFrontendBackendIntegration(AioHTTPTestCase):
         assert isinstance(templates, list)
         assert len(templates) >= 6
 
-        # Check RoCanon template structure
-        rocanon = next((t for t in templates if t["id"] == "rocanon_48m"), None)
-        assert rocanon is not None
-        assert rocanon["vocab_size"] == 12288
-        assert rocanon["d_model"] == 512
-        assert rocanon["n_layers"] == 16
+        # Check General Causal LM template structure
+        general_causal = next((t for t in templates if t["id"] == "general_causal_48m"), None)
+        assert general_causal is not None
+        assert general_causal["vocab_size"] == 12288
+        assert general_causal["d_model"] == 512
+        assert general_causal["n_layers"] == 16
 
     async def test_network_estimation_and_validation(self):
         config = {
-            "id": "rocanon_48m",
-            "name": "RoCanon-48.5M Baseline",
+            "id": "general_causal_48m",
+            "name": "General Causal LM 48.5M Baseline",
             "architecture_family": "decoder_only",
             "vocab_size": 12288,
             "d_model": 512,
@@ -58,7 +58,7 @@ class TestFrontendBackendIntegration(AioHTTPTestCase):
             "n_kv": 2,
             "d_ff": 1280,
             "conv_kernel_size": 4,
-            "has_conv1d": True,
+            "use_local_conv": True,
             "tie_word_embeddings": True,
         }
 
@@ -101,7 +101,7 @@ class TestFrontendBackendIntegration(AioHTTPTestCase):
         assert "lr" in curve_list[0]
 
     async def test_tokenizer_inspection(self):
-        payload = {"text": "Modelul RoCanon procesează textul rapid."}
+        payload = {"text": "Modelul General Causal LM procesează textul rapid."}
         resp = await self.client.request("POST", "/api/tokenizer/inspect", json=payload)
         assert resp.status == 200
         data = await resp.json()

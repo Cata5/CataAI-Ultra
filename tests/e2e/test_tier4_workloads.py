@@ -1,6 +1,6 @@
 """
 tests/e2e/test_tier4_workloads.py
-Tier 4: Real-World Workload Scenarios and End-to-End Pipeline Simulations for RoCanon-48.5M.
+Tier 4: Real-World Workload Scenarios and End-to-End Pipeline Simulations for General Causal LM 48.5M.
 
 Covers:
 1. Full Training Step Simulation: Ingest -> Tokenize -> Pack -> Forward -> Chunked CE Loss -> Backward -> Gradient Clip -> Muon & AdamW Step.
@@ -28,19 +28,19 @@ import torch.nn.functional as F
 
 from src.model.architecture import (
     RMSNorm,
-    RoCanonAttention,
-    RoCanonBlock,
-    RoCanonConfig,
-    RoCanonForCausalLM,
-    RoCanonMLP,
+    CausalSelfAttention,
+    TransformerBlock,
+    ModelConfig,
+    CausalLM,
+    SwiGLUFeedForward,
     RotaryEmbedding,
     apply_rope,
 )
-from src.model.canon import CausalDepthwiseConv1d
+from src.model.local_conv import CausalDepthwiseConv1d
 from src.tokenizer.tokenizer import (
     DEFAULT_VOCAB_SIZE,
     SPECIAL_TOKENS,
-    RoCanonTokenizer,
+    ModelTokenizer,
 )
 from tests.e2e.conftest import (
     BatchSizeScheduler,
@@ -55,10 +55,10 @@ from tests.e2e.conftest import (
 
 
 class TestTier4Workloads:
-    """Comprehensive real-world application workload test suite for RoCanon-48.5M."""
+    """Comprehensive real-world application workload test suite for General Causal LM 48.5M."""
 
     def test_tier4_full_training_step_pipeline(
-        self, dummy_tokenizer: RoCanonTokenizer, mini_model: RoCanonForCausalLM, device: torch.device
+        self, dummy_tokenizer: ModelTokenizer, mini_model: CausalLM, device: torch.device
     ):
         """
         Scenario 1: Full Training Step Simulation.
@@ -123,7 +123,7 @@ class TestTier4Workloads:
         assert max(adamw_updates) > 0.0, "No AdamW parameters were updated after optimizer step"
 
     def test_tier4_multi_step_training_convergence(
-        self, mini_model: RoCanonForCausalLM, device: torch.device
+        self, mini_model: CausalLM, device: torch.device
     ):
         """
         Scenario 2: Multi-Step Convergence Sanity.
@@ -167,7 +167,7 @@ class TestTier4Workloads:
         )
 
     def test_tier4_memory_ceiling_verification(
-        self, full_rocanon_config: RoCanonConfig, mini_model: RoCanonForCausalLM, device: torch.device
+        self, full_general_causal_config: ModelConfig, mini_model: CausalLM, device: torch.device
     ):
         """
         Scenario 3: Peak VRAM / Memory Ceiling Verification (< 5.0 GB).
@@ -200,7 +200,7 @@ class TestTier4Workloads:
         assert chunk_logit_bytes < full_logit_bytes
 
         # Call compute_chunked_loss on realistic logits and labels, asserting finite scalar loss
-        B, S, V = 2, 64, full_rocanon_config.vocab_size
+        B, S, V = 2, 64, full_general_causal_config.vocab_size
         realistic_logits = torch.randn(B * S, V, device=device)
         realistic_labels = torch.randint(0, V, (B * S,), device=device)
         chunked_loss = compute_chunked_loss(realistic_logits, realistic_labels, chunk_size=32)
@@ -218,7 +218,7 @@ class TestTier4Workloads:
             assert max_vram < 5.0 * (1024**3), f"Peak allocated VRAM {max_vram / (1024**3):.2f} GB exceeded 5.0 GB ceiling"
 
     def test_tier4_multi_turn_instruction_tuning_workflow(
-        self, dummy_tokenizer: RoCanonTokenizer, mini_model: RoCanonForCausalLM, device: torch.device
+        self, dummy_tokenizer: ModelTokenizer, mini_model: CausalLM, device: torch.device
     ):
         """
         Scenario 4: Multi-Turn SFT Dialog with Token Masking.
@@ -259,7 +259,7 @@ class TestTier4Workloads:
         assert grad_norm > 0.0
 
     def test_tier4_checkpoint_save_and_resume_reproducibility(
-        self, minimal_rocanon_config: RoCanonConfig, device: torch.device, tmp_path: Path
+        self, minimal_general_causal_config: ModelConfig, device: torch.device, tmp_path: Path
     ):
         """
         Scenario 5: Checkpoint Save and Resume Reproducibility.
@@ -268,11 +268,11 @@ class TestTier4Workloads:
         ckpt_path = str(tmp_path / "checkpoint.pt")
 
         torch.manual_seed(42)
-        model_a = RoCanonForCausalLM(minimal_rocanon_config).to(device)
+        model_a = CausalLM(minimal_general_causal_config).to(device)
         muon_a, adamw_a = configure_optimizers(model_a)
 
         # Run 2 training steps on model_a
-        batch1 = torch.randint(0, minimal_rocanon_config.vocab_size, (2, 16), device=device)
+        batch1 = torch.randint(0, minimal_general_causal_config.vocab_size, (2, 16), device=device)
         loss1, _ = model_a(batch1, labels=batch1)
         loss1.backward()
         muon_a.step()
@@ -287,7 +287,7 @@ class TestTier4Workloads:
 
         # Instantiate fresh model_b
         torch.manual_seed(999)
-        model_b = RoCanonForCausalLM(minimal_rocanon_config).to(device)
+        model_b = CausalLM(minimal_general_causal_config).to(device)
         muon_b, adamw_b = configure_optimizers(model_b)
 
         # Load checkpoint
@@ -297,7 +297,7 @@ class TestTier4Workloads:
         adamw_b.load_state_dict(ckpt["adamw_state"])
 
         # Execute identical step 3 on both models
-        test_batch = torch.randint(0, minimal_rocanon_config.vocab_size, (2, 16), device=device)
+        test_batch = torch.randint(0, minimal_general_causal_config.vocab_size, (2, 16), device=device)
 
         model_a.zero_grad()
         loss_a, logits_a = model_a(test_batch, labels=test_batch)
@@ -344,7 +344,7 @@ class TestTier4Workloads:
         assert sched.get_lr(10000) == pytest.approx(3.0e-4)
 
     def test_tier4_sedila_and_digit_atomization_e2e_invariance(
-        self, dummy_tokenizer: RoCanonTokenizer, mini_model: RoCanonForCausalLM, device: torch.device
+        self, dummy_tokenizer: ModelTokenizer, mini_model: CausalLM, device: torch.device
     ):
         """
         Scenario 7: Romanian Diacritics & Math Round-Trip Invariance E2E.

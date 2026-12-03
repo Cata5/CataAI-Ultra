@@ -188,15 +188,15 @@ class NetworkRegistry:
         return self.save_network(new_id, cloned)
 
     def delete_network(self, network_id: str) -> bool:
-        """Deletes a network definition from the registry (RoCanon baseline is protected)."""
+        """Deletes a network definition from the registry (General Causal LM baseline is protected)."""
         try:
             path = self._validate_and_resolve_path(network_id)
         except ValueError as e:
             logger.warning("Rejected invalid network ID in delete_network: %s", e)
             return False
 
-        if path.stem == "rocanon_48m":
-            logger.warning("Cannot delete RoCanon-48.5M baseline architecture.")
+        if path.stem == "general_causal_48m":
+            logger.warning("Cannot delete General Causal LM 48.5M baseline architecture.")
             return False
 
         if path.exists():

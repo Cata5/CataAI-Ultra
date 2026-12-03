@@ -99,7 +99,7 @@ class GenericModularNetwork(nn.Module):
             b_nkv = int(layer_spec.get("n_kv", config.get("n_kv", 2)))
             b_dff = int(layer_spec.get("d_ff", config.get("d_ff", 1280)))
             b_act = layer_spec.get("activation", config.get("activation", "swiglu"))
-            b_has_conv = bool(layer_spec.get("has_conv1d", config.get("has_conv1d", False)))
+            b_has_conv = bool(layer_spec.get("use_local_conv", config.get("use_local_conv", False)))
             b_qk_norm = bool(layer_spec.get("qk_norm", config.get("qk_norm", False)))
             b_use_rope = (self.pos_encoding == "rope")
 
@@ -135,7 +135,7 @@ class GenericModularNetwork(nn.Module):
                     activation=b_act,
                     pre_norm=bool(config.get("pre_norm", True)),
                     residual_scale=residual_scale,
-                    has_conv1d=b_has_conv,
+                    use_local_conv=b_has_conv,
                     conv_kernel_size=int(
                         layer_spec.get("conv_kernel_size", config.get("conv_kernel_size", 4))
                     ),
@@ -224,10 +224,16 @@ class ModelFactory:
     @staticmethod
     def create(config: Dict[str, Any]) -> nn.Module:
         """Resolves configuration and builds instantiated PyTorch model."""
-        # Baseline RoCanon-48.5M architectural invariance
-        if config.get("id") == "rocanon_48m":
-            from ..model.architecture import RoCanonConfig, RoCanonForCausalLM
-            m_cfg = RoCanonConfig(
+        family = str(config.get("architecture_family", "decoder_only") or "decoder_only").lower()
+        # The standard causal-LM implementation is used whenever the selected
+        # architecture asks for the residual depthwise-convolution stack.
+        if (
+            family in ("decoder_only", "hybrid")
+            and bool(config.get("use_local_conv", False))
+            and not config.get("layers_config")
+        ):
+            from ..model.architecture import ModelConfig, CausalLM
+            m_cfg = ModelConfig(
                 vocab_size=int(config.get("vocab_size", 12288)),
                 d_model=int(config.get("d_model", 512)),
                 n_layers=int(config.get("n_layers", 16)),
@@ -239,7 +245,7 @@ class ModelFactory:
                 max_seq_len=int(config.get("max_seq_len", 2048)),
                 tie_word_embeddings=bool(config.get("tie_word_embeddings", True)),
             )
-            return RoCanonForCausalLM(m_cfg)
+            return CausalLM(m_cfg)
 
         # Sanity check required dimensions
         if "d_model" not in config:

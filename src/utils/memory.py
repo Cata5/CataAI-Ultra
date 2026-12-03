@@ -1,5 +1,5 @@
 """
-Memory management and hardware monitoring utilities for RoCanon-48.5M.
+Memory management and hardware monitoring utilities for General Causal LM 48.5M.
 
 Monitors GPU VRAM allocation, tracking peak and reserved memory to enforce
 the strict constraint that peak allocated VRAM must not exceed 5.0 GB on 6 GB RTX 3060.

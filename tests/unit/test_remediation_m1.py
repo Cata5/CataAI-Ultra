@@ -4,7 +4,7 @@ Automated acceptance tests for Milestone 1:
 - BUG-01: Safe checkpoint deserialization (weights_only=True, unsafe pickle rejected)
 - BUG-02: Path traversal rejection in NetworkRegistry
 - BUG-03: Full checkpoint restoration (Weights, Muon, AdamW, Scheduler, RNG)
-- Invariance: RoCanon-48.5M exact parameter preservation (48,531,968)
+- Invariance: General Causal LM 48.5M exact parameter preservation (48,531,968)
 """
 
 import json
@@ -19,17 +19,17 @@ import torch
 import torch.nn as nn
 
 from src.checkpoints.manager import CheckpointManager
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.model.architecture import ModelConfig, CausalLM
 from src.networks.registry import NetworkRegistry
 from src.training.factory import create_optimizers_from_dict
 from src.training.scheduler import WSDScheduler
 
 
 class TestMilestone1Remediation:
-    def test_rocanon_parameter_invariance(self):
-        """Preserves exact RoCanon-48.5M parameter count of 48,531,968."""
-        cfg = RoCanonConfig()
-        model = RoCanonForCausalLM(cfg)
+    def test_general_causal_parameter_invariance(self):
+        """Preserves exact General Causal LM 48.5M parameter count of 48,531,968."""
+        cfg = ModelConfig()
+        model = CausalLM(cfg)
         total_params = sum(p.numel() for p in model.parameters())
         assert total_params == 48_531_968, f"Expected 48,531,968 parameters, got {total_params}"
 
@@ -109,7 +109,7 @@ class TestMilestone1Remediation:
         """BUG-03: Full restoration of weights, Muon optimizer, AdamW, Scheduler, and RNG states."""
         cm = CheckpointManager(checkpoint_dir=tmp_path / "checkpoints")
 
-        cfg = RoCanonConfig(
+        cfg = ModelConfig(
             vocab_size=256,
             d_model=64,
             n_layers=2,
@@ -121,7 +121,7 @@ class TestMilestone1Remediation:
         )
 
         # 1. Initialize model and optimizers
-        m1 = RoCanonForCausalLM(cfg)
+        m1 = CausalLM(cfg)
         opts1 = create_optimizers_from_dict(m1, {"muon_lr": 0.003, "adamw_lr": 0.0006})
         muon1, adamw1 = opts1
         sched1 = WSDScheduler(optimizers=opts1, warmup_steps=5, total_tokens=10_000)
@@ -160,7 +160,7 @@ class TestMilestone1Remediation:
             assert meta_data["tokens_seen"] == 9 * 256
 
         # 2. Re-instantiate a fresh model, optimizers, and scheduler
-        m2 = RoCanonForCausalLM(cfg)
+        m2 = CausalLM(cfg)
         opts2 = create_optimizers_from_dict(m2, {"muon_lr": 0.003, "adamw_lr": 0.0006})
         muon2, adamw2 = opts2
         sched2 = WSDScheduler(optimizers=opts2, warmup_steps=5, total_tokens=10_000)

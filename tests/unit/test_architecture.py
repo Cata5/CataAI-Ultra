@@ -1,5 +1,5 @@
 """
-Unit Tests for RoCanon-48.5M Model Architecture.
+Unit Tests for General Causal LM 48.5M Model Architecture.
 
 Tests cover:
 - Exact parameter count assertion (48,531,968 total, 42,240,512 backbone, 6,291,456 tied embedding)
@@ -30,31 +30,31 @@ if str(REPO_ROOT) not in sys.path:
 from src.model import (
     CausalDepthwiseConv1d,
     RMSNorm,
-    RoCanonAttention,
-    RoCanonBlock,
-    RoCanonConfig,
-    RoCanonForCausalLM,
-    RoCanonMLP,
+    CausalSelfAttention,
+    TransformerBlock,
+    ModelConfig,
+    CausalLM,
+    SwiGLUFeedForward,
     RotaryEmbedding,
     apply_rope,
 )
 
 
 @pytest.fixture(scope="module")
-def default_config() -> RoCanonConfig:
-    return RoCanonConfig()
+def default_config() -> ModelConfig:
+    return ModelConfig()
 
 
 @pytest.fixture(scope="module")
-def full_model(default_config: RoCanonConfig) -> RoCanonForCausalLM:
+def full_model(default_config: ModelConfig) -> CausalLM:
     torch.manual_seed(42)
-    return RoCanonForCausalLM(default_config)
+    return CausalLM(default_config)
 
 
-class TestRoCanonArchitecture:
-    """Comprehensive test suite for RoCanon-48.5M architecture."""
+class TestCausalLMArchitecture:
+    """Comprehensive test suite for General Causal LM 48.5M architecture."""
 
-    def test_exact_parameter_count(self, full_model: RoCanonForCausalLM, default_config: RoCanonConfig):
+    def test_exact_parameter_count(self, full_model: CausalLM, default_config: ModelConfig):
         """
         Verifies the exact analytical parameter count specified in doc.md Section D:
         - Total unique parameters: strictly 48,531,968
@@ -96,20 +96,20 @@ class TestRoCanonArchitecture:
         layer0 = full_model.layers[0]
         # Attn Norm: 512
         assert layer0.attn_norm.weight.numel() == 512
-        # Canon-A: 512 * 4 = 2,048
-        assert layer0.canon_a.conv.weight.numel() == 2048
+        # AttnConv: 512 * 4 = 2,048
+        assert layer0.attn_conv.conv.weight.numel() == 2048
         # Attention:
         # W_Q (512x512=262,144) + W_K (512x128=65,536) + W_V (512x128=65,536) + W_O (512x512=262,144)
-        # + Canon-B (768x4=3,072) + Q-Norm (64) + K-Norm (64) = 658,560
+        # + QKVConv (768x4=3,072) + Q-Norm (64) + K-Norm (64) = 658,560
         attn_params = sum(p.numel() for p in layer0.attn.parameters())
         assert attn_params == 658560
         # FFN Norm: 512
         assert layer0.ffn_norm.weight.numel() == 512
-        # Canon-C: 512 * 4 = 2,048
-        assert layer0.canon_c.conv.weight.numel() == 2048
+        # FFNConv: 512 * 4 = 2,048
+        assert layer0.ffn_conv.conv.weight.numel() == 2048
         # MLP:
         # W_gate (512x1280=655,360) + W_up (512x1280=655,360) + W_down (1280x512=655,360)
-        # + Canon-D (2560x4=10,240) = 1,976,320
+        # + GateConv (2560x4=10,240) = 1,976,320
         mlp_params = sum(p.numel() for p in layer0.mlp.parameters())
         assert mlp_params == 1976320
 
@@ -117,7 +117,7 @@ class TestRoCanonArchitecture:
         block_sum = 512 + 2048 + 658560 + 512 + 2048 + 1976320
         assert block_sum == 2640000
 
-    def test_layer_by_layer_shapes(self, default_config: RoCanonConfig):
+    def test_layer_by_layer_shapes(self, default_config: ModelConfig):
         """Verifies tensor shapes at every intermediate stage."""
         b_sz, seq_len = 2, 8
         c = default_config
@@ -134,28 +134,28 @@ class TestRoCanonArchitecture:
         assert cos.shape == (seq_len, c.d_h)
         assert sin.shape == (seq_len, c.d_h)
 
-        # 3. Canon-A
-        canon_a = CausalDepthwiseConv1d(c.d_model, c.kernel_size)
-        h_canon_a = canon_a(h)
-        assert h_canon_a.shape == (b_sz, seq_len, c.d_model)
+        # 3. AttnConv
+        attn_conv = CausalDepthwiseConv1d(c.d_model, c.kernel_size)
+        h_attn_conv = attn_conv(h)
+        assert h_attn_conv.shape == (b_sz, seq_len, c.d_model)
 
         # 4. Attention
-        attn = RoCanonAttention(c)
-        attn_out = attn(h_canon_a, cos, sin)
+        attn = CausalSelfAttention(c)
+        attn_out = attn(h_attn_conv, cos, sin)
         assert attn_out.shape == (b_sz, seq_len, c.d_model)
 
-        # 5. Canon-C
-        canon_c = CausalDepthwiseConv1d(c.d_model, c.kernel_size)
-        h_canon_c = canon_c(h)
-        assert h_canon_c.shape == (b_sz, seq_len, c.d_model)
+        # 5. FFNConv
+        ffn_conv = CausalDepthwiseConv1d(c.d_model, c.kernel_size)
+        h_ffn_conv = ffn_conv(h)
+        assert h_ffn_conv.shape == (b_sz, seq_len, c.d_model)
 
         # 6. MLP
-        mlp = RoCanonMLP(c)
-        mlp_out = mlp(h_canon_c)
+        mlp = SwiGLUFeedForward(c)
+        mlp_out = mlp(h_ffn_conv)
         assert mlp_out.shape == (b_sz, seq_len, c.d_model)
 
         # 7. Block
-        block = RoCanonBlock(c)
+        block = TransformerBlock(c)
         block_out = block(h, cos, sin)
         assert block_out.shape == (b_sz, seq_len, c.d_model)
 
@@ -165,7 +165,7 @@ class TestRoCanonArchitecture:
         logits = lm_head(norm(block_out))
         assert logits.shape == (b_sz, seq_len, c.vocab_size)
 
-    def test_forward_pass_logits(self, full_model: RoCanonForCausalLM, default_config: RoCanonConfig):
+    def test_forward_pass_logits(self, full_model: CausalLM, default_config: ModelConfig):
         """Verifies forward pass producing logits of shape [B, S, V]."""
         b_sz, seq_len = 2, 16
         input_ids = torch.randint(0, default_config.vocab_size, (b_sz, seq_len))
@@ -175,7 +175,7 @@ class TestRoCanonArchitecture:
         assert not torch.isnan(logits).any(), "Logits contain NaN values"
         assert not torch.isinf(logits).any(), "Logits contain Inf values"
 
-    def test_forward_pass_single_token_and_1d(self, full_model: RoCanonForCausalLM, default_config: RoCanonConfig):
+    def test_forward_pass_single_token_and_1d(self, full_model: CausalLM, default_config: ModelConfig):
         """Verifies single-token (S=1) and 1D tensor inputs work correctly."""
         # Single token: [1, 1]
         single_tok = torch.tensor([[42]])
@@ -187,7 +187,7 @@ class TestRoCanonArchitecture:
         logits_1d = full_model(one_d_tokens)
         assert logits_1d.shape == (1, 5, default_config.vocab_size)
 
-    def test_backward_pass_non_zero_gradients(self, full_model: RoCanonForCausalLM, default_config: RoCanonConfig):
+    def test_backward_pass_non_zero_gradients(self, full_model: CausalLM, default_config: ModelConfig):
         """
         Verifies that a backward pass propagates gradients to ALL unique parameters.
         No parameter in the model may have a None or zero gradient.
@@ -248,14 +248,14 @@ class TestRoCanonArchitecture:
                 f"Causality violated at token {t}: future modification altered past output by {diff}"
             )
 
-    def test_full_model_causality(self, default_config: RoCanonConfig):
+    def test_full_model_causality(self, default_config: ModelConfig):
         """
         Verifies causality on the full model:
         Modifying future token does not alter logits at earlier tokens.
         """
         # Test on a 2-layer instance for fast causality check
-        config = RoCanonConfig(n_layers=2)
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig(n_layers=2)
+        model = CausalLM(config)
         model.eval()
 
         seq_len = 10
@@ -273,16 +273,16 @@ class TestRoCanonArchitecture:
         diff = (logits1[:, :5, :] - logits2[:, :5, :]).abs().max().item()
         assert diff < 1e-4, f"Full model causality violation: max diff = {diff}"
 
-    def test_canon_zero_init_identity(self, full_model: RoCanonForCausalLM):
+    def test_local_conv_zero_init_identity(self, full_model: CausalLM):
         """
-        Verifies that all Canon depthwise convolutions are strictly initialized to zeros,
+        Verifies that all LocalConv depthwise convolutions are strictly initialized to zeros,
         ensuring identity residual pass-through: x + conv(x) == x.
         """
-        # Verify across all 16 layers, 4 Canon layers per layer (Canon-A, B, C, D)
-        canon_count = 0
+        # Verify across all 16 layers, 4 local convolution layers per layer (AttnConv, B, C, D)
+        ffn_convount = 0
         for name, module in full_model.named_modules():
             if isinstance(module, CausalDepthwiseConv1d):
-                canon_count += 1
+                ffn_convount += 1
                 # Weight must be strictly zero
                 weight_norm = module.conv.weight.abs().sum().item()
                 assert weight_norm == 0.0, f"Conv weight not zero-initialized in {name}: {weight_norm}"
@@ -292,10 +292,10 @@ class TestRoCanonArchitecture:
                 out = module(x)
                 assert torch.equal(out, x), f"Identity violated at init for {name}"
 
-        # 16 layers * 4 Canon modules = 64 Canon modules
-        assert canon_count == 64, f"Expected 64 Canon modules, found {canon_count}"
+        # 16 layers * 4 LocalConv modules = 64 LocalConv modules
+        assert ffn_convount == 64, f"Expected 64 LocalConv modules, found {ffn_convount}"
 
-    def test_rope_and_qk_norm(self, default_config: RoCanonConfig):
+    def test_rope_and_qk_norm(self, default_config: ModelConfig):
         """
         Verifies:
         1. RoPE rotation preserves vector Euclidean norm: ||R*v|| == ||v||.
@@ -325,7 +325,7 @@ class TestRoCanonArchitecture:
             f"QK-Norm did not normalize Q to unit RMS: mean {q_rms.mean().item()}"
         )
 
-    def test_weight_tying(self, full_model: RoCanonForCausalLM):
+    def test_weight_tying(self, full_model: CausalLM):
         """
         Verifies that lm_head.weight is strictly the exact same tensor object as
         embed_tokens.weight (memory address match and gradient sharing).
@@ -352,12 +352,12 @@ class TestRoCanonArchitecture:
             f"got {len(param_list_all)} vs {len(param_list_dedup)}"
         )
 
-    def test_cu_seqlens_packed_sequences(self, default_config: RoCanonConfig):
+    def test_cu_seqlens_packed_sequences(self, default_config: ModelConfig):
         """
         Verifies forward pass with cu_seqlens for variable-length packed sequence training.
         """
-        config = RoCanonConfig(n_layers=2)
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig(n_layers=2)
+        model = CausalLM(config)
 
         # Packed sequence of 3 documents of lengths 3, 5, 4 (total 12 tokens)
         cu_seqlens = torch.tensor([0, 3, 8, 12], dtype=torch.int32)
@@ -367,10 +367,10 @@ class TestRoCanonArchitecture:
         assert logits.shape == (1, 12, config.vocab_size)
         assert not torch.isnan(logits).any()
 
-    def test_loss_computation_and_labels(self, default_config: RoCanonConfig):
+    def test_loss_computation_and_labels(self, default_config: ModelConfig):
         """Verifies forward pass with labels computes cross-entropy loss correctly."""
-        config = RoCanonConfig(n_layers=2)
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig(n_layers=2)
+        model = CausalLM(config)
 
         input_ids = torch.randint(0, config.vocab_size, (2, 8))
         labels = torch.randint(0, config.vocab_size, (2, 8))
@@ -391,7 +391,7 @@ class TestRoCanonArchitecture:
         loss_ignored, _ = model(input_ids, labels=labels_with_ignore)
         assert loss_ignored.item() > 0.0
 
-    def test_initialization_ranges(self, default_config: RoCanonConfig):
+    def test_initialization_ranges(self, default_config: ModelConfig):
         """
         Verifies that weights are initialized according to specifications:
         - Linear std = 0.02
@@ -400,8 +400,8 @@ class TestRoCanonArchitecture:
         - RMSNorm scale = 1.0
         - Conv weights = 0.0
         """
-        config = RoCanonConfig(n_layers=16)
-        model = RoCanonForCausalLM(config)
+        config = ModelConfig(n_layers=16)
+        model = CausalLM(config)
 
         # Embeddings
         assert abs(model.embed_tokens.weight.std().item() - 0.02) < 0.005
@@ -425,6 +425,6 @@ class TestRoCanonArchitecture:
         assert torch.all(layer0.attn_norm.weight == 1.0)
         assert torch.all(layer0.attn.q_norm.weight == 1.0)
 
-        # Canon Convs
-        assert torch.all(layer0.canon_a.conv.weight == 0.0)
-        assert torch.all(layer0.attn.canon_b.conv.weight == 0.0)
+        # LocalConv Convs
+        assert torch.all(layer0.attn_conv.conv.weight == 0.0)
+        assert torch.all(layer0.attn.qkv_conv.conv.weight == 0.0)

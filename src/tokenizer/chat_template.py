@@ -61,10 +61,10 @@ BUILTIN_TEMPLATES: Dict[str, str] = {
         "{{ '### Response:\n' }}"
         "{% endif %}"
     ),
-    # Native RoCanon/CataAI format used by the SFT loader. The tokenizer has
+    # Native General Causal LM/CataAI format used by the SFT loader. The tokenizer has
     # <|user|>, <|assistant|>, <|system|> and <|end_turn|> as special tokens;
     # ChatML markers are not in the vocabulary.
-    "rocanon": (
+    "general_causal": (
         "{% for message in messages %}"
         "{% if message['role'] == 'system' %}"
         "{{ '<|system|>\n' + message['content'] + '<|end_turn|>\n' }}"
@@ -93,7 +93,7 @@ class ChatTemplateRenderer:
             logger.warning("jinja2 package not installed; falling back to rule-based template formatting.")
 
         self.template_name = template if template in BUILTIN_TEMPLATES else "custom"
-        self.end_token = "<|end_turn|>" if template == "rocanon" else "<|im_end|>"
+        self.end_token = "<|end_turn|>" if template == "general_causal" else "<|im_end|>"
         self.raw_template = BUILTIN_TEMPLATES.get(template, template)
         self._compiled_template = None
         if self.jinja2:
@@ -120,7 +120,7 @@ class ChatTemplateRenderer:
             except Exception as e:
                 logger.warning("Error rendering jinja2 template: %s. Using fallback.", e)
 
-        if self.template_name == "rocanon":
+        if self.template_name == "general_causal":
             out = []
             for m in messages:
                 role = m.get("role", "user")

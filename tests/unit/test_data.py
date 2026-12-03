@@ -1,4 +1,4 @@
-"""Unit test suite for Milestone 3 Data Pipeline (RoCanon-48.5M).
+"""Unit test suite for Milestone 3 Data Pipeline (General Causal LM 48.5M).
 
 Tests cover:
 - Language Identification (LID): Romanian, English, non-target languages, code/math bypass.
@@ -68,7 +68,7 @@ class TestLanguageIdentification:
 
     def test_lid_romanian_prose(self, curator: TextCurator):
         ro_sample = (
-            "Modelul RoCanon-48.5M reprezintă o inovație în domeniul modelelor de limbaj compacte "
+            "Modelul General Causal LM 48.5M reprezintă o inovație în domeniul modelelor de limbaj compacte "
             "pentru limba română și limba engleză. Acest sistem utilizează rețele neuronale profunde "
             "pentru a asigura o înțelegere avansată a textelor educaționale și tehnice."
         )
@@ -100,7 +100,7 @@ class TestLanguageIdentification:
         de_sample = (
             "Guten Tag allerseits. Dies ist ein deutscher Beispielsatz für die Überprüfung "
             "unseres Sprachidentifikationsmodells. Diese Sprache gehört nicht zu den Zielsprachen "
-            "des RoCanon Projekts und muss daher abgelehnt werden."
+            "des General Causal LM Projekts und muss daher abgelehnt werden."
         )
         assert curator.filter_language(de_sample) is False
 
@@ -737,17 +737,17 @@ class TestTrainingTextRepair:
         assert "\nnan\n" not in cleaned
 
 
-class TestRoCanonChatTemplate:
+class TestChatTemplate:
     """The API and evaluation path must use the markers seen during SFT."""
 
     def test_generation_prompt_matches_sft_layout(self):
-        renderer = ChatTemplateRenderer("rocanon")
+        renderer = ChatTemplateRenderer("general_causal")
         assert renderer.render(
             [{"role": "user", "content": "Cine esti?"}], add_generation_prompt=True
         ) == "<|user|>\nCine esti?\n<|assistant|>\n"
 
     def test_assistant_history_ends_with_native_turn_token(self):
-        renderer = ChatTemplateRenderer("rocanon")
+        renderer = ChatTemplateRenderer("general_causal")
         rendered = renderer.render(
             [
                 {"role": "user", "content": "Salut"},

@@ -1,6 +1,6 @@
 | Feature | Frontend | API | Backend | Runtime | Persistence | Overall |
 |---|---|---|---|---|---|---|
-| Start training — RoCanon decoder | PASS | PASS | PASS | PASS | PASS | **PASS** |
+| Start training — General Causal LM decoder | PASS | PASS | PASS | PASS | PASS | **PASS** |
 | Start training — custom decoder/hybrid network | PASS | PASS | PASS | NOT TESTED | N/A | **NOT TESTED** |
 | Start training — MLP / CNN / classifier networks | PASS | PASS | FAIL | N/A | N/A | **FAIL** |
 | Pause training | PASS | PASS | PASS | NOT TESTED | N/A | **NOT TESTED** |

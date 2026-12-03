@@ -119,7 +119,7 @@ def run_tokenize(
 
     progress = DatasetProgress(job_id, "tokenize", dataset_id, file_path.name) if job_id else None
     try:
-        from src.tokenizer.tokenizer import RoCanonTokenizer
+        from src.tokenizer.tokenizer import ModelTokenizer
         import numpy as np
         import torch
 
@@ -170,7 +170,7 @@ def run_tokenize(
                 progress.complete(result)
             return result
 
-        tok = RoCanonTokenizer()
+        tok = ModelTokenizer()
         tmp_bin = cache_bin.with_name(cache_bin.name + ".tmp")
         total_tokens = 0
         bytes_read = 0
@@ -424,9 +424,9 @@ def run_audit(
 
         tokenizer = None
         try:
-            from src.tokenizer.tokenizer import RoCanonTokenizer
+            from src.tokenizer.tokenizer import ModelTokenizer
 
-            tokenizer = RoCanonTokenizer()
+            tokenizer = ModelTokenizer()
         except Exception:
             tokenizer = None
 

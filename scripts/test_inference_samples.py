@@ -1,9 +1,9 @@
 import sys
 import torch
 from pathlib import Path
-from src.infer.generate import RoCanonGenerator
-from src.tokenizer.tokenizer import RoCanonTokenizer
-from src.model.architecture import RoCanonConfig, RoCanonForCausalLM
+from src.infer.generate import ModelGenerator
+from src.tokenizer.tokenizer import ModelTokenizer
+from src.model.architecture import ModelConfig, CausalLM
 
 def test_inference(ckpt_path: str):
     print(f"\n--- Testing checkpoint: {ckpt_path} ---", flush=True)
@@ -11,9 +11,9 @@ def test_inference(ckpt_path: str):
         print(f"File not found: {ckpt_path}", flush=True)
         return
 
-    tokenizer = RoCanonTokenizer()
-    config = RoCanonConfig()
-    model = RoCanonForCausalLM(config)
+    tokenizer = ModelTokenizer()
+    config = ModelConfig()
+    model = CausalLM(config)
     
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}", flush=True)
@@ -32,7 +32,7 @@ def test_inference(ckpt_path: str):
     eos_id = tokenizer.eos_token_id
     print(f"Special IDs: eos_id={eos_id}, end_turn_id={end_turn_id}", flush=True)
     
-    generator = RoCanonGenerator(model, tokenizer, device=device)
+    generator = ModelGenerator(model, tokenizer, device=device)
     
     prompts = [
         "Cine esti?",

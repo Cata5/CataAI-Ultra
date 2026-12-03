@@ -189,7 +189,7 @@ export const TASK_PRESETS: Record<string, TaskPreset> = {
 };
 
 const DEFAULT_TRAINING_CONFIG: TrainingFormConfig = {
-  selectedNetwork: "rocanon_48m",
+  selectedNetwork: "general_causal_48m",
   // Start with an explicit choice: a stale saved id must not silently select a
   // dataset that no longer exists on disk.
   selectedDataset: "",
@@ -2084,7 +2084,7 @@ export const TrainingView: React.FC = () => {
       <SaveModelModal
         isOpen={isSaveModalOpen}
         onClose={() => setIsSaveModalOpen(false)}
-        defaultModelId={form.selectedNetwork || "rocanon_48m"}
+        defaultModelId={form.selectedNetwork || "general_causal_48m"}
         onSaved={(pkg) => setFeedback(`Saved local package '${pkg.name}' in models/${pkg.name}/`)}
       />
     </div>

@@ -14,7 +14,7 @@
   "norm_type": "layernorm",
   "activation": "gelu",
   "pos_encoding": "learned",
-  "has_conv1d": false,
+  "use_local_conv": false,
   "qk_norm": false,
   "pre_norm": true,
   "tie_word_embeddings": true,

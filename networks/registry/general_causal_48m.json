@@ -1,6 +1,6 @@
 {
-  "id": "rocanon_48m",
-  "name": "RoCanon-48.5M Baseline",
+  "id": "general_causal_48m",
+  "name": "Causal LM 48.5M Baseline",
   "task_type": "causal_lm",
   "architecture_type": "hybrid_cnn_transformer",
   "vocab_size": 12288,
@@ -41,7 +41,7 @@
     {
       "id": "node-attn",
       "type": "GQAAttention",
-      "label": "RoCanon GQA Blocks (16x)",
+      "label": "Causal LM GQA Blocks (16x)",
       "config": {
         "d_model": 512,
         "n_q": 8,
@@ -139,7 +139,7 @@
         "y": 270
       },
       "data": {
-        "label": "RoCanon GQA Blocks (16x)",
+        "label": "Causal LM GQA Blocks (16x)",
         "category": "attention",
         "layerType": "GQAAttention",
         "config": {
