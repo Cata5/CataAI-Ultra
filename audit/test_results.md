@@ -3,6 +3,19 @@
 All commands were executed in `D:\proiecte\CataAI Ultra` on Windows with the project's `.venv`.
 "Not executed" items are listed explicitly at the end; nothing below is inferred.
 
+## 0.1.3 release verification (2026-12-03)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Frontend production build | `TAURI_BUILD=true npm run build` | succeeded; 19 static routes |
+| Frontend lint | `npm run lint` | 0 errors, 11 pre-existing warnings |
+| Windows NSIS installer | `tauri build --bundles nsis` | **NeuralFoundry_0.1.3_x64-setup.exe** (39,990,051 bytes); SHA-256 `aee50999a0f95ea7e6ec12f84abfd0202d4cbba56e7170a8b14752a1dd1c0214` |
+| Updater signature | minisign verification against the public key in `tauri.conf.json` | signature valid; trusted comment contains `version:0.1.3` |
+| Installer payload | `scripts/verify_installer.ps1` | `Installer payload OK` |
+| Installed-app smoke test | silent NSIS install to `D:\Aplicatii\NeuralFoundry`, launch, open Settings | version `0.1.3`; **Application Updates** runs a native check; friendly message shown while no manifest is published |
+
+**Not executed for 0.1.3:** a live update from 0.1.2, a clean-VM install, and the Rust test binaries (they fail to start on this host with `STATUS_ENTRYPOINT_NOT_FOUND`). The installed-app check is on the development machine.
+
 ## 0.1.2 release verification (2026-12-01)
 
 | Check | Command | Result |

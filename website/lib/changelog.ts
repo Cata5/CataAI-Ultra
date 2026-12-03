@@ -223,9 +223,17 @@ const mergedExperimentalChanges: ChangeEntry[] = [
   },
 ];
 
-// Both branches point at the same tree after the 0.1.2 release, so nothing is
-// left in the experimental channel. Move entries back here when it diverges.
+// The 0.1.3 release ships from experimental. Move release entries into the
+// experimental list only when the branches diverge again.
 export const releaseChanges: ChangeEntry[] = [
+  {
+    date: "2026-12-03",
+    title: "0.1.3 adds signed in-app updates and NeuralFoundry branding",
+    summary:
+      "Published the NeuralFoundry desktop identity and a manual Settings update flow: the app checks GitHub only when asked, downloads the signed NSIS package, verifies its Tauri minisign signature, refuses installs during an active training run, then launches the installer and restarts. Added version-bound signatures, SHA-256 and latest.json publishing, Apache-2.0 license metadata and the updater operations guide.",
+    kind: "Feature",
+    sha: "baf69ad",
+  },
   {
     date: "2026-12-01",
     title: "0.1.2 fixes setup notifications and Alpaca SFT loading",

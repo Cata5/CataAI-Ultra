@@ -171,15 +171,15 @@ separate Tauri minisign signature that the app verifies before launching the
 installer.
 
 The current build is published at
-[Releases: desktop-v0.1.2](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.2)
-(`NeuralFoundry_0.1.2_x64-setup.exe`, 38,402,216 bytes, SHA-256
-`f0fa422b11ddfaeea0410e5b945201a8bec7e792ae0ceda7e939d50d4a6c2622`).
+[Releases: desktop-v0.1.3](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.3)
+(`NeuralFoundry_0.1.3_x64-setup.exe`, 39,990,051 bytes, SHA-256
+`aee50999a0f95ea7e6ec12f84abfd0202d4cbba56e7170a8b14752a1dd1c0214`).
 
 ### In-app updates
 
-The in-app updater ships starting with 0.1.3. Because 0.1.2 and older do not
-include the updater code, the first 0.1.3 install is manual; later releases can
-be installed from **Settings → Application Updates**.
+0.1.3 is the first release with the in-app updater. Because 0.1.2 and older do
+not include the updater code, the first 0.1.3 install is manual; later releases
+can be installed from **Settings → Application Updates**.
 
 The check is manual and runs only after you press **Check for updates**; there is
 no startup phone-home. The app downloads the signed NSIS package from GitHub
