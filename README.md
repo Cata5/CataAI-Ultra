@@ -171,13 +171,13 @@ separate Tauri minisign signature that the app verifies before launching the
 installer.
 
 The current build is published at
-[Releases: desktop-v0.1.3](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.3)
-(`NeuralFoundry_0.1.3_x64-setup.exe`, 39,990,051 bytes, SHA-256
-`aee50999a0f95ea7e6ec12f84abfd0202d4cbba56e7170a8b14752a1dd1c0214`).
+[Releases: desktop-v0.1.4](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.4)
+(`NeuralFoundry_0.1.4_x64-setup.exe`, 39,984,968 bytes, SHA-256
+`c3bae172a0d25675b7c4ce094aecd8b89929aa7081f6d1c5e03d05b8eb29424c`).
 
 ### In-app updates
 
-0.1.3 is the first release with the in-app updater. Because 0.1.2 and older do
+0.1.3 was the first release with the in-app updater. Because 0.1.2 and older do
 not include the updater code, the first 0.1.3 install is manual; later releases
 can be installed from **Settings → Application Updates**.
 

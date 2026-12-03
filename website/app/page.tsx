@@ -22,7 +22,7 @@ const phases = [
     name: "Adoptable",
     status: "In progress",
     body: "A clean Windows laptop, an NVIDIA driver, a download, a training run — no terminal.",
-    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer, the published 0.1.3 release and signed in-app updates.",
+    shipped: "Bootstrap script, CI, one shared schema, portable data root, setup wizard, bundled-Python staging, a tested unsigned NSIS installer, the published 0.1.4 release and signed in-app updates.",
     open: "Clean-machine install proof, update rollback and optional code signing.",
   },
   {
@@ -185,7 +185,7 @@ export default function Home() {
               the React Compiler skips one logs view (AUD-037). GGUF exports were load- and
               generation-tested in llama.cpp b12723 for Q8_0, F16 and F32 in an earlier pass;
               tokenizer metadata remains approximate, and Ollama is unverified because it is
-              not installed. The published 0.1.3 installer is unsigned, so SmartScreen warns
+              not installed. The published 0.1.4 installer is unsigned, so SmartScreen warns
               until a certificate is configured.
             </div>
             <div className="note">
@@ -204,7 +204,7 @@ export default function Home() {
               versioned workspace archives, downgrade refusal, a bootstrap script and CI.
               Portable data paths, real DDP, the setup wizard, GGUF export verified in
               llama.cpp, hyperparameter sweeps, dataset quality audits, the plugin API, the
-              Save Model package exporter, component tests and the unsigned 0.1.3 Windows
+              Save Model package exporter, component tests and the unsigned 0.1.4 Windows
               release landed after the audit was written. The Playwright flow specs exist but
               were not re-run in the latest pass.
             </div>
@@ -293,7 +293,7 @@ export default function Home() {
             </p>
           </div>
           <div className="footer-actions">
-            <a className="button" href={RELEASE_URL}>Download 0.1.3</a>
+            <a className="button" href={RELEASE_URL}>Download 0.1.4</a>
             <a className="text-link" href={REPO}>View repository</a>
           </div>
         </footer>
