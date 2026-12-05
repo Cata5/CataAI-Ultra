@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -16,6 +16,7 @@ import {
   Cpu,
   Settings,
   Terminal,
+  GraduationCap,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -39,6 +40,12 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { name: "Overview", href: "/", icon: LayoutDashboard },
       { name: "Models", href: "/models", icon: Boxes },
+    ],
+  },
+  {
+    label: "Learn",
+    items: [
+      { name: "Academy", href: "/academy", icon: GraduationCap },
     ],
   },
   {
@@ -72,6 +79,10 @@ export const Sidebar: React.FC = () => {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const { telemetry } = useHardwareTelemetry(5000);
+
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 767px)").matches) setCollapsed(true);
+  }, []);
 
   const deviceShort = telemetry?.device_name
     ? telemetry.device_name.replace("NVIDIA GeForce ", "").replace(" Laptop GPU", "")
