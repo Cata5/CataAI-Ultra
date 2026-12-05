@@ -69,7 +69,8 @@ export function AcademyView() {
   const navigate = useCallback((next: AcademyTab) => {
     setTab(next);
     try { window.history.replaceState(null, "", `#${next}`); } catch { /* history is optional */ }
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const reduceMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   }, []);
 
   const remember = useCallback((id: string) => {

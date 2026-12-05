@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AcademyView } from "./AcademyView";
 
 vi.mock("./useAcademyData", async () => {
@@ -49,6 +49,17 @@ describe("AcademyView hash navigation", () => {
 
     expect(screen.getByRole("tab", { name: /Compare/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: /Overview/ })).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("avoids smooth scrolling when reduced motion is requested", () => {
+    vi.mocked(window.matchMedia).mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"), media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }));
+    render(<AcademyView />);
+    fireEvent.click(screen.getByRole("tab", { name: /Compare/ }));
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
   });
 
   it("opens a deep link on first load", () => {
