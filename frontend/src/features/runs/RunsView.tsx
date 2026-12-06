@@ -28,6 +28,7 @@ import {
   BarChart2,
   Terminal,
   Save,
+  NotebookPen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LogsView } from "@/features/logs/LogsView";
@@ -373,6 +374,16 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
             <LineChart className="w-3 h-3 text-[#A3A3A3]" />
             <span>Analytics</span>
           </button>
+          {["COMPLETED", "FAILED", "STOPPED"].includes(String(item.status).toUpperCase()) && (
+            <button
+              onClick={() => router.push("/playbook?from_run=" + encodeURIComponent(item.id))}
+              className="px-2 py-1 rounded bg-[#262626] border border-[#333333] hover:border-[#525252] text-[#A3A3A3] hover:text-[#F2F2F2] transition-colors flex items-center gap-1 text-[10px]"
+              title="Capture this run as a lesson learned"
+            >
+              <NotebookPen className="w-3 h-3 text-[#A3A3A3]" />
+              <span>Lesson</span>
+            </button>
+          )}
         </div>
       ),
     },

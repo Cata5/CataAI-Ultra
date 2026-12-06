@@ -40,6 +40,45 @@ from .state_machine import RunStateMachine
 logger = logging.getLogger("TrainingWorker")
 
 
+def _model_vocab_size(model: Any) -> int:
+    """Reads vocab_size from either a ModelConfig object or a dict config."""
+    config = getattr(model, "config", None)
+    if isinstance(config, dict):
+        try:
+            return int(config.get("vocab_size", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+    try:
+        return int(getattr(config, "vocab_size", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _vocabulary_mismatch_message(
+    model: Any,
+    train_inputs: Any,
+    val_inputs: Any = None,
+) -> Optional[str]:
+    """Returns an error message when dataset token ids exceed the embedding table.
+
+    Custom graph models keep a plain dict config, so the previous
+    getattr(model.config, "vocab_size") check silently returned 0 and every
+    mismatch crashed later with an opaque device-side assert.
+    """
+    model_vocab = _model_vocab_size(model)
+    if model_vocab <= 0:
+        return None
+    tensors = [t for t in (train_inputs, val_inputs) if t is not None and int(t.numel()) > 0]
+    if not tensors:
+        return None
+    observed_max = max(int(t.max().item()) for t in tensors)
+    if observed_max < model_vocab:
+        return None
+    return (
+        f"Dataset token ids reach {observed_max}, but the selected network's "
+        f"vocabulary is {model_vocab}. Choose a tokenizer/network pair with the same vocabulary."
+    )
+
 def _first_int(mapping: Dict[str, Any], keys: List[str], default: int) -> int:
     """Returns the first explicitly provided integer value, treating 0 as valid.
 
@@ -963,14 +1002,9 @@ class TrainingWorkerProcess:
 
             # Token ids outside the embedding table crash the GPU with an opaque
             # "device-side assert"; catch the mismatch before the first step instead.
-            model_vocab = int(getattr(getattr(model, "config", None), "vocab_size", 0) or 0)
-            observed_max = int(train_inputs.max().item()) if train_inputs.numel() else -1
-            if model_vocab and observed_max >= model_vocab:
-                message = (
-                    f"Dataset token ids reach {observed_max}, but the selected network's "
-                    f"vocabulary is {model_vocab}. Choose a tokenizer/network pair with the same vocabulary."
-                )
-                self._fail_run(run_id, message, category="TOKENIZER_MISMATCH")
+            mismatch = _vocabulary_mismatch_message(model, train_inputs, val_inputs)
+            if mismatch:
+                self._fail_run(run_id, mismatch, category="TOKENIZER_MISMATCH")
                 return
         else:
             batch_len = training_cfg.micro_batch_size

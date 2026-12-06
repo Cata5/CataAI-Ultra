@@ -63,6 +63,19 @@ class InferenceEngine:
             except Exception:
                 pass
 
+        if not arch_cfg:
+            # Older/hand-written sidecars may omit config_arch. A Network Studio graph
+            # checkpoint still carries layers_config inside the .pt payload; recover it
+            # so the graph model is rebuilt instead of silently falling back to CausalLM.
+            try:
+                from ..checkpoints.manager import architecture_from_checkpoint
+
+                detected = architecture_from_checkpoint(chk_path).get("config") or {}
+                if isinstance(detected, dict) and detected.get("layers_config"):
+                    arch_cfg = detected
+            except Exception as exc:
+                logger.warning("Could not recover architecture from checkpoint payload: %s", exc)
+
         if arch_cfg:
             from ..training.factory import create_model_from_dict
             try:
@@ -70,6 +83,13 @@ class InferenceEngine:
                 self.model.eval()
             except Exception as e:
                 logger.warning("Could not instantiate custom architecture for inference: %s", e)
+
+        # A Network Studio graph model (GenericModularNetwork) is not a CausalLM: it owns
+        # `blocks` and a dict config, so the CausalLM dimension heuristic below cannot
+        # describe it. Rebuilding it here would silently discard the trained graph.
+        graph_model = hasattr(self.model, "blocks") and isinstance(
+            getattr(self.model, "config", None), dict
+        )
 
         # Inspect checkpoint state_dict directly to verify and auto-adapt model dimensions
         payload = None
@@ -137,7 +157,7 @@ class InferenceEngine:
                         or getattr(curr_cfg, "use_local_conv", False) != chk_local_conv
                         or getattr(curr_cfg, "qk_norm", True) != chk_qk_norm
                     )
-                    if needs_rebuild:
+                    if needs_rebuild and not graph_model:
                         new_cfg = ModelConfig()
                         new_cfg.vocab_size = chk_vocab
                         new_cfg.d_model = chk_d_model
@@ -157,12 +177,20 @@ class InferenceEngine:
         except Exception as e:
             logger.warning("Could not auto-inspect checkpoint tensor shapes: %s", e)
 
-        return self.checkpoint_manager.load_checkpoint(
+        result = self.checkpoint_manager.load_checkpoint(
             checkpoint_path=chk_path,
             model=self.model,
             device=self.device,
             restore_training_state=False,
         )
+        if graph_model and not result.get("exact_match"):
+            raise RuntimeError(
+                "Checkpoint does not match the architecture recorded in its metadata: "
+                f"{chk_path.name}. The graph model was kept as-is, so a partial weight "
+                "load would generate from uninitialised/random parameters. "
+                "Rebuild the network from its saved definition before loading."
+            )
+        return result
 
     @torch.inference_mode()
     def attention_map(self, prompt: str, layer: int = 0, head: int = 0, max_tokens: int = 256) -> Dict[str, Any]:

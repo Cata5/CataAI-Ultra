@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from .estimator import MemoryEstimator, ParameterCalculator
 from .factory import ModelFactory
@@ -43,16 +44,25 @@ class ArchitectureValidator:
         if family in ("decoder_only", "encoder_only", "encoder_decoder", "hybrid"):
             n_q = int(config.get("n_q", 8))
             n_kv = int(config.get("n_kv", 2))
-            d_h = int(config.get("d_h", d_model // n_q))
+            d_h = int(config.get("d_h", d_model // n_q if n_q > 0 else 0))
 
             if n_q <= 0:
                 errors.append("`n_q` (Query heads) must be > 0.")
             if n_kv <= 0:
                 errors.append("`n_kv` (KV heads) must be > 0.")
-            if n_q % n_kv != 0:
+            if n_kv > n_q:
+                errors.append(f"`n_kv` ({n_kv}) cannot exceed `n_q` ({n_q}).")
+            elif n_q > 0 and n_kv > 0 and n_q % n_kv != 0:
                 errors.append(f"`n_q` ({n_q}) must be divisible by `n_kv` ({n_kv}) for GQA/MQA head repetition.")
-            if (n_q * d_h) <= 0:
+            if n_q > 0 and d_model % n_q != 0:
+                errors.append(f"`d_model` ({d_model}) must be divisible by `n_q` ({n_q}).")
+            if d_h <= 0:
                 errors.append(f"Invalid head dimension: n_q={n_q}, d_h={d_h}")
+            elif n_q > 0 and n_q * d_h != d_model:
+                errors.append(
+                    f"`n_q * d_h` ({n_q * d_h}) must equal `d_model` ({d_model}); "
+                    "the attention output width must match the residual stream."
+                )
 
         # 3. Heterogeneous layer checks
         layers_cfg = config.get("layers_config", [])
@@ -60,10 +70,16 @@ class ArchitectureValidator:
             l_dim = int(lspec.get("d_model", d_model))
             if l_dim != d_model:
                 errors.append(f"Layer {idx}: d_model ({l_dim}) does not match backbone dimension ({d_model}).")
-            l_nq = int(lspec.get("n_q", config.get("n_q", 8)))
-            l_nkv = int(lspec.get("n_kv", config.get("n_kv", 2)))
-            if l_nq % l_nkv != 0:
+            l_nq = int(lspec.get("n_q") or config.get("n_q", 8))
+            l_nkv = int(lspec.get("n_kv") or config.get("n_kv", 2))
+            if l_nq <= 0 or l_nkv <= 0:
+                errors.append(f"Layer {idx}: attention head counts must be positive.")
+            elif l_nkv > l_nq:
+                errors.append(f"Layer {idx}: n_kv ({l_nkv}) cannot exceed n_q ({l_nq}).")
+            elif l_nq % l_nkv != 0:
                 errors.append(f"Layer {idx}: n_q ({l_nq}) is not divisible by n_kv ({l_nkv}).")
+            if l_nq > 0 and l_dim % l_nq != 0:
+                errors.append(f"Layer {idx}: d_model ({l_dim}) is not divisible by n_q ({l_nq}).")
 
         return errors
 
@@ -98,6 +114,25 @@ class ArchitectureValidator:
                 "valid": False,
                 "stage": "model_instantiation",
                 "errors": [f"Failed to instantiate model: {e}"],
+            }
+
+        # 2b. Composed blocks: every stage chain is probed with the real width so
+        # a primitive that changes [B, S, D] fails validation instead of step 1.
+        probe_errors = []
+        probe_d_model = int(getattr(model, "d_model", config.get("d_model", 512)) or 512)
+        for index, block in enumerate(getattr(model, "blocks", None) or []):
+            probe = getattr(block, "validate_shape", None)
+            if probe is None:
+                continue
+            try:
+                probe(probe_d_model)
+            except Exception as exc:
+                probe_errors.append(f"Layer {index}: {exc}")
+        if probe_errors:
+            return {
+                "valid": False,
+                "stage": "stage_contract",
+                "errors": probe_errors,
             }
 
         # 3. Forward pass verification
@@ -138,10 +173,33 @@ class ArchitectureValidator:
         # 4. Backward pass & gradient propagation verification
         try:
             model.zero_grad()
-            if family in ("mlp", "cnn"):
-                loss = logits.sum()
+            # Exercise the loss the trainer will actually use. Summing the logits
+            # (the previous behaviour) hid mis-shaped inputs and NaN/Inf logits,
+            # so a config could pass preflight and then fail at step 1.
+            if logits.dim() == 2:
+                classes = int(logits.shape[-1])
+                if classes < 2:
+                    loss = F.mse_loss(logits.float(), torch.zeros_like(logits.float()))
+                else:
+                    class_labels = torch.randint(0, classes, (batch_size,), device=target_device)
+                    loss = F.cross_entropy(logits.float(), class_labels)
+            elif logits.dim() == 3:
+                loss = F.cross_entropy(
+                    logits[..., :-1, :].reshape(-1, logits.shape[-1]).float(),
+                    dummy_labels[..., 1:].reshape(-1),
+                )
             else:
-                loss = logits[..., :-1, :].contiguous().sum()
+                return {
+                    "valid": False,
+                    "stage": "forward_pass",
+                    "errors": [f"Unexpected logits rank {logits.dim()} (shape {list(logits.shape)})."],
+                }
+            if not bool(torch.isfinite(loss)):
+                return {
+                    "valid": False,
+                    "stage": "loss_computation",
+                    "errors": [f"Task loss is not finite ({float(loss)})."],
+                }
             loss.backward()
 
             zero_grad_params = []
@@ -174,6 +232,7 @@ class ArchitectureValidator:
             "total_parameters": params_info["total_parameters"],
             "parameter_breakdown": params_info,
             "memory_estimate": memory_info,
+            "task_loss": float(loss.detach()),
             "message": "Architecture verified: forward, backward, and gradient flow confirmed successfully.",
         }
 

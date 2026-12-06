@@ -525,8 +525,21 @@ class CheckpointManager:
                 "sha256": digest,
                 "total_params": sum(p.numel() for p in model.parameters()),
                 "training_config": training_config or {},
-                "network_id": (training_config or {}).get("network_id"),
-                "config_arch": (training_config or {}).get("arch") or (training_config or {}).get("config_arch"),
+                "network_id": (training_config or {}).get("network_id")
+                or (training_config or {}).get("id"),
+                "config_arch": (
+                    (training_config or {}).get("arch")
+                    or (training_config or {}).get("config_arch")
+                    or (
+                        training_config
+                        if isinstance(training_config, dict)
+                        and any(
+                            key in training_config
+                            for key in ("layers_config", "d_model", "vocab_size")
+                        )
+                        else None
+                    )
+                ),
             }
             meta_path = target_path.with_suffix(".json")
             try:

@@ -34,41 +34,76 @@ class TestStudioAPI(AioHTTPTestCase):
 
     async def test_budget_recommend_endpoint(self):
         resp = await self.client.post(
-        "/api/networks/budget_recommend",
-        json={
-        "target_params": "20M",
-        "architecture": {
-        "architecture_type": "hybrid_cnn_transformer",
-        "vocab_size": 12288,
-        "d_model": 512,
-        "n_layers": 16,
-        "n_q": 8,
-        "n_kv": 2,
-        "d_ff": 1280,
-        "kernel_size": 4,
-        "tied_embeddings": True,
-        },
-        },
+            "/api/networks/budget_recommend",
+            json={
+                "target_params": "20M",
+                "architecture": {
+                    "architecture_type": "hybrid_cnn_transformer",
+                    "vocab_size": 12288,
+                    "d_model": 512,
+                    "n_layers": 16,
+                    "n_q": 8,
+                    "n_kv": 2,
+                    "d_ff": 1280,
+                    "kernel_size": 4,
+                    "use_local_conv": False,
+                    "tied_embeddings": True,
+                },
+            },
         )
         assert resp.status == 200
         plan = await resp.json()
         assert plan["config"]["d_model"] == 384
         assert plan["config"]["n_layers"] == 11
+        assert plan["config"]["d_ff"] == 864
+        assert plan["recommended_parameters"] == 20_001_408
         assert plan["relative_error"] < 0.01
+        assert plan["source"] == "architecture_search"
+        assert plan["candidates"]
+        assert plan["candidates"][0]["selected"] is True
+        assert plan["candidates"][0]["config"]["n_q"] * plan["candidates"][0]["config"]["d_h"] == plan["config"]["d_model"]
+        assert plan["score_breakdown"]
+        assert plan["candidates"][0]["estimated_finetune_vram_gb"] > 0
+
+
+    async def test_budget_recommend_reports_hardware_memory_fields(self):
+        resp = await self.client.post(
+            "/api/networks/budget_recommend",
+            json={
+                "target_params": "100M",
+                "architecture": {"parallelogram": False, "vocab_size": 12288},
+                "hardware_total_vram_gb": 6.0,
+                "micro_batch_size": 2,
+                "seq_len": 1024,
+                "tolerance": 0.01,
+            },
+        )
+        assert resp.status == 200
+        plan = await resp.json()
+        candidate = plan["candidates"][0]
+        memory = candidate["memory"]
+        assert memory["kv_cache_mb"] > 0
+        assert memory["full_finetune_vram_gb"] > 0
+        assert (
+            memory["quantized_4bit_inference_vram_gb"]
+            <= memory["quantized_inference_vram_gb"]
+        )
+        assert isinstance(memory["fits_training_vram"], bool)
+        assert plan["within_tolerance"] is True
 
     async def test_budget_recommend_keeps_mqa(self):
         resp = await self.client.post(
-        "/api/networks/budget_recommend",
-        json={
-        "target_params": 100_000_000,
-        "architecture": {
-        "architecture_type": "hybrid_cnn_transformer",
-        "n_q": 15,
-        "n_kv": 1,
-        "kernel_size": 4,
-        },
-        "attention_type": "mqa",
-        },
+            "/api/networks/budget_recommend",
+            json={
+                "target_params": 100_000_000,
+                "architecture": {
+                    "architecture_type": "hybrid_cnn_transformer",
+                    "n_q": 15,
+                    "n_kv": 1,
+                    "kernel_size": 4,
+                },
+                "attention_type": "mqa",
+            },
         )
         assert resp.status == 200
         plan = await resp.json()
@@ -76,11 +111,63 @@ class TestStudioAPI(AioHTTPTestCase):
         assert plan["config"]["n_kv"] == 1
 
     async def test_budget_recommend_rejects_invalid_target(self):
+        for target in ("not-a-number", "inf", "nan"):
+            with self.subTest(target=target):
+                resp = await self.client.post(
+                    "/api/networks/budget_recommend",
+                    json={"target_params": target},
+                )
+                assert resp.status == 400
+
+    async def test_budget_recommend_accepts_zero_tolerance(self):
         resp = await self.client.post(
-        "/api/networks/budget_recommend",
-        json={"target_params": "not-a-number"},
+            "/api/networks/budget_recommend",
+            json={"target_params": "100M", "tolerance": 0},
         )
-        assert resp.status == 400
+        assert resp.status == 200
+        plan = await resp.json()
+        assert plan["tolerance"] == 0
+
+    async def test_budget_recommend_rejects_out_of_range_tolerance(self):
+        for tolerance in (-0.01, 0.26, 0.5):
+            with self.subTest(tolerance=tolerance):
+                resp = await self.client.post(
+                    "/api/networks/budget_recommend",
+                    json={"target_params": "100M", "tolerance": tolerance},
+                )
+                assert resp.status == 400
+
+    async def test_budget_recommend_auto_compares_layouts(self):
+        resp = await self.client.post(
+            "/api/networks/budget_recommend",
+            json={
+                "target_params": "500M",
+                "architecture": {"vocab_size": 12288},
+                "attention_type": "auto",
+                "hardware_total_vram_gb": 24,
+            },
+        )
+        assert resp.status == 200
+        plan = await resp.json()
+        layouts = {candidate["attention_type"] for candidate in plan["candidates"]}
+        assert layouts == {"mha", "gqa", "mqa"}
+        for candidate in plan["candidates"]:
+            assert candidate["n_q"] * candidate["d_h"] == candidate["d_model"]
+            assert candidate["n_q"] % candidate["n_kv"] == 0
+            assert "score_details" in candidate
+            assert "feasibility" in candidate
+
+    async def test_budget_recommend_honours_untied_embeddings(self):
+        resp = await self.client.post(
+            "/api/networks/budget_recommend",
+            json={
+                "target_params": "10M",
+                "architecture": {"vocab_size": 4096, "tied_embeddings": False},
+            },
+        )
+        assert resp.status == 200
+        plan = await resp.json()
+        assert plan["config"]["tie_word_embeddings"] is False
 
 
     async def test_local_origin_is_reflected(self):

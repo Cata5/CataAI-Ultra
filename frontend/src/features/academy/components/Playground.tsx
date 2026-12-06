@@ -14,6 +14,7 @@ import {
   type PlaygroundIssue,
 } from "../architecture";
 import type { ExplanationLevel } from "../content";
+import type { AcademyTab } from "../types";
 import { Badge, ParamBar, SectionHeader, Spinner } from "./shared";
 
 interface PlaygroundProps {
@@ -21,7 +22,7 @@ interface PlaygroundProps {
   existingIds: string[];
   level: ExplanationLevel;
   onSaved: (id: string) => void;
-  onNavigate: (tab: "explore" | "compare") => void;
+  onNavigate: (tab: AcademyTab) => void;
 }
 
 function makeId(name: string, existing: string[]): string {
@@ -204,7 +205,7 @@ export function Playground({ arch, existingIds, level, onSaved, onNavigate }: Pl
               <button type="button" className={styles.primaryButton} disabled={!canSave} onClick={() => void save()}>{saving ? <Spinner label="Saving" /> : <Save size={14} />}{saving ? "Saving new architecture…" : "Save as new architecture"}</button>
               <div className={styles.saveHint}>Writes <code>{id || "new id"}</code> to the registry with the shape above. The base config stays untouched.</div>
               {saveError && <div className={styles.validationError}><TriangleAlert size={13} /><span>{saveError}</span></div>}
-              {savedId && <div className={styles.successBox}><Check size={14} /><div><strong>Saved as {savedId}</strong><span>The new architecture is in the registry and will appear in Explorer.</span><button type="button" className={styles.inlineLink} onClick={() => onNavigate("explore")}>Open Explorer <ArrowRight size={12} /></button></div></div>}
+              {savedId && <div className={styles.successBox}><Check size={14} /><div><strong>Saved as {savedId}</strong><span>The new architecture is in the registry and will appear in the library.</span><button type="button" className={styles.inlineLink} onClick={() => onNavigate("home")}>Open Overview <ArrowRight size={12} /></button></div></div>}
             </section>
           </div>
         </aside>

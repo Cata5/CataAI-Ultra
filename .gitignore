@@ -21,6 +21,8 @@ htmlcov/
 /checkpoints/
 /data/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 
@@ -31,6 +33,7 @@ htmlcov/
 *.gguf
 *.onnx
 *.pth
+/models/test_saved_model/
 
 # Workspaces user data (keep structure, ignore large local data)
 workspaces/*

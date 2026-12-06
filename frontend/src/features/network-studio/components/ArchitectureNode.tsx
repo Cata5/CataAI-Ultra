@@ -10,20 +10,45 @@ import {
   Binary,
   CheckCircle2,
   AlertCircle,
+  Circle,
   Info,
 } from "lucide-react";
 
+export type ArchitectureNodeLevel = "layer" | "module" | "architecture";
+
 export interface ArchitectureNodeData {
   label: string;
-  category: "embedding" | "attention" | "feedforward" | "norm" | "structural" | "convolution";
+  category: string;
+  categoryName?: string;
+  componentId?: string;
+  componentLevel?: ArchitectureNodeLevel;
+  componentDescription?: string;
+  componentInput?: string;
+  componentOutput?: string;
+  componentParameterFormula?: string;
   layerType: string;
   config: Record<string, any>;
   params?: number;
   inputShape?: string;
   outputShape?: string;
   isValid?: boolean;
+  previewErrors?: string[];
+  /** Ordered primitives this block runs before its own component. */
+  stages?: { id: string; config: Record<string, any> }[];
   onShowInfo?: (layerType: string) => void;
 }
+
+const LEVEL_LABELS: Record<ArchitectureNodeLevel, string> = {
+  layer: "Layer",
+  module: "Module",
+  architecture: "Architecture Block",
+};
+
+const LEVEL_COLORS: Record<ArchitectureNodeLevel, string> = {
+  layer: "text-[#a3a3a3]",
+  module: "text-[#67e8f9]",
+  architecture: "text-[#fbbf24]",
+};
 
 export const ArchitectureNode: React.FC<any> = memo(({ data, selected }: any) => {
   const nodeData = (data || {}) as ArchitectureNodeData;
@@ -36,6 +61,7 @@ export const ArchitectureNode: React.FC<any> = memo(({ data, selected }: any) =>
           ? "bg-[#262626] border-[#A3A3A3] shadow-md"
           : "bg-[#202020] border-[#333333] hover:border-[#404040]"
       )}
+      title={nodeData.componentDescription}
     >
       {/* Target input port */}
       <Handle
@@ -77,7 +103,12 @@ export const ArchitectureNode: React.FC<any> = memo(({ data, selected }: any) =>
               <Info className="w-3 h-3" />
             </button>
           )}
-          {nodeData.isValid !== false ? (
+          {nodeData.isValid === undefined ? (
+            <Circle
+              className="w-3 h-3 text-[#525252]"
+              aria-label="Not validated"
+            />
+          ) : nodeData.isValid ? (
             <CheckCircle2 className="w-3 h-3 text-[#4ade80]" />
           ) : (
             <AlertCircle className="w-3 h-3 text-[#f87171]" />
@@ -91,6 +122,15 @@ export const ArchitectureNode: React.FC<any> = memo(({ data, selected }: any) =>
           <span>TYPE:</span>
           <span className="text-[#A3A3A3] font-medium">{nodeData.layerType}</span>
         </div>
+
+        {nodeData.componentLevel && (
+          <div className="flex justify-between items-center">
+            <span>LEVEL:</span>
+            <span className={cn("font-medium", LEVEL_COLORS[nodeData.componentLevel])}>
+              {LEVEL_LABELS[nodeData.componentLevel]}
+            </span>
+          </div>
+        )}
 
         {nodeData.inputShape && (
           <div className="flex justify-between items-center">
@@ -108,6 +148,27 @@ export const ArchitectureNode: React.FC<any> = memo(({ data, selected }: any) =>
           </div>
         )}
       </div>
+
+      {/* Composed stages run inside this block, so the canvas shows them. */}
+      {Array.isArray(nodeData.stages) && nodeData.stages.length > 0 && (
+        <div className="mt-1.5 pt-1.5 border-t border-[#262626] space-y-0.5">
+          <div className="flex items-center justify-between text-[9px] text-[#666666]">
+            <span>STAGES:</span>
+            <span className="font-mono-num text-[#67e8f9]">{nodeData.stages.length}</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {nodeData.stages.map((stage, index) => (
+              <span
+                key={stage.id + ":" + String(index)}
+                className="rounded border border-[#164e63] bg-[#082f49]/60 px-1 py-px text-[8px] text-[#67e8f9]"
+                title={"Stage " + String(index + 1) + ": " + stage.id}
+              >
+                {String(index + 1)}. {stage.id}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Source output port */}
       <Handle

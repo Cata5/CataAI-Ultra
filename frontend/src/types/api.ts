@@ -277,7 +277,11 @@ export interface NetworkConfig {
   description?: string;
   task_type?: string;
   architecture_type?: string;
+  architecture_family?: string;
   layers?: any[];
+  layers_config?: any[];
+  nodes?: any[];
+  edges?: any[];
   vocab_size?: number;
   d_model?: number;
   n_layers?: number;
@@ -301,6 +305,95 @@ export interface NetworkConfig {
     total_training_vram_mb: number;
     fits_6gb_gpu: boolean;
   };
+}
+
+export type ComponentLevel = "layer" | "module" | "architecture";
+
+export interface ComponentConfigField {
+  key: string;
+  label: string;
+  type: "int" | "float" | "bool" | "str";
+  default: any;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  description: string;
+  unit?: string;
+}
+
+export interface ComponentChild {
+  component_id: string;
+  role: string;
+}
+
+export interface NetworkComponent {
+  id: string;
+  name: string;
+  level: ComponentLevel;
+  level_label: string;
+  category: string;
+  icon: string;
+  description: string;
+  input_contract: string;
+  output_contract: string;
+  default_config: Record<string, any>;
+  config_schema: ComponentConfigField[];
+  validation: string[];
+  parameter_formula: string;
+  pytorch_reference: string;
+  factory: string;
+  children: ComponentChild[];
+  expandable: boolean;
+  has_parameters: boolean;
+  serialization: Record<string, any>;
+  training: boolean;
+  inference: boolean;
+  dtypes: string[];
+  devices: string[];
+  dependencies: string[];
+  optional_dependencies: string[];
+  tags: string[];
+  notes: string;
+  internal_options: Record<string, string>;
+  legacy_layer_types: string[];
+  available: boolean;
+  /** True when this component can run inside a composed block as a stage. */
+  stage_composable?: boolean;
+}
+
+export interface NetworkComponentCategory {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  order: number;
+  count: number;
+  level_counts: Record<ComponentLevel, number>;
+}
+
+export interface NetworkComponentCatalog {
+  version: string;
+  categories: NetworkComponentCategory[];
+  components: NetworkComponent[];
+  levels: { id: ComponentLevel; label: string }[];
+  optional_dependencies: Record<string, boolean>;
+  unavailable: { id: string; name: string; reason: string; dependency: string | null }[];
+  legacy_layer_types: Record<string, string>;
+  counts: Record<"total" | ComponentLevel, number>;
+}
+
+export interface NetworkComponentPreview {
+  component_id: string;
+  valid: boolean;
+  errors: string[];
+  normalized_config?: Record<string, any>;
+  parameter_count: number;
+  parameter_breakdown: Record<string, number>;
+  input_contract?: string;
+  output_contract?: string;
+  children?: ComponentChild[];
+  pytorch_reference?: string;
 }
 
 export interface PipelinePhase {
@@ -337,6 +430,443 @@ export interface SystemLogEntry {
   source: "WORKER" | "BACKEND" | "TAURI" | "SYSTEM" | "DATABASE";
   message: string;
   raw: string;
+}
+
+
+// -------------------- Training Playbook: Lessons Learned --------------------
+
+export type LessonStatus = "draft" | "published" | "archived";
+export type LessonOutcome = "success" | "failure" | "mixed" | "unknown";
+export type LessonEvidenceLevel =
+  | "personal_observation"
+  | "repeated_pattern"
+  | "experimentally_validated"
+  | "best_practice";
+
+export interface LessonSetup {
+  experiment_name?: string;
+  dataset_name?: string;
+  dataset_size?: string;
+  model_name?: string;
+  parameter_count?: string;
+  batch_size?: string;
+  grad_accumulation?: string;
+  effective_batch_size?: string;
+  learning_rate?: string;
+  optimizer?: string;
+  scheduler?: string;
+  weight_decay?: string;
+  grad_clip?: string;
+  sequence_length?: string;
+  precision?: string;
+  hardware?: string;
+  notes?: string;
+}
+
+export interface LessonMetricEvidence {
+  label: string;
+  value: string;
+  step?: number | null;
+}
+
+export interface LessonObservations {
+  expected?: string;
+  actual?: string;
+  symptoms?: string[];
+  suspected_cause?: string;
+  metric_evidence?: LessonMetricEvidence[];
+}
+
+export interface LessonSolution {
+  changes?: string;
+  experiment_result?: string;
+  worked?: "yes" | "no" | "partly" | "unknown";
+  alternative?: string;
+}
+
+export interface LessonRecommendation {
+  id?: string;
+  text: string;
+  evidence_level: LessonEvidenceLevel;
+  issue_tags?: string[];
+}
+
+export interface LessonAttempt {
+  id?: string;
+  label: string;
+  run_id?: string | null;
+  outcome: LessonOutcome;
+  illustrative?: boolean;
+  setup?: Record<string, string>;
+  observations?: string;
+  metrics_summary?: Record<string, number> | null;
+  run_available?: boolean;
+  current_run_status?: string | null;
+}
+
+export interface LessonAutoContext {
+  run_id?: string;
+  run_available?: boolean;
+  run_name?: string;
+  status?: string;
+  error_message?: string | null;
+  captured_at?: number;
+  config?: Record<string, any>;
+  dataset?: {
+    id?: string;
+    name?: string;
+    format?: string;
+    token_count?: number;
+    sample_count?: number;
+    revision?: string;
+    file_available?: boolean;
+  } | null;
+  metrics_summary?: Record<string, any> | null;
+  series?: Record<string, Array<{ step: number; value: number }>>;
+  alerts?: Array<{ level?: string; message?: string; created_at?: number }>;
+  log_excerpt?: string[];
+  signals?: Array<{ key: string; label: string; detail: string; severity?: string }>;
+  limitations?: string[];
+}
+
+export interface LessonDocument {
+  schema_version?: number;
+  setup?: LessonSetup;
+  observations?: LessonObservations;
+  solution?: LessonSolution;
+  takeaway?: string;
+  recommendations?: LessonRecommendation[];
+  attempts?: LessonAttempt[];
+  auto_context?: LessonAutoContext | null;
+  field_sources?: { setup?: string; observations?: string; solution?: string };
+  example_note?: string;
+  copied_from?: { id: string; title: string; is_example?: boolean };
+  adapted_from_example?: boolean;
+}
+
+export interface LessonSummary {
+  id: string;
+  title: string;
+  description?: string;
+  category: string;
+  status: LessonStatus;
+  outcome: LessonOutcome;
+  model_name?: string | null;
+  architecture?: string | null;
+  parameter_count?: number | null;
+  lesson_date?: string | null;
+  source_kind: "manual" | "run" | "example";
+  source_run_id?: string | null;
+  tags: string[];
+  issue_tags: string[];
+  is_example: boolean;
+  created_at?: number | string;
+  updated_at?: number | string;
+  archived_at?: number | string | null;
+  takeaway?: string;
+  setup?: LessonSetup;
+  symptoms?: string[];
+  recommendation_count?: number;
+  attempt_count?: number;
+  relation?: string;
+}
+
+export interface LessonRelated extends LessonSummary {
+  relation?: string;
+}
+
+export interface LessonRecord extends LessonSummary {
+  document: LessonDocument;
+  source_run_available?: boolean;
+  source_run?: {
+    id: string;
+    name?: string;
+    status?: string;
+    error_message?: string | null;
+    updated_at?: number | string;
+    dataset_source?: string;
+  } | null;
+  related?: LessonRelated[];
+  revision_count?: number;
+  latest_revision?: number;
+}
+
+export interface LessonStats {
+  documented_experiments: number;
+  successful_experiments: number;
+  failed_experiments: number;
+  lessons_created: number;
+  published: number;
+  drafts: number;
+  archived: number;
+  examples: number;
+  top_problems: Array<{ issue: string; count: number }>;
+  by_category: Array<{ category: string; count: number }>;
+  recent: LessonSummary[];
+}
+
+export interface LessonFacetValue {
+  value: string;
+  count: number;
+}
+
+export interface LessonFacets {
+  categories: LessonFacetValue[];
+  outcomes: LessonFacetValue[];
+  models: LessonFacetValue[];
+  architectures: LessonFacetValue[];
+  issues: LessonFacetValue[];
+  tags: LessonFacetValue[];
+}
+
+export interface LessonFilters {
+  q?: string;
+  category?: string;
+  outcome?: string;
+  model?: string;
+  architecture?: string;
+  issue?: string;
+  tag?: string;
+  status?: LessonStatus | "";
+  include_examples?: boolean;
+  examples_only?: boolean;
+  include_archived?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface LessonListResponse {
+  lessons: LessonSummary[];
+  total: number;
+  stats: LessonStats;
+  facets: LessonFacets;
+}
+
+export interface LessonSourceResponse {
+  draft: {
+    title?: string;
+    description?: string;
+    category?: string;
+    status?: LessonStatus;
+    outcome?: LessonOutcome;
+    source_kind?: string;
+    source_run_id?: string | null;
+    model_name?: string | null;
+    architecture?: string | null;
+    parameter_count?: number | null;
+    tags?: string[];
+    issue_tags?: string[];
+    document: LessonDocument;
+  };
+  context: LessonAutoContext;
+  related: LessonRelated[];
+}
+
+export interface LessonInsight {
+  id?: string;
+  text: string;
+  evidence_level: LessonEvidenceLevel;
+  issue_tags: string[];
+  lesson_id: string;
+  lesson_title: string;
+  category: string;
+  is_example: boolean;
+  updated_at?: number | string;
+}
+
+export interface LessonInsightsResponse {
+  insights: LessonInsight[];
+  total: number;
+  evidence_counts: Record<LessonEvidenceLevel, number>;
+  note: string;
+}
+
+export interface LessonExportResult {
+  filename: string;
+  content: string;
+}
+
+
+
+// -------------------- Training Playbook: deterministic analysis --------------------
+
+export type PlaybookSeverity = "critical" | "warning" | "suggestion" | "info";
+export type PlaybookConfidence = "low" | "medium" | "high";
+export type PlaybookConfirmation = "confirmed" | "potential";
+export type PlaybookCheckStatus = "pass" | "attention" | "unknown";
+
+export interface PlaybookEvidence {
+  label: string;
+  value: string | number;
+  source?: string;
+}
+
+export interface PlaybookApply {
+  label: string;
+  patch: Record<string, number | string | boolean | null>;
+  rationale?: string;
+}
+
+export interface PlaybookRecommendation {
+  id: string;
+  rule_id: string;
+  title: string;
+  severity: PlaybookSeverity;
+  confidence: PlaybookConfidence;
+  confirmation: PlaybookConfirmation;
+  category: string;
+  summary: string;
+  evidence: PlaybookEvidence[];
+  why: string;
+  actions: string[];
+  expected_effect: string;
+  references: string[];
+  scope: "preflight" | "live";
+  issue_tags: string[];
+  apply: PlaybookApply | null;
+}
+
+export interface PlaybookChecklistItem {
+  id: string;
+  label: string;
+  category: string;
+  question: string;
+  why: string;
+  beginner: string;
+  advanced: string;
+  kb_refs: string[];
+  status: PlaybookCheckStatus;
+  value: string;
+  detail: string;
+}
+
+export interface PlaybookMetricsSummary {
+  points: number;
+  first_step: number;
+  last_step: number;
+  first_train_loss: number | null;
+  last_train_loss: number | null;
+  best_train_loss: number | null;
+  best_val_loss: number | null;
+  best_val_step: number | null;
+  last_val_loss: number | null;
+  last_val_step: number | null;
+  train_accuracy: number | null;
+  val_accuracy: number | null;
+  grad_norm: number | null;
+  max_grad_norm: number | null;
+  median_grad_norm: number | null;
+  vram_used_gb: number | null;
+  peak_vram_gb: number | null;
+  tok_per_sec: number | null;
+  steps_per_second: number | null;
+  last_timestamp: number | null;
+  learning_rate: number | null;
+  sched_phase: string | null;
+  sched_factor: number | null;
+  total_steps: number | null;
+  progress_pct: number | null;
+  current_epoch: number | null;
+  target_epochs: number | null;
+  epoch_pct: number | null;
+  train_series: Array<[number, number]>;
+  val_series: Array<[number, number]>;
+  grad_series: number[];
+  tok_series: number[];
+}
+
+export interface PlaybookSeriesPoint {
+  step: number;
+  train_loss?: number;
+  val_loss?: number;
+  grad_norm?: number;
+  vram_used_gb?: number;
+  tok_per_sec?: number;
+  learning_rate?: number;
+}
+
+export interface PlaybookAnalysisContext {
+  task: string;
+  run_id: string | null;
+  run_name: string | null;
+  run_status: string | null;
+  dataset_name: string | null;
+  network_name: string | null;
+  parameters: number | null;
+  train_tokens: number | null;
+  val_tokens: number | null;
+  tokens_per_step: number | null;
+  updates_per_epoch: number | null;
+  total_steps: number | null;
+  steps_source: string;
+  workspace_id?: string;
+}
+
+export interface PlaybookAnalysis {
+  schema_version: number;
+  generated_at: number;
+  scope: "preflight" | "live";
+  counts: Record<PlaybookSeverity | "confirmed" | "potential", number>;
+  checklist_counts: Record<PlaybookCheckStatus, number>;
+  headline: string;
+  checklist: PlaybookChecklistItem[];
+  recommendations: PlaybookRecommendation[];
+  confirmed: string[];
+  potential: string[];
+  metrics: PlaybookMetricsSummary | null;
+  series: PlaybookSeriesPoint[];
+  limitations: string[];
+  context: PlaybookAnalysisContext;
+  generated_by: string;
+}
+
+export interface PlaybookKnowledgeArticle {
+  id: string;
+  title: string;
+  category: string;
+  summary: string;
+  symptoms: string[];
+  likely_causes: string[];
+  diagnosis: string[];
+  fixes: string[];
+  prevention: string;
+  beginner: string;
+  advanced: string;
+  metrics: string[];
+  references: string[];
+  tags: string[];
+  evidence: string;
+}
+
+export interface PlaybookCatalog {
+  schema_version: number;
+  categories: string[];
+  checklist: Array<{
+    id: string;
+    label: string;
+    category: string;
+    question: string;
+    why: string;
+    beginner: string;
+    advanced: string;
+    kb_refs: string[];
+  }>;
+  knowledge: PlaybookKnowledgeArticle[];
+  severity_guide: Array<{ id: string; label: string; description: string }>;
+  evidence_guide: Array<{ id: string; label: string; description: string }>;
+}
+
+export interface PlaybookAnalysisRequest {
+  config?: Record<string, unknown>;
+  dataset_id?: string | null;
+  network_id?: string | null;
+  run_id?: string | null;
+  include_live?: boolean;
+  hardware?: Record<string, unknown> | null;
+  live?: Record<string, unknown> | null;
+  dataset?: Record<string, unknown> | null;
+  network?: Record<string, unknown> | null;
+  metrics?: Array<Record<string, unknown>>;
 }
 
 export interface WebSocketEvent {

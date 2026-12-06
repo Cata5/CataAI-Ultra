@@ -113,31 +113,6 @@ export function ParamBar({ breakdown, compact = false }: { breakdown: ParamBreak
   );
 }
 
-export function ArchitectureFingerprint({ arch, size = 220 }: { arch: NormalizedArchitecture; size?: number }) {
-  const layers = arch.layers.slice(0, 16);
-  const max = Math.max(...layers.map((layer) => layer.params), 1);
-  const width = size;
-  const height = Math.max(54, Math.min(92, size * 0.34));
-  const gap = 4;
-  const barWidth = Math.max(4, (width - gap * (layers.length - 1) - 16) / Math.max(1, layers.length));
-  const hasAttention = arch.attentionMode !== "none";
-  return (
-    <svg className={styles.fingerprint} width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-      <defs>
-        <linearGradient id={`fp-${arch.id.replace(/[^a-z0-9]/gi, "")}`} x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0%" stopColor={hasAttention ? "var(--ac-cyan)" : "var(--ac-amber)"} stopOpacity="0.35" />
-          <stop offset="100%" stopColor={hasAttention ? "var(--ac-violet)" : "var(--ac-amber)"} stopOpacity="0.95" />
-        </linearGradient>
-      </defs>
-      {layers.map((layer, index) => {
-        const barHeight = 8 + (layer.params / max) * (height - 20);
-        return <rect key={layer.index} x={8 + index * (barWidth + gap)} y={height - barHeight - 4} width={barWidth} height={barHeight} rx={2} fill={`url(#fp-${arch.id.replace(/[^a-z0-9]/gi, "")})`} opacity={0.35 + 0.65 * (index + 1) / layers.length} />;
-      })}
-      <line x1="8" y1={height - 2} x2={width - 8} y2={height - 2} stroke="var(--ac-line)" strokeWidth="1" />
-    </svg>
-  );
-}
-
 export function HeadTopology({ nQ, nKv, compact = false }: { nQ: number; nKv: number; compact?: boolean }) {
   const q = Math.min(nQ, compact ? 8 : 12);
   const kv = Math.min(nKv, q);

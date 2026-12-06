@@ -1,0 +1,596 @@
+{
+  "schema_version": 1,
+  "examples": [
+    {
+      "id": "example_small_dataset_large_batch",
+      "example_key": "small_dataset_large_batch",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Small Dataset + Large Batch Size",
+      "description": "Educational example: when a tiny dataset is paired with a large batch, each epoch contains very few optimizer steps and the model can memorise the data.",
+      "category": "Dataset & Data Quality",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "small_dataset",
+        "large_batch",
+        "memorization"
+      ],
+      "issue_tags": [
+        "small_dataset",
+        "large_batch",
+        "overfitting"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "A small instruction-tuning set",
+          "dataset_size": "A few thousand examples",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "Very large relative to the dataset",
+          "grad_accumulation": "",
+          "effective_batch_size": "One or two optimizer steps per epoch",
+          "learning_rate": "",
+          "optimizer": "Any",
+          "scheduler": "",
+          "weight_decay": "",
+          "grad_clip": "",
+          "sequence_length": "",
+          "precision": "",
+          "hardware": "",
+          "notes": "Illustrative configuration; no real run is represented."
+        },
+        "observations": {
+          "expected": "A large batch would give a stable gradient and fast training.",
+          "actual": "The loss can fall quickly on training batches while validation stops improving. With very few steps per epoch, the model sees the same examples repeatedly.",
+          "symptoms": [
+            "Validation loss flattens or rises early",
+            "Train/validation gap widens",
+            "Few optimizer steps per epoch"
+          ],
+          "suspected_cause": "Too few optimizer updates per epoch and too little data diversity for the batch size.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Reduce the micro-batch, increase gradient accumulation for the same effective batch, and check how many optimizer steps one epoch actually provides.",
+          "experiment_result": "Compare identical token budgets and record both effective batch size and optimizer steps per epoch. Change one variable at a time.",
+          "worked": "partly",
+          "alternative": "If the dataset is genuinely small, add data or use a smaller model before increasing epochs."
+        },
+        "takeaway": "Batch size is not only a memory setting. On a small dataset it also controls how many learning opportunities the optimizer gets per epoch.",
+        "recommendations": [
+          {
+            "id": "rec_small_dataset_large_batch_1",
+            "text": "Record optimizer steps per epoch alongside batch size when documenting small-dataset experiments.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "small_dataset",
+              "large_batch"
+            ]
+          },
+          {
+            "id": "rec_small_dataset_large_batch_2",
+            "text": "Do not conclude that a larger batch is universally better from one run where several settings changed.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "small_dataset",
+              "large_batch"
+            ]
+          }
+        ],
+        "attempts": [],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    },
+    {
+      "id": "example_exploding_gradient_norm",
+      "example_key": "exploding_gradient_norm",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Exploding Gradient Norm",
+      "description": "Educational example: gradient norm rising sharply before loss diverges is a signal to inspect clipping, learning rate, and precision.",
+      "category": "Gradient Stability",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "gradient_clip",
+        "grad_norm",
+        "stability"
+      ],
+      "issue_tags": [
+        "exploding_gradients",
+        "high_grad_norm"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "",
+          "dataset_size": "",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "",
+          "grad_accumulation": "",
+          "effective_batch_size": "",
+          "learning_rate": "A high peak learning rate",
+          "optimizer": "Muon or AdamW",
+          "scheduler": "",
+          "weight_decay": "",
+          "grad_clip": "Disabled or set very high",
+          "sequence_length": "",
+          "precision": "Mixed precision",
+          "hardware": "",
+          "notes": "Illustrative configuration; no real run is represented."
+        },
+        "observations": {
+          "expected": "Loss should decrease smoothly after warmup.",
+          "actual": "Gradient norm can spike by orders of magnitude; loss may jump or become non-finite shortly afterwards. The exact threshold is model- and scale-dependent.",
+          "symptoms": [
+            "Gradient norm spikes",
+            "Loss jumps upward",
+            "Non-finite loss follows"
+          ],
+          "suspected_cause": "A learning rate that is too high for the warmup schedule, missing or ineffective gradient clipping, or unstable precision.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Enable gradient clipping at a conservative global norm, lower the peak learning rate, and extend warmup. Then reintroduce changes one at a time.",
+          "experiment_result": "Compare runs with identical data order and token budget. Record the clipping threshold and the observed gradient norm distribution.",
+          "worked": "partly",
+          "alternative": "If clipping is active and spikes persist, inspect the loss computation and data for outliers before raising the threshold."
+        },
+        "takeaway": "Gradient norm is diagnostic evidence, not a universal pass/fail threshold. Capture its trajectory and the exact clipping setting with the lesson.",
+        "recommendations": [
+          {
+            "id": "rec_exploding_gradient_norm_1",
+            "text": "Treat a gradient-norm spike as a prompt to inspect configuration, not as proof that clipping alone fixed the run.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "exploding_gradients"
+            ]
+          },
+          {
+            "id": "rec_exploding_gradient_norm_2",
+            "text": "Always record gradient clipping and peak learning rate when documenting gradient stability.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "exploding_gradients",
+              "high_grad_norm"
+            ]
+          }
+        ],
+        "attempts": [
+          {
+            "id": "attempt_exploding_gradient_norm_1",
+            "label": "Before (illustrative)",
+            "run_id": null,
+            "outcome": "failure",
+            "illustrative": true,
+            "setup": {
+              "learning_rate": "high",
+              "grad_clip": "disabled"
+            },
+            "observations": "Hypothetical pattern: gradient norm spikes, then loss diverges.",
+            "metrics_summary": null,
+            "run_available": null
+          },
+          {
+            "id": "attempt_exploding_gradient_norm_2",
+            "label": "After (illustrative)",
+            "run_id": null,
+            "outcome": "mixed",
+            "illustrative": true,
+            "setup": {
+              "learning_rate": "lower",
+              "grad_clip": "enabled"
+            },
+            "observations": "Hypothetical pattern: spikes are bounded. This is a teaching example, not measured evidence.",
+            "metrics_summary": null,
+            "run_available": null
+          }
+        ],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    },
+    {
+      "id": "example_training_accuracy_100_early",
+      "example_key": "training_accuracy_100_early",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Training Accuracy Reaching 100% Too Early",
+      "description": "Educational example: perfect training accuracy can indicate memorisation, leakage, or an evaluation mismatch — not automatically a success.",
+      "category": "Overfitting & Underfitting",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "accuracy",
+        "overfitting",
+        "evaluation"
+      ],
+      "issue_tags": [
+        "overfitting",
+        "evaluation",
+        "data_leakage"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "A small labelled dataset",
+          "dataset_size": "Small enough to memorise",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "Any",
+          "grad_accumulation": "",
+          "effective_batch_size": "",
+          "learning_rate": "",
+          "optimizer": "Any",
+          "scheduler": "",
+          "weight_decay": "",
+          "grad_clip": "",
+          "sequence_length": "",
+          "precision": "",
+          "hardware": "",
+          "notes": "NeuralFoundry's current metrics schema does not log accuracy; this example is conceptual and must not be read as a platform metric."
+        },
+        "observations": {
+          "expected": "Accuracy improving on both train and validation splits.",
+          "actual": "Training accuracy reaches 100% while validation accuracy stalls. Duplicate examples, label leakage, or an incorrect split can produce the same pattern.",
+          "symptoms": [
+            "Train accuracy 100%",
+            "Validation accuracy plateau",
+            "Suspiciously fast convergence"
+          ],
+          "suspected_cause": "Memorisation, duplicated train/validation examples, target leakage, or evaluating on data that was seen during training.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Audit the split for duplicates and leakage, compare train and validation distributions, and add regularisation or more data only after the split is verified.",
+          "experiment_result": "Record the split strategy and validation sample count. Re-run with a clean holdout before changing the model.",
+          "worked": "partly",
+          "alternative": "If the clean validation score is also perfect, verify the task difficulty; it may be genuinely easy."
+        },
+        "takeaway": "A perfect training score is a claim about the training set, not evidence of generalisation. Verify the evaluation before celebrating.",
+        "recommendations": [
+          {
+            "id": "rec_training_accuracy_100_early_1",
+            "text": "Document the split method and duplicate-check result with any overfitting lesson.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "data_leakage",
+              "evaluation"
+            ]
+          },
+          {
+            "id": "rec_training_accuracy_100_early_2",
+            "text": "Never present accuracy as a NeuralFoundry metric unless it was actually logged; the current schema tracks loss and optimization telemetry.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "evaluation"
+            ]
+          }
+        ],
+        "attempts": [],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    },
+    {
+      "id": "example_validation_loss_increasing",
+      "example_key": "validation_loss_increasing",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Validation Loss Increasing While Training Loss Falls",
+      "description": "Educational example: a widening train/validation gap usually points to overfitting or distribution mismatch, but the cause must be tested.",
+      "category": "Overfitting & Underfitting",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "overfitting",
+        "validation",
+        "early_stopping"
+      ],
+      "issue_tags": [
+        "overfitting",
+        "validation_loss"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "A small or narrow dataset",
+          "dataset_size": "",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "Any",
+          "grad_accumulation": "",
+          "effective_batch_size": "",
+          "learning_rate": "Any",
+          "optimizer": "Any",
+          "scheduler": "Any",
+          "weight_decay": "",
+          "grad_clip": "",
+          "sequence_length": "",
+          "precision": "",
+          "hardware": "",
+          "notes": "Illustrative configuration; no real run is represented."
+        },
+        "observations": {
+          "expected": "Both losses decrease, then validation levels off.",
+          "actual": "Training loss keeps falling while validation loss reaches a minimum and rises. The gap can also come from a different validation distribution.",
+          "symptoms": [
+            "Training loss continues down",
+            "Validation loss rises after a minimum",
+            "Generalization gap widens"
+          ],
+          "suspected_cause": "Overfitting, too many epochs for the data, insufficient regularisation, or a validation set that does not match the training distribution.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Compare the split distributions, then try early stopping at the validation minimum, more data/augmentation, or regularisation. Keep the data and token budget controlled.",
+          "experiment_result": "Report the best validation step and whether it was selected before or after seeing the final result. Avoid tuning on the test set.",
+          "worked": "partly",
+          "alternative": "If both splits degrade, the issue may be optimization rather than overfitting."
+        },
+        "takeaway": "Record where validation loss was best, not only its final value. Early stopping decisions made after inspecting the full curve are part of the result.",
+        "recommendations": [
+          {
+            "id": "rec_validation_loss_increasing_1",
+            "text": "Store the best-validation step and the stopping rule with the lesson.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "overfitting",
+              "validation_loss"
+            ]
+          },
+          {
+            "id": "rec_validation_loss_increasing_2",
+            "text": "A single overfitting run does not justify a universal regularisation rule.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "overfitting"
+            ]
+          }
+        ],
+        "attempts": [],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    },
+    {
+      "id": "example_loss_nan",
+      "example_key": "loss_nan",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Loss Becoming NaN",
+      "description": "Educational example: a non-finite loss is an incident to diagnose, not a lesson that a particular fix always works.",
+      "category": "Gradient Stability",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "nan",
+        "numerical_stability",
+        "debugging"
+      ],
+      "issue_tags": [
+        "nan_loss",
+        "numerical_instability"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "",
+          "dataset_size": "",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "",
+          "grad_accumulation": "",
+          "effective_batch_size": "",
+          "learning_rate": "Any",
+          "optimizer": "",
+          "scheduler": "",
+          "weight_decay": "",
+          "grad_clip": "Any",
+          "sequence_length": "",
+          "precision": "Mixed precision or FP16",
+          "hardware": "",
+          "notes": "Illustrative configuration; no real run is represented."
+        },
+        "observations": {
+          "expected": "Finite loss through the full run.",
+          "actual": "Loss becomes NaN or infinite. The first non-finite step is the useful evidence; later NaNs are usually consequences.",
+          "symptoms": [
+            "Loss is NaN or Inf",
+            "Gradient norm becomes non-finite",
+            "Run stops early"
+          ],
+          "suspected_cause": "Overflow in reduced precision, an extreme learning rate, invalid input values, or a numerically unstable operation.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Find the first non-finite step and inspect nearby metrics and inputs. Try a lower learning rate, safer precision settings, or a finite-value guard before changing architecture.",
+          "experiment_result": "Record the first bad step, the precision mode, and the exact data batch if available. Re-run from the last healthy checkpoint to isolate the trigger.",
+          "worked": "partly",
+          "alternative": "If NaNs persist, test a minimal deterministic batch to separate data issues from model issues."
+        },
+        "takeaway": "A NaN tells you when the run became non-finite; it does not by itself tell you why. Preserve the first failure point.",
+        "recommendations": [
+          {
+            "id": "rec_loss_nan_1",
+            "text": "Capture the first non-finite step before retrying, and label retries separately.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "nan_loss",
+              "numerical_instability"
+            ]
+          },
+          {
+            "id": "rec_loss_nan_2",
+            "text": "Do not generalise a NaN fix across models or precision modes without a controlled comparison.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "nan_loss"
+            ]
+          }
+        ],
+        "attempts": [],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    },
+    {
+      "id": "example_lr_too_high",
+      "example_key": "lr_too_high",
+      "is_example": true,
+      "workspace_id": "default",
+      "title": "Learning Rate Too High",
+      "description": "Educational example: a high peak learning rate can cause divergence, oscillation, or NaN loss; warmup and scale interact.",
+      "category": "Learning Rate & Optimization",
+      "status": "published",
+      "outcome": "failure",
+      "model_name": "",
+      "architecture": "",
+      "parameter_count": null,
+      "lesson_date": null,
+      "source_kind": "example",
+      "source_run_id": null,
+      "tags": [
+        "learning_rate",
+        "warmup",
+        "optimization"
+      ],
+      "issue_tags": [
+        "learning_rate",
+        "divergence"
+      ],
+      "document": {
+        "schema_version": 1,
+        "setup": {
+          "experiment_name": "Educational walkthrough",
+          "dataset_name": "",
+          "dataset_size": "",
+          "model_name": "",
+          "parameter_count": null,
+          "batch_size": "Any",
+          "grad_accumulation": "",
+          "effective_batch_size": "",
+          "learning_rate": "Too high for the model and batch size",
+          "optimizer": "Any",
+          "scheduler": "Warmup plus decay",
+          "weight_decay": "",
+          "grad_clip": "",
+          "sequence_length": "",
+          "precision": "",
+          "hardware": "",
+          "notes": "Illustrative configuration; no real run is represented."
+        },
+        "observations": {
+          "expected": "Loss falls during and after warmup.",
+          "actual": "Loss can oscillate, jump upward, or become non-finite. The same peak rate may be stable at a different batch size or model scale.",
+          "symptoms": [
+            "Loss oscillates or diverges",
+            "Gradient norm spikes",
+            "NaN after a learning-rate change"
+          ],
+          "suspected_cause": "Peak learning rate too high for the batch size/model, insufficient warmup, or an optimizer-specific scaling mistake.",
+          "metric_evidence": []
+        },
+        "solution": {
+          "changes": "Lower the peak learning rate and lengthen warmup. Change only the rate schedule, keeping data order and token budget comparable.",
+          "experiment_result": "Compare a short controlled range and record the peak rate, warmup steps, optimizer, and batch size. Do not compare runs with different token budgets as if only the rate changed.",
+          "worked": "partly",
+          "alternative": "If the loss is stable but slow, the rate may be too low rather than too high."
+        },
+        "takeaway": "Learning-rate advice is conditional on model scale, batch size, optimizer, and schedule. Store those conditions with the recommendation.",
+        "recommendations": [
+          {
+            "id": "rec_lr_too_high_1",
+            "text": "Attach model scale, batch size, optimizer, and warmup to every learning-rate lesson.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "learning_rate",
+              "warmup"
+            ]
+          },
+          {
+            "id": "rec_lr_too_high_2",
+            "text": "Use a controlled range rather than promoting one lucky run into a universal best learning rate.",
+            "evidence_level": "best_practice",
+            "issue_tags": [
+              "learning_rate",
+              "optimization"
+            ]
+          }
+        ],
+        "attempts": [],
+        "auto_context": null,
+        "field_sources": {
+          "setup": "manual",
+          "observations": "manual",
+          "solution": "manual"
+        },
+        "example_note": "Educational example only. It is not a record of a real NeuralFoundry training run."
+      }
+    }
+  ]
+}

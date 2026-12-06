@@ -83,6 +83,7 @@ export const COMPARE_NOTES: Record<string, string> = {
 export const SECTION_INTROS = {
   home: "A guided field guide to the architectures you build in NeuralFoundry.",
   explore: "Pick a real registry architecture, then open its blocks and inspect the tensors.",
+  explainer: "Run a real prompt through a real forward pass and watch every tensor the network produces.",
   walkthrough: "Follow one token from text to next-token probabilities, one operation at a time.",
   attention: "See how queries and keys produce a probability distribution over earlier tokens.",
   playground: "Change dimensions and watch parameter counts, cache size and validation update.",

@@ -107,7 +107,7 @@ export function CompareView({ architectures, compareIds, level, onToggleCompare,
               <p className={styles.labNote}>These three patterns are labeled diagrams, not your architectures. The table above uses each saved config’s actual Q:KV ratio.</p>
             </section>
           </div>
-          <button type="button" className={styles.ghostButton} onClick={() => onOpenArchitecture(selected[0].id)}>Inspect {selected[0].name} in Explorer <ArrowRight size={13} /></button>
+          <button type="button" className={styles.ghostButton} onClick={() => onOpenArchitecture(selected[0].id)}>Inspect {selected[0].name} in Overview <ArrowRight size={13} /></button>
         </>
       )}
     </div>

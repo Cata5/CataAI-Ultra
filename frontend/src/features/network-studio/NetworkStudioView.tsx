@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -14,14 +14,23 @@ import {
   Edge,
   Node,
   BackgroundVariant,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArchitectureNode } from "./components/ArchitectureNode";
 import { ComponentPalette, PaletteItem } from "./components/ComponentPalette";
 import { ConfigInspector } from "./components/ConfigInspector";
+import {
+  blockLayersPayload,
+  blockOptionsFromLayersConfig,
+  stagesFromLayersConfig,
+  stagesOf,
+} from "./composition";
+import { readStudioMode, writeStudioMode, type StudioMode } from "./mode";
 import { LayerInfoModal } from "./components/LayerInfoModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { api } from "@/services/api";
+import type { NetworkComponentCatalog } from "@/types/api";
 import { useHardwareTelemetry } from "@/hooks/useHardwareTelemetry";
 import { formatParamCount, cn } from "@/lib/utils";
 import {
@@ -516,6 +525,11 @@ export const NetworkStudioView: React.FC = () => {
   const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_NODES);
   const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_EDGES);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [componentCatalog, setComponentCatalog] = useState<NetworkComponentCatalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const flowRef = useRef<ReactFlowInstance<any, any> | null>(null);
 
   // Global Config state
   const [globalConfig, setGlobalConfig] = useState({
@@ -528,8 +542,11 @@ export const NetworkStudioView: React.FC = () => {
     n_layers: 16,
     n_q: 8,
     n_kv: 2,
+    d_h: 64,
     d_ff: 1280,
     kernel_size: 4,
+    conv_kernel_size: 4,
+    use_local_conv: true,
     tied_embeddings: true,
   });
 
@@ -656,12 +673,44 @@ export const NetworkStudioView: React.FC = () => {
     }
   };
 
-  // Recalculate metrics whenever globalConfig changes
+  // Stable signature of the drawing: dragging a node changes position but must not
+  // re-trigger a backend validation, while adding/wiring/reconfiguring must.
+  const canvasSignature = useMemo(
+    () =>
+      nodes
+        .map((n) =>
+          [
+            n.id,
+            n.data?.componentId ?? "",
+            n.data?.componentLevel ?? "",
+            JSON.stringify(n.data?.config ?? {}),
+            JSON.stringify(n.data?.stages ?? []),
+          ].join(":")
+        )
+        .join("|") +
+      "||" +
+      edges
+        .map((e) => [e.source, ">", e.target, ":", e.sourceHandle ?? "", e.targetHandle ?? ""].join(""))
+        .join(","),
+    [nodes, edges]
+  );
+
+  // Recalculate metrics whenever the global config OR the drawing changes
   useEffect(() => {
     let active = true;
+    // The backend derives layers_config from these nodes; without them the
+    // estimate/validation describe a different (homogeneous) model than the
+    // canvas, which is exactly the divergence this studio must not hide.
+    const canvasConfig = {
+      ...globalConfig,
+      // Stages attached to a block travel with it as child entries, so the
+      // estimate and the validation describe the composed model as drawn.
+      layers: blockLayersPayload(nodes),
+      edges,
+    };
     api
       .estimateNetwork({
-        config: globalConfig,
+        config: canvasConfig,
         micro_batch_size: 4,
         seq_len: 256,
         dtype: "bfloat16",
@@ -674,7 +723,7 @@ export const NetworkStudioView: React.FC = () => {
       .catch(console.error);
 
     api
-      .validateNetwork(globalConfig)
+      .validateNetwork(canvasConfig)
       .then((res: any) => {
         if (active && res) {
           setValidation({
@@ -693,7 +742,7 @@ export const NetworkStudioView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [globalConfig, hardwareVramGb]);
+  }, [globalConfig, hardwareVramGb, canvasSignature]);
 
   const onConnect = useCallback(
     (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
@@ -709,30 +758,172 @@ export const NetworkStudioView: React.FC = () => {
   }, []);
 
   const handleAddPaletteNode = (item: PaletteItem) => {
-    const id = `node-${Date.now()}`;
+    const id = `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    // Place the block in the current viewport rather than in an off-screen
+    // cascade. The user can still drag it anywhere afterwards.
+    let position = { x: 250, y: (nodes.length + 1) * 110 };
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect && flowRef.current) {
+      const center = flowRef.current.screenToFlowPosition({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      const offset = (nodes.length % 4) * 24;
+      position = {
+        x: Math.max(0, center.x - 140 + offset),
+        y: Math.max(0, center.y - 60 + offset),
+      };
+    }
     const newNode: Node = {
       id,
       type: "archNode",
-      position: { x: 250, y: (nodes.length + 1) * 110 },
+      position,
       data: {
         label: item.name,
         category: item.category,
+        categoryName: item.categoryName,
+        componentId: item.id,
+        componentLevel: item.level,
+        componentDescription: item.description,
+        componentInput: item.inputContract,
+        componentOutput: item.outputContract,
+        componentParameterFormula: item.parameterFormula,
         layerType: item.layerType,
         config: { ...item.defaultConfig },
-        inputShape: "[B, S, D]",
-        outputShape: "[B, S, D]",
-        params: 0,
-        isValid: true,
+        inputShape: item.inputContract,
+        outputShape: item.outputContract,
+        isValid: undefined,
       },
     };
     setNodes((nds) => [...nds, newNode]);
     setSelectedNodeId(id);
+
+    const previewConfigKey = JSON.stringify(item.defaultConfig);
+    void api
+      .previewNetworkComponent(item.id, item.defaultConfig)
+      .then((preview) => {
+        setNodes((nds) =>
+          nds.map((node) => {
+            if (node.id !== id) return node;
+            // Do not let a slow default preview overwrite a config the user
+            // already changed while the request was in flight.
+            if (JSON.stringify(node.data.config) !== previewConfigKey) return node;
+            return {
+              ...node,
+              data: {
+                ...node.data,
+                params: preview.parameter_count,
+                isValid: preview.valid,
+                previewErrors: preview.errors,
+              },
+            };
+          })
+        );
+      })
+      .catch(() => {
+        // Keep the node usable even if only the metadata preview is unavailable.
+      });
   };
+
+  const handleRenameNode = useCallback(
+    (nodeId: string, label: string) => {
+      setNodes((nds) =>
+        nds.map((node) =>
+          node.id === nodeId
+            ? { ...node, data: { ...node.data, label } }
+            : node
+        )
+      );
+    },
+    [setNodes]
+  );
+
+  const handleUpdateNodeStats = useCallback(
+    (nodeId: string, stats: { params?: number; isValid?: boolean; previewErrors?: string[] }) => {
+      setNodes((nds) =>
+        nds.map((node) =>
+          node.id === nodeId
+            ? { ...node, data: { ...node.data, ...stats } }
+            : node
+        )
+      );
+    },
+    [setNodes]
+  );
+
+  // Block Library view only (Easy lists trainable blocks, Advanced lists the
+  // whole registry). Easy by default; the stored choice is applied after mount
+  // so the first render matches the server HTML.
+  const [studioMode, setStudioMode] = useState<StudioMode>("easy");
+
+  useEffect(() => {
+    setStudioMode(readStudioMode());
+  }, []);
+
+  const handleStudioModeChange = useCallback((mode: StudioMode) => {
+    setStudioMode(mode);
+    writeStudioMode(mode);
+  }, []);
+
+  const handleUpdateNodeOptions = useCallback(
+    (nodeId: string, options: { residual?: boolean; residualScale?: number }) => {
+      setNodes((nds) =>
+        nds.map((node) => {
+          if (node.id !== nodeId) return node;
+          const data = { ...node.data } as Record<string, any>;
+          if (options.residual !== undefined) data.residual = options.residual;
+          if (options.residualScale !== undefined) data.residualScale = options.residualScale;
+          return { ...node, data };
+        })
+      );
+    },
+    [setNodes]
+  );
+
+  const handleUpdateNodeStages = useCallback(
+    (nodeId: string, stages: { id: string; config: Record<string, any> }[]) => {
+      setNodes((nds) =>
+        nds.map((node) =>
+          node.id === nodeId
+            ? { ...node, data: { ...node.data, stages } }
+            : node
+        )
+      );
+    },
+    [setNodes]
+  );
+
+  const loadComponentCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const catalog = await api.getNetworkComponents();
+      setComponentCatalog(catalog);
+    } catch (error: any) {
+      setCatalogError(error?.message || "Could not load the component registry.");
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadComponentCatalog();
+  }, [loadComponentCatalog]);
 
   const handleUpdateGlobalConfig = useCallback(
     (updates: Partial<any>) => {
       setGlobalConfig((prev) => {
         const next = { ...prev, ...updates };
+        if (
+          updates.d_h === undefined &&
+          (updates.d_model !== undefined || updates.n_q !== undefined)
+        ) {
+          const nextD = Number(next.d_model);
+          const nextQ = Number(next.n_q);
+          if (nextD > 0 && nextQ > 0 && nextD % nextQ === 0) {
+            next.d_h = nextD / nextQ;
+          }
+        }
 
         // Automatically propagate d_model to all existing nodes in canvas and their shapes
         if (updates.d_model !== undefined && updates.d_model !== prev.d_model) {
@@ -765,6 +956,8 @@ export const NetworkStudioView: React.FC = () => {
                     config: cfg,
                     inputShape: inShape,
                     outputShape: outShape,
+                    params: undefined,
+                    isValid: undefined,
                   },
                 };
               }
@@ -802,6 +995,8 @@ export const NetworkStudioView: React.FC = () => {
                     ...d,
                     config: cfg,
                     outputShape: outShape,
+                    params: undefined,
+                    isValid: undefined,
                   },
                 };
               }
@@ -822,10 +1017,11 @@ export const NetworkStudioView: React.FC = () => {
       const oldD = (targetNode?.data as any)?.config?.d_model;
       const newD = newConfig.d_model;
 
-      // If user changed d_model on this node, auto-sync across all layers and globalConfig!
+      // If user changed d_model on this node, sync the model-wide width first,
+      // then keep this node's concrete edit. Do not return early: returning
+      // dropped the edit and left the inspector showing the stale value.
       if (newD !== undefined && oldD !== undefined && newD !== oldD) {
         handleUpdateGlobalConfig({ d_model: Number(newD) });
-        return;
       }
 
       setNodes((nds) =>
@@ -837,6 +1033,9 @@ export const NetworkStudioView: React.FC = () => {
                 ...n.data,
                 config: newConfig,
                 label: newConfig.label || n.data.label,
+                params: undefined,
+                previewErrors: [],
+                isValid: undefined,
               },
             };
           }
@@ -857,7 +1056,13 @@ export const NetworkStudioView: React.FC = () => {
       const n_kv = Math.max(1, Math.min(n_q, Number(cfg.n_kv || globalConfig.n_kv || 1)));
       const d_ff = Number(cfg.d_ff || globalConfig.d_ff || Math.round(d_m * 2.5));
       const k_s = Number(cfg.conv_kernel_size || cfg.kernel_size || globalConfig.kernel_size || 4);
-      const tied = Boolean(cfg.tie_word_embeddings ?? globalConfig.tied_embeddings);
+      const d_h = Number(cfg.d_h || globalConfig.d_h || Math.floor(d_m / n_q));
+      const tied = Boolean(
+        cfg.tie_word_embeddings ??
+          cfg.tied_embeddings ??
+          globalConfig.tied_embeddings ??
+          true
+      );
       const mode = String(plan?.attention_mode || (n_kv === 1 ? "mqa" : n_kv < n_q ? "gqa" : "mha")).toUpperCase();
       const oldD = Number(globalConfig.d_model) || d_m;
 
@@ -866,10 +1071,34 @@ export const NetworkStudioView: React.FC = () => {
         n_layers: n_l,
         n_q,
         n_kv,
+        d_h,
         d_ff,
         kernel_size: k_s,
+        conv_kernel_size: k_s,
+        use_local_conv:
+          typeof cfg.use_local_conv === "boolean"
+            ? cfg.use_local_conv
+            : globalConfig.use_local_conv,
+        max_seq_len: Number(
+          cfg.max_seq_len || (globalConfig as any).max_seq_len || 2048
+        ),
+        activation: cfg.activation || (globalConfig as any).activation,
+        norm_type: cfg.norm_type || (globalConfig as any).norm_type,
+        pos_encoding: cfg.pos_encoding || (globalConfig as any).pos_encoding,
+        qk_norm:
+          typeof cfg.qk_norm === "boolean"
+            ? cfg.qk_norm
+            : (globalConfig as any).qk_norm,
+        bias:
+          typeof cfg.bias === "boolean"
+            ? cfg.bias
+            : (globalConfig as any).bias,
         tied_embeddings: tied,
-        architecture_type: cfg.architecture_family || globalConfig.architecture_type,
+        tie_word_embeddings: tied,
+        architecture_type:
+          cfg.architecture_type ||
+          cfg.architecture_family ||
+          globalConfig.architecture_type,
       });
 
       setNodes((nds) =>
@@ -886,6 +1115,7 @@ export const NetworkStudioView: React.FC = () => {
           if ("vocab_size" in nodeCfg) { nodeCfg.vocab_size = v_s; changed = true; }
           if ("n_q" in nodeCfg) { nodeCfg.n_q = n_q; changed = true; }
           if ("n_kv" in nodeCfg) { nodeCfg.n_kv = n_kv; changed = true; }
+          if ("d_h" in nodeCfg) { nodeCfg.d_h = d_h; changed = true; }
           if ("d_ff" in nodeCfg) { nodeCfg.d_ff = d_ff; changed = true; }
           if ("kernel_size" in nodeCfg) { nodeCfg.kernel_size = k_s; changed = true; }
           if ("conv_kernel_size" in nodeCfg) { nodeCfg.conv_kernel_size = k_s; changed = true; }
@@ -1210,8 +1440,11 @@ export const NetworkStudioView: React.FC = () => {
       n_layers: 4,
       n_q: 8,
       n_kv: 2,
+      d_h: 64,
       d_ff: 1024,
-      kernel_size: 3,
+      kernel_size: 4,
+      conv_kernel_size: 4,
+      use_local_conv: false,
       tied_embeddings: false,
     });
     setStatusMessage("Blank canvas ready. Build your architecture from scratch!");
@@ -1238,7 +1471,23 @@ export const NetworkStudioView: React.FC = () => {
 
         if (!fullNet && PRESET_GRAPHS[networkId]) {
           const preset = PRESET_GRAPHS[networkId];
-          setGlobalConfig(preset.config);
+          const presetD = Number(preset.config.d_model || 512);
+          const presetQ = Number(preset.config.n_q || 8);
+          const presetKernel = Number(
+            preset.config.conv_kernel_size || preset.config.kernel_size || 4
+          );
+          setGlobalConfig({
+            ...preset.config,
+            d_h: preset.config.d_h || Math.floor(presetD / presetQ),
+            kernel_size: presetKernel,
+            conv_kernel_size: presetKernel,
+            use_local_conv:
+              typeof preset.config.use_local_conv === "boolean"
+                ? preset.config.use_local_conv
+                : String(preset.config.architecture_type || "").includes(
+                    "hybrid"
+                  ),
+          });
           setNodes(preset.nodes);
           setEdges(preset.edges);
           setSelectedNodeId(null);
@@ -1274,14 +1523,46 @@ export const NetworkStudioView: React.FC = () => {
           n_layers: fullNet.n_layers || 8,
           n_q: fullNet.n_q || 8,
           n_kv: fullNet.n_kv || 2,
+          d_h:
+            fullNet.d_h ||
+            Math.floor((fullNet.d_model || 512) / (fullNet.n_q || 8)),
           d_ff: fullNet.d_ff || 1280,
-          kernel_size: fullNet.kernel_size || 4,
+          kernel_size:
+            fullNet.conv_kernel_size ?? fullNet.kernel_size ?? 4,
+          conv_kernel_size:
+            fullNet.conv_kernel_size ?? fullNet.kernel_size ?? 4,
+          use_local_conv:
+            typeof fullNet.use_local_conv === "boolean"
+              ? fullNet.use_local_conv
+              : String(
+                  fullNet.architecture_type ||
+                    fullNet.architecture_family ||
+                    ""
+                ).includes("hybrid"),
           tied_embeddings: fullNet.tied_embeddings ?? fullNet.tie_word_embeddings ?? true,
         });
 
         // 2. Restore Visual Graph (nodes & edges)
         if (Array.isArray(fullNet.nodes) && fullNet.nodes.length > 0) {
-          setNodes(fullNet.nodes);
+          // Stages live in the executable layers_config; re-attach them so the
+          // inspector shows the composition instead of an empty stage list.
+          const restoredStages = stagesFromLayersConfig(fullNet.layers_config);
+          const restoredOptions = blockOptionsFromLayersConfig(fullNet.layers_config);
+          const restoredNodes = fullNet.nodes.map((node: any, index: number) => {
+            const stages = Array.isArray(node?.data?.stages)
+              ? node.data.stages
+              : restoredStages[index] || [];
+            const options = restoredOptions[index];
+            if (stages.length === 0 && !options?.residual) return node;
+            const data: Record<string, any> = { ...node.data };
+            if (stages.length > 0) data.stages = stages;
+            if (options?.residual) {
+              data.residual = true;
+              data.residualScale = options.residualScale;
+            }
+            return { ...node, data };
+          });
+          setNodes(restoredNodes);
           setEdges(Array.isArray(fullNet.edges) ? fullNet.edges : []);
         } else if (Array.isArray(fullNet.layers) && fullNet.layers.length > 0) {
           // Reconstruct graph from layers list
@@ -1296,11 +1577,17 @@ export const NetworkStudioView: React.FC = () => {
                 label: l.label || `${layerType} Layer`,
                 category,
                 layerType,
+                componentId: l.componentId,
+                componentLevel: l.componentLevel,
+                componentDescription: l.componentDescription,
+                componentInput: l.inputShape,
+                componentOutput: l.outputShape,
                 config: l.config || {},
                 inputShape: l.inputShape || "[B, S, D]",
                 outputShape: l.outputShape || "[B, S, D]",
-                params: l.params || 0,
-                isValid: true,
+                params: l.params,
+                isValid: l.isValid,
+                stages: Array.isArray(l.stages) ? l.stages : [],
               },
             };
           });
@@ -1452,26 +1739,42 @@ export const NetworkStudioView: React.FC = () => {
   const handleSaveNetwork = async () => {
     setIsSaving(true);
     try {
+      const tiedEmbeddings = Boolean(
+        (globalConfig as any).tied_embeddings ??
+          (globalConfig as any).tie_word_embeddings ??
+          true
+      );
       const payload = {
         ...globalConfig,
-        layers: nodes.map((n) => ({
-          id: n.id,
-          type: n.data.layerType,
-          label: n.data.label,
-          config: n.data.config,
-          position: n.position,
-        })),
+        tie_word_embeddings: tiedEmbeddings,
+        tied_embeddings: tiedEmbeddings,
+        layers: blockLayersPayload(nodes),
         nodes: nodes,
         edges: edges,
         parameters: estimation?.parameters,
         memory: estimation?.memory,
       };
-      await api.saveNetwork(payload);
-      setStatusMessage(`Architecture '${globalConfig.name}' saved to Registry!`);
+      const saved = await api.saveNetwork(payload);
+      const ignored = Array.isArray(saved?.unsupported_nodes) ? saved.unsupported_nodes : [];
+      if (ignored.length > 0) {
+        const names = ignored
+          .slice(0, 3)
+          .map((node: any) => node?.component_id || node?.node_id)
+          .join(", ");
+        setStatusMessage(
+          `Saved. ${ignored.length} canvas node(s) will NOT be trained: ${names}${
+            ignored.length > 3 ? " ..." : ""
+          }`
+        );
+      } else {
+        setStatusMessage(`Architecture '${globalConfig.name}' saved to Registry!`);
+      }
       await fetchAllNetworks();
-      setTimeout(() => setStatusMessage(null), 4000);
+      setTimeout(() => setStatusMessage(null), 6000);
+      return saved;
     } catch (e: any) {
       reportStudioError(`Save error: ${e.message}`);
+      return null;
     } finally {
       setIsSaving(false);
     }
@@ -1535,12 +1838,21 @@ export const NetworkStudioView: React.FC = () => {
       <div className="flex-1 flex gap-3 min-h-0">
         {/* Left Palette */}
         <ComponentPalette
+          catalog={componentCatalog}
+          loading={catalogLoading}
+          error={catalogError}
+          onRetry={loadComponentCatalog}
           onAddNode={handleAddPaletteNode}
-          onShowInfo={setInfoModalLayer}
+          onPreview={(item) => api.previewNetworkComponent(item.id, item.defaultConfig)}
+          mode={studioMode}
+          onModeChange={handleStudioModeChange}
         />
 
         {/* Center Canvas */}
-        <div className="flex-1 h-full min-h-[450px] bg-[#171717] rounded-lg overflow-hidden relative border border-[#333333]">
+        <div
+          ref={canvasRef}
+          className="flex-1 h-full min-h-[450px] bg-[#171717] rounded-lg overflow-hidden relative border border-[#333333]"
+        >
           <ReactFlowProvider>
             <ReactFlow
               nodes={nodes.map((n) => ({
@@ -1551,6 +1863,9 @@ export const NetworkStudioView: React.FC = () => {
                 },
               }))}
               edges={edges}
+              onInit={(instance) => {
+                flowRef.current = instance;
+              }}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
@@ -1881,7 +2196,12 @@ export const NetworkStudioView: React.FC = () => {
         {/* Right Inspector */}
         <ConfigInspector
           selectedNode={selectedNode}
+          componentCatalog={componentCatalog}
           onUpdateNodeConfig={handleUpdateNodeConfig}
+          onRenameNode={handleRenameNode}
+          onUpdateNodeStats={handleUpdateNodeStats}
+          onChangeNodeStages={handleUpdateNodeStages}
+          onChangeNodeOptions={handleUpdateNodeOptions}
           onDeleteNode={handleDeleteNode}
           globalConfig={globalConfig}
           onUpdateGlobalConfig={handleUpdateGlobalConfig}
@@ -1892,6 +2212,7 @@ export const NetworkStudioView: React.FC = () => {
           onNewScratch={handleCreateScratch}
           onDeleteNetwork={() => setConfirmDeleteNet(true)}
           onShowInfo={setInfoModalLayer}
+          hardwareVramGb={hardwareVramGb}
           templates={templates}
           registeredNetworks={registeredNetworks}
           isSaving={isSaving}
@@ -1972,10 +2293,17 @@ export const NetworkStudioView: React.FC = () => {
           <div className="text-right">
             <div className="flex items-center justify-end gap-1 font-medium">
               {validation.valid ? (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80]" />
-                  <span className="text-[#4ade80] text-xs">Validated</span>
-                </>
+                validation.warnings.length > 0 ? (
+                  <>
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#fbbf24]" />
+                    <span className="text-[#fbbf24] text-xs">Validated with warnings</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#4ade80]" />
+                    <span className="text-[#4ade80] text-xs">Validated</span>
+                  </>
+                )
               ) : (
                 <>
                   <AlertTriangle className="w-3.5 h-3.5 text-[#f87171]" />
@@ -1986,16 +2314,31 @@ export const NetworkStudioView: React.FC = () => {
             <p className="text-[10px] text-[#737373] truncate max-w-xs">
               {(validation?.issues && validation.issues.length > 0)
                 ? validation.issues[0]
+                : validation?.warnings && validation.warnings.length > 0
+                ? validation.warnings[0]
                 : "Ready for model instantiation."}
             </p>
           </div>
 
-          <a
-            href={`/training?network=${encodeURIComponent(globalConfig.id)}`}
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={async () => {
+              if (!validation.valid) {
+                reportStudioError("Fix the validation issues before deploying.");
+                return;
+              }
+              // Deploy used to be a plain link: the canvas could be edited and
+              // deployed without ever being saved, so training ran the previous
+              // definition. Save first and only navigate on success.
+              const saved = await handleSaveNetwork();
+              if (!saved) return;
+              window.location.href = "/training?network=" + encodeURIComponent(globalConfig.id);
+            }}
             className="btn btn-primary btn-sm flex items-center gap-1.5 shrink-0"
           >
             <Play className="w-3 h-3 fill-current" /> Deploy to Training
-          </a>
+          </button>
         </div>
       </div>
 

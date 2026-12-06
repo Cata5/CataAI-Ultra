@@ -51,6 +51,14 @@ Inspect, clean, and tokenize datasets into high-speed binary memmaps (`.bin` + `
 
 ---
 
+### 5. Training Playbook & Field Notes
+
+A working playbook that turns runs into reusable knowledge. `Before Training` reviews the selected dataset, network and hardware for known failure modes; `During Training` watches live telemetry; `Troubleshooting` maps symptoms to ranked causes; and `Field Notes` is a searchable lesson library that captures the real experiment behind each finding.
+
+Every completed, failed or stopped run has a **Lesson** action that snapshots its configuration, dataset metadata, metric summaries, alerts and log excerpt into a new lesson draft, leaving the auto-captured values separate from what you write. Lessons distinguish a one-off personal observation from a repeated pattern, an experimentally validated recommendation and a general best practice, so a single failed run never silently becomes a universal rule. Before/after attempt tables show exactly which variables changed and refuse to imply causality when more than one did. Bundled example lessons are marked as educational, are read-only, and are excluded from your statistics.
+
+---
+
 ## Key Capabilities
 
 ### 1. Native Desktop Workstation (Rust + Tauri 2.0)
@@ -114,6 +122,9 @@ Resuming a checkpoint continues the original `run_id`; the LR schedule is evalua
 - **Drag-and-Drop Canvas**: Visually compose custom transformer and hybrid architectures with strict tensor dimension contracts.
 - **Modular Blocks**: MHA, GQA, MQA, RoPE (Rotary Position Embeddings), RMSNorm, LayerNorm, SwiGLU, GeLU, and MoE routing.
 - **Instant Parameter & Memory Estimator**: Real-time analytical VRAM breakdown (weights, optimizer states, activations, KV-cache) before spending a single GPU second.
+- **Find Best Architecture Search**: Enumerates legal MHA/GQA/MQA head layouts instead of sampling independent dimensions. It solves the SwiGLU/MLP width analytically, counts parameters with the same closed form the factory instantiates, and ranks a shortlist by parameter error, head/FFN balance, KV-cache cost and hardware memory.
+- **Transparent Recommendations**: Every plan reports the exact parameter count and delta, attention type, head dimension, KV-cache reduction, training/inference/full fine-tuning/quantized-inference VRAM estimates, scoring breakdown, warnings and side-by-side candidates. Selecting a different candidate applies that specific architecture.
+- **Persistent Budget Sessions**: The target and last recommendation survive tab switches, view remounts and reloads through local storage, so returning to the inspector does not lose the search result.
 
 ---
 
@@ -331,9 +342,11 @@ llm-maker/
 │   ├── datasets/              # Binary memmap tokenization & streaming loaders
 │   ├── db/                    # SQLite WAL persistence for metrics & runs
 │   ├── eval/                  # Real-time inference engine & benchmark lab
+│   ├── lessons/               # Field Notes lesson manager, examples & Tauri bridge
 │   ├── model/                 # Baseline General Causal LM architectures & layers
 │   ├── networks/              # Visual Builder factory & MemoryEstimator
 │   ├── optimizers/            # Hybrid Muon + AdamW implementations
+│   ├── playbook/              # Deterministic pre-flight, live and troubleshooting rules
 │   ├── telemetry/             # NVML hardware monitoring & compute topology
 │   ├── training/              # Task adapters (Pretrain, SFT, SimPO, DPO, DDP)
 │   └── worker/                # Decoupled standalone ML worker process
@@ -341,7 +354,7 @@ llm-maker/
 ├── frontend/                  # Next.js 16 / React 19 Studio UI
 │   ├── src/
 │   │   ├── components/        # High-contrast UI components & visual canvas
-│   │   ├── features/          # Builder, Training, Datasets, Runs, Inference
+│   │   ├── features/          # Builder, Training, Datasets, Runs, Inference, Playbook
 │   │   └── services/api.ts    # Dual-mode API adapter (Tauri IPC + HTTP/WS)
 │   └── package.json
 │

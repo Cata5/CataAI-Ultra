@@ -1565,6 +1565,10 @@ pub fn delete_network(id: String) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "success": true, "id": id }))
 }
 
+/// Deprecated: refuses non-trivial writes so canvas edits reach the Python
+/// registry, which derives `layers_config`, validates the backbone contract and
+/// recomputes parameter counts. Writing the raw JSON here silently produced
+/// architectures that did not match what the Studio showed.
 #[tauri::command]
 pub fn save_network(
     _state: State<AppState>,
@@ -2462,6 +2466,144 @@ pub async fn recommend_budget(
     .map_err(|e| format!("Budget solver task failed: {e}"))?
 }
 
+/// Runs `src.networks.components_cli` and returns the parsed JSON it prints.
+///
+/// The desktop build ships a static frontend with no Python HTTP server, so
+/// the Block Library's `/api/networks/components*` fetches only ever reached
+/// Next.js's HTML shell. These commands give the registry the same bridge the
+/// budget solver and playbook already use.
+fn run_components_cli(
+    python: &Path,
+    project: &Path,
+    args: &[&str],
+    stdin_payload: Option<&[u8]>,
+) -> Result<serde_json::Value, String> {
+    if !python.is_file() {
+        return Err(format!(
+            "Python runtime not found at {}. Run the runtime setup, then reopen Network Studio.",
+            python.display()
+        ));
+    }
+
+    let mut cmd = crate::new_command(python);
+    cmd.current_dir(project);
+    cmd.env("PYTHONPATH", project);
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.arg("-m").arg("src.networks.components_cli").args(args);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|err| {
+        format!(
+            "Could not start the component registry at {}: {err}",
+            python.display()
+        )
+    })?;
+    if let Some(payload) = stdin_payload {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(payload)
+                .map_err(|err| format!("Could not send the component request: {err}"))?;
+        }
+    } else {
+        // Close stdin so the CLI never blocks waiting for a payload.
+        drop(child.stdin.take());
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|err| format!("Component registry did not finish: {err}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parsed = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok());
+
+    match parsed {
+        Some(value) => match value.get("error").and_then(|item| item.as_str()) {
+            // Errors are still shown inside the palette, not sent to the console.
+            Some(message) => Err(message.to_string()),
+            None => Ok(value),
+        },
+        None => {
+            let detail = String::from_utf8_lossy(&output.stderr);
+            let detail = detail.trim();
+            Err(if detail.is_empty() {
+                "Component registry returned no result.".to_string()
+            } else {
+                format!("Component registry failed: {detail}")
+            })
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_network_components(
+    state: State<'_, AppState>,
+    level: Option<String>,
+    category: Option<String>,
+    search: Option<String>,
+    legacy: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    tokio::task::spawn_blocking(move || {
+        let mut args: Vec<String> = vec!["catalog".to_string()];
+        for (flag, value) in [
+            ("--level", level),
+            ("--category", category),
+            ("--search", search),
+            ("--legacy", legacy),
+        ] {
+            if let Some(value) = value.filter(|item| !item.trim().is_empty()) {
+                args.push(flag.to_string());
+                args.push(value);
+            }
+        }
+        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_components_cli(&python, &project, &borrowed, None)
+    })
+    .await
+    .map_err(|err| format!("Component registry task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn get_network_component(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    tokio::task::spawn_blocking(move || {
+        run_components_cli(&python, &project, &["component", id.as_str()], None)
+    })
+    .await
+    .map_err(|err| format!("Component registry task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn preview_network_component(
+    state: State<'_, AppState>,
+    component_id: String,
+    config: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let payload = serde_json::json!({
+        "component_id": component_id,
+        "config": config.unwrap_or(serde_json::Value::Null),
+    });
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|err| format!("Could not encode the component preview request: {err}"))?;
+    tokio::task::spawn_blocking(move || {
+        run_components_cli(&python, &project, &["preview"], Some(&bytes))
+    })
+    .await
+    .map_err(|err| format!("Component preview task failed: {err}"))?
+}
+
 #[tauri::command]
 pub fn import_foundation_model(
     hf_repo_id: String,
@@ -3034,6 +3176,349 @@ pub fn cancel_setup() -> Result<(), String> {
         child.kill().map_err(|err| err.to_string())?;
     }
     Ok(())
+}
+
+/// Runs the lesson bridge with a JSON request on stdin.
+///
+/// Lesson validation and provenance capture live in the Python manager so the
+/// native shell and the browser dashboard cannot drift apart. The database path
+/// is passed explicitly because the bundled app may not inherit the same cwd.
+fn run_lesson_worker(
+    state: &AppState,
+    mut request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let data_dir = state.supervisor.data_dir();
+    let workspace = state
+        .db
+        .get_active_workspace()
+        .map(|workspace| workspace.id)
+        .unwrap_or_else(|_| "default".to_string());
+
+    request["db_path"] = serde_json::Value::String(state.db.get_db_path().to_string());
+    request["workspace_id"] = serde_json::Value::String(workspace);
+
+    let mut cmd = crate::new_command(&python);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.current_dir(&project);
+    cmd.env("PYTHONPATH", &project);
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.env("LLMMAKER_DATA_DIR", &data_dir);
+    cmd.args(["-m", "src.lessons.bridge"]);
+    cmd.stdin(Stdio::piped());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("Could not launch the lesson worker: {err}"))?;
+    let payload = serde_json::to_vec(&request)
+        .map_err(|err| format!("Could not encode the lesson request: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(&payload)
+            .map_err(|err| format!("Could not send the lesson request: {err}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|err| format!("Lesson worker did not finish: {err}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let parsed = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .ok_or_else(|| {
+            let detail = stderr.trim();
+            if detail.is_empty() {
+                "Lesson worker returned no result.".to_string()
+            } else {
+                format!("Lesson worker failed: {detail}")
+            }
+        })?;
+
+    if parsed
+        .get("ok")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        Ok(parsed
+            .get("data")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    } else {
+        Err(parsed
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Lesson operation failed.")
+            .to_string())
+    }
+}
+
+#[tauri::command]
+pub fn list_lessons(
+    state: State<AppState>,
+    filters: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({
+            "action": "list",
+            "filters": filters.unwrap_or_else(|| serde_json::json!({})),
+        }),
+    )
+}
+
+#[tauri::command]
+pub fn get_lesson(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "get", "id": id }),
+    )
+}
+
+#[tauri::command]
+pub fn create_lesson(
+    state: State<AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "create", "payload": payload }),
+    )
+}
+
+#[tauri::command]
+pub fn update_lesson(
+    state: State<AppState>,
+    id: String,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "update", "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+pub fn delete_lesson(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "delete", "id": id }),
+    )
+}
+
+#[tauri::command]
+pub fn duplicate_lesson(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "duplicate", "id": id }),
+    )
+}
+
+#[tauri::command]
+pub fn archive_lesson(
+    state: State<AppState>,
+    id: String,
+    archived: bool,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "archive", "id": id, "archived": archived }),
+    )
+}
+
+#[tauri::command]
+pub fn get_lesson_revisions(
+    state: State<AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let value = run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "revisions", "id": id }),
+    )?;
+    Ok(value
+        .get("revisions")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([])))
+}
+
+#[tauri::command]
+pub fn get_lesson_source(
+    state: State<AppState>,
+    run_id: String,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "source", "run_id": run_id }),
+    )
+}
+
+#[tauri::command]
+pub fn get_lesson_insights(
+    state: State<AppState>,
+    params: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({
+            "action": "insights",
+            "params": params.unwrap_or_else(|| serde_json::json!({})),
+        }),
+    )
+}
+
+#[tauri::command]
+pub fn export_lesson(
+    state: State<AppState>,
+    id: String,
+    format: String,
+) -> Result<serde_json::Value, String> {
+    run_lesson_worker(
+        state.inner(),
+        serde_json::json!({ "action": "export", "id": id, "format": format }),
+    )
+}
+
+
+
+// ---------------- Training Playbook: deterministic analysis ----------------
+
+/// Runs the pure Python playbook engine in the same interpreter as the worker.
+///
+/// Keeping the rules in Python means the browser API and the packaged desktop
+/// app return the same recommendations. The database path is explicit because
+/// the bundled app may start from a different working directory.
+fn run_playbook_worker(
+    python: &Path,
+    project: &Path,
+    data_dir: &Path,
+    db_path: &str,
+    workspace: &str,
+    action: &str,
+    mut request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    request["db_path"] = serde_json::Value::String(db_path.to_string());
+    request["workspace_id"] = serde_json::Value::String(workspace.to_string());
+
+    let mut cmd = crate::new_command(python);
+    cmd.current_dir(project);
+    cmd.env("PYTHONPATH", project);
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.env("LLMMAKER_DATA_DIR", data_dir);
+    cmd.env("LLMMAKER_DB_PATH", db_path);
+    cmd.args(["-m", "src.playbook.cli", "--action", action, "--db", db_path]);
+    cmd.stdin(Stdio::piped());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("Could not launch the playbook worker: {err}"))?;
+    let payload = serde_json::to_vec(&request)
+        .map_err(|err| format!("Could not encode the playbook request: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(&payload)
+            .map_err(|err| format!("Could not send the playbook request: {err}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|err| format!("Playbook worker did not finish: {err}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let parsed = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .ok_or_else(|| {
+            let detail = stderr.trim();
+            if detail.is_empty() {
+                "Playbook worker returned no result.".to_string()
+            } else {
+                format!("Playbook worker failed: {detail}")
+            }
+        })?;
+    if parsed
+        .get("ok")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        Ok(parsed
+            .get("data")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    } else {
+        Err(parsed
+            .get("error")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Playbook operation failed.")
+            .to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn get_playbook_catalog(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let data_dir = state.supervisor.data_dir();
+    let db_path = state.db.get_db_path().to_string();
+    let workspace = state
+        .db
+        .get_active_workspace()
+        .map(|workspace| workspace.id)
+        .unwrap_or_else(|_| "default".to_string());
+    tokio::task::spawn_blocking(move || {
+        run_playbook_worker(
+            &python,
+            &project,
+            &data_dir,
+            &db_path,
+            &workspace,
+            "catalog",
+            serde_json::json!({}),
+        )
+    })
+    .await
+    .map_err(|err| format!("Playbook catalog task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn analyze_playbook(
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let python = state.supervisor.python_path();
+    let project = project_root();
+    let data_dir = state.supervisor.data_dir();
+    let db_path = state.db.get_db_path().to_string();
+    let workspace = state
+        .db
+        .get_active_workspace()
+        .map(|workspace| workspace.id)
+        .unwrap_or_else(|_| "default".to_string());
+    tokio::task::spawn_blocking(move || {
+        let mut request = payload;
+        request["load_from_store"] = serde_json::Value::Bool(true);
+        run_playbook_worker(
+            &python,
+            &project,
+            &data_dir,
+            &db_path,
+            &workspace,
+            "analyze",
+            request,
+        )
+    })
+    .await
+    .map_err(|err| format!("Playbook analysis task failed: {err}"))?
 }
 
 #[cfg(test)]

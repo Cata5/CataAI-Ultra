@@ -214,6 +214,11 @@ impl DatabaseManager {
                 "005_run_error.sql",
                 include_str!("../../src/db/migrations/005_run_error.sql"),
             ),
+            (
+                6,
+                "006_lessons.sql",
+                include_str!("../../src/db/migrations/006_lessons.sql"),
+            ),
         ];
 
         let latest = MIGRATIONS.last().map(|m| m.0).unwrap_or(0);

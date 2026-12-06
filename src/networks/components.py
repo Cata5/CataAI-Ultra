@@ -17,22 +17,60 @@ import torch.nn.functional as F
 
 # ---------------- Activations ----------------
 
-def get_activation_fn(name: str) -> nn.Module:
-    n = name.lower()
+def get_activation_fn(
+    name: str,
+    *,
+    negative_slope: float = 0.01,
+    num_parameters: int = 1,
+    softmax_dim: int = -1,
+) -> nn.Module:
+    """Return a real PyTorch activation for a component configuration.
+
+    Unknown names fall back to GELU so legacy architecture files stay loadable.
+    New catalog entries use is_supported_activation during validation.
+    """
+    n = str(name or "gelu").lower().replace("-", "_")
     if n in ("relu",):
         return nn.ReLU()
+    elif n in ("relu6",):
+        return nn.ReLU6()
     elif n in ("gelu",):
         return nn.GELU()
     elif n in ("silu", "swish"):
         return nn.SiLU()
+    elif n in ("mish",):
+        return nn.Mish()
+    elif n in ("leaky_relu", "leakyrelu"):
+        return nn.LeakyReLU(negative_slope)
+    elif n in ("prelu",):
+        return nn.PReLU(num_parameters=max(1, int(num_parameters)))
+    elif n in ("elu",):
+        return nn.ELU()
+    elif n in ("selu",):
+        return nn.SELU()
     elif n in ("tanh",):
         return nn.Tanh()
     elif n in ("sigmoid",):
         return nn.Sigmoid()
-    elif n in ("leaky_relu", "leakyrelu"):
-        return nn.LeakyReLU(0.1)
+    elif n in ("softplus",):
+        return nn.Softplus()
+    elif n in ("softmax",):
+        return nn.Softmax(dim=softmax_dim)
+    elif n in ("logsoftmax",):
+        return nn.LogSoftmax(dim=softmax_dim)
+    elif n in ("identity", "none"):
+        return nn.Identity()
     else:
         return nn.GELU()
+
+
+def is_supported_activation(name: str) -> bool:
+    n = str(name or "").lower().replace("-", "_")
+    return n in {
+        "relu", "relu6", "gelu", "silu", "swish", "mish", "leaky_relu",
+        "leakyrelu", "prelu", "elu", "selu", "tanh", "sigmoid", "softplus",
+        "softmax", "logsoftmax", "identity", "none",
+    }
 
 
 # ---------------- Normalization ----------------
@@ -62,21 +100,69 @@ class SequenceBatchNorm1d(nn.BatchNorm1d):
         return super().forward(x)
 
 
-def get_norm_layer(norm_type: str, dim: int, eps: float = 1e-6) -> nn.Module:
-    nt = norm_type.lower()
+class ScaleNorm(nn.Module):
+    """ScaleNorm: learns one scalar gain instead of a per-channel affine pair."""
+
+    def __init__(self, dim: int, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.eps = eps
+        self.scale = nn.Parameter(torch.ones(1) / math.sqrt(max(1, dim)))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        norm = torch.linalg.vector_norm(x, dim=-1, keepdim=True).clamp_min(self.eps)
+        return (x / norm) * self.scale
+
+
+class SequenceInstanceNorm1d(nn.InstanceNorm1d):
+    """InstanceNorm1d for [B, S, D] sequences (normalizes each sample/channel)."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.dim() == 3:
+            return super().forward(x.transpose(1, 2)).transpose(1, 2)
+        return super().forward(x)
+
+
+class SequenceGroupNorm(nn.GroupNorm):
+    """GroupNorm for [B, S, D] sequences, grouping the channel axis rather than S."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.dim() == 3:
+            return super().forward(x.transpose(1, 2)).transpose(1, 2)
+        return super().forward(x)
+
+
+def get_norm_layer(
+    norm_type: str,
+    dim: int,
+    eps: float = 1e-6,
+    *,
+    affine: bool = True,
+    num_groups: int | None = None,
+) -> nn.Module:
+    nt = str(norm_type or "layernorm").lower()
     if nt == "rmsnorm":
         return RMSNorm(dim, eps=eps)
     elif nt == "layernorm":
-        return nn.LayerNorm(dim, eps=eps)
-    elif nt == "batchnorm":
-        return SequenceBatchNorm1d(dim, eps=eps)
+        return nn.LayerNorm(dim, eps=eps, elementwise_affine=affine)
+    elif nt in ("batchnorm", "batchnorm1d"):
+        return SequenceBatchNorm1d(dim, eps=eps, affine=affine)
+    elif nt == "batchnorm2d":
+        return nn.BatchNorm2d(dim, eps=eps, affine=affine)
     elif nt == "groupnorm":
-        num_groups = min(32, max(1, dim // 16))
-        return nn.GroupNorm(num_groups=num_groups, num_channels=dim)
+        groups = int(num_groups) if num_groups else min(32, max(1, dim // 16))
+        if dim % groups != 0:
+            groups = 1
+        return SequenceGroupNorm(num_groups=groups, num_channels=dim, eps=eps, affine=affine)
+    elif nt in ("instancenorm", "instancenorm1d"):
+        return SequenceInstanceNorm1d(dim, eps=eps, affine=affine)
+    elif nt == "instancenorm2d":
+        return nn.InstanceNorm2d(dim, eps=eps, affine=affine)
+    elif nt == "scalenorm":
+        return ScaleNorm(dim, eps=eps)
     elif nt in ("none", "identity", ""):
         return nn.Identity()
     else:
-        return nn.LayerNorm(dim, eps=eps)
+        return nn.LayerNorm(dim, eps=eps, elementwise_affine=affine)
 
 
 # ---------------- Embeddings & Positional Encoding ----------------
@@ -168,6 +254,7 @@ class GroupedQueryAttention(nn.Module):
         bias: bool = False,
         use_rope: bool = False,
         max_seq_len: int = 2048,
+        window_size: Optional[int] = None,
     ) -> None:
         super().__init__()
         self.d_model = d_model
@@ -175,6 +262,7 @@ class GroupedQueryAttention(nn.Module):
         self.n_kv = n_kv
         self.d_h = d_h if d_h is not None else (d_model // n_q)
         self.causal = causal
+        self.window_size = int(window_size) if window_size else None
         self.dropout_p = dropout
         self.qk_norm_enabled = qk_norm
         self.use_rope = use_rope
@@ -219,7 +307,18 @@ class GroupedQueryAttention(nn.Module):
             k = k.repeat_interleave(repeat_factor, dim=1)
             v = v.repeat_interleave(repeat_factor, dim=1)
 
-        # PyTorch SDPA (scaled dot product attention with FlashAttention-2 / MemEfficient fallback)
+        # Sliding-window/local masks are real additive masks, not labels only.
+        if self.window_size is not None and mask is None:
+            q_pos = torch.arange(s, device=x.device).unsqueeze(1)
+            k_pos = torch.arange(s_kv, device=x.device).unsqueeze(0)
+            if self.causal:
+                allow = (k_pos <= q_pos) & (k_pos > q_pos - self.window_size)
+            else:
+                allow = (k_pos - q_pos).abs() < self.window_size
+            mask = allow.unsqueeze(0).unsqueeze(0)
+
+        # PyTorch SDPA chooses FlashAttention-2 / memory-efficient / math kernels
+        # according to the installed backend and the current tensor layout.
         use_causal = (self.causal and context is None and mask is None)
         attn_out = F.scaled_dot_product_attention(
             q, k, v,
@@ -336,8 +435,11 @@ class GenericTransformerBlock(nn.Module):
         use_local_conv: bool = False,
         conv_kernel_size: int = 4,
         qk_norm: bool = False,
+        bias: bool = False,
         use_rope: bool = False,
         max_seq_len: int = 2048,
+        causal: bool = True,
+        window_size: Optional[int] = None,
     ) -> None:
         super().__init__()
         self.pre_norm = pre_norm
@@ -348,16 +450,27 @@ class GenericTransformerBlock(nn.Module):
         self.norm2 = get_norm_layer(norm_type, d_model)
 
         # Attention
+        attn_name = str(attention_type or "gqa").lower()
+        if attn_name in ("mha", "multihead", "multi_head"):
+            n_kv = n_q
+        elif attn_name in ("mqa", "multi_query"):
+            n_kv = 1
+        elif attn_name in ("gqa", "grouped_query", "causal", "self"):
+            pass
+        elif attn_name in ("cross", "cross_attention"):
+            raise ValueError("Cross-attention requires context and cannot be used as a self-attention block.")
         self.attention = GroupedQueryAttention(
             d_model=d_model,
             n_q=n_q,
             n_kv=n_kv,
             d_h=d_h,
-            causal=True,
+            causal=causal,
             dropout=dropout,
             qk_norm=qk_norm,
+            bias=bias,
             use_rope=use_rope,
             max_seq_len=max_seq_len,
+            window_size=window_size,
         )
 
         # Optional Convolutions
@@ -367,11 +480,13 @@ class GenericTransformerBlock(nn.Module):
         # FFN
         act_lower = activation.lower()
         if act_lower == "swiglu":
-            self.ffn = SwiGLUFFN(d_model, d_ff)
+            self.ffn = SwiGLUFFN(d_model, d_ff, bias=bias)
         elif act_lower == "geglu":
-            self.ffn = GeGLUFFN(d_model, d_ff)
+            self.ffn = GeGLUFFN(d_model, d_ff, bias=bias)
         else:
-            self.ffn = StandardMLP(d_model, d_ff, activation=activation, dropout=dropout)
+            self.ffn = StandardMLP(
+                d_model, d_ff, activation=activation, dropout=dropout, bias=bias
+            )
 
     def forward(self, x: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         if self.pre_norm:

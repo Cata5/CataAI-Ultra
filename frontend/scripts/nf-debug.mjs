@@ -1,0 +1,17 @@
+import { chromium } from "playwright";
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+page.on("console", (m) => console.log("[console." + m.type() + "]", m.text().slice(0, 300)));
+page.on("pageerror", (e) => console.log("[pageerror]", String(e).slice(0, 300)));
+page.on("response", async (r) => { if (r.url().includes("/api/explainer") || r.url().includes("/api/networks")) console.log("[resp]", r.status(), r.url().slice(0, 120)); });
+page.on("requestfailed", (r) => console.log("[reqfailed]", r.url().slice(0, 140), r.failure()?.errorText));
+await page.goto("http://localhost:3123/academy#explainer", { waitUntil: "domcontentloaded", timeout: 120000 });
+await page.getByRole("button", { name: "Run forward pass" }).waitFor({ timeout: 120000 });
+await page.waitForTimeout(3000);
+await page.getByRole("button", { name: "Run forward pass" }).click();
+await page.waitForTimeout(25000);
+const text = await page.evaluate(() => document.body.innerText);
+console.log("---BODY---");
+console.log(text.slice(0, 2500));
+await page.screenshot({ path: "tmp/nf_audit/shots/debug.png", fullPage: false });
+await browser.close();

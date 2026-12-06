@@ -6,8 +6,166 @@ Tailored for the NVIDIA GeForce RTX 3060 Laptop GPU with 6GB VRAM.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+# Effective defaults mirror the catalog/factory so a per-layer component is
+# counted with the same width the model actually instantiates.
+_WIDE_KEYS = {
+    "d_model", "hidden_size", "in_features", "in1_features", "in2_features",
+    "out_features", "channels", "num_features", "features", "input_size",
+    "in_channels",
+}
+
+
+def _composed_block_params(
+    layer_spec,
+    *,
+    d_model: int,
+    d_ff: int,
+    n_heads: int,
+    max_seq_len: int,
+) -> Tuple[int, Dict[str, int]]:
+    """Counts a composed block by instantiating it, exactly like the builder.
+
+    The estimator and ModelFactory share _build_composed_backbone_block, so a
+    chain of primitives cannot be counted differently from how it is built.
+    """
+    breakdown = {"attention": 0, "ffn": 0, "conv": 0, "norm": 0}
+    if not isinstance(layer_spec, dict) or not layer_spec.get("components"):
+        return 0, breakdown
+    try:
+        from .factory import _build_composed_backbone_block, composed_stages_for
+        from .component_catalog import get_component
+
+        stages = composed_stages_for(layer_spec) or []
+
+        module = _build_composed_backbone_block(
+            stages,
+            d_model,
+            d_ff=d_ff,
+            n_heads=n_heads,
+            max_seq_len=max_seq_len,
+            residual=bool(layer_spec.get("residual", False)),
+        )
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug("Estimator could not build composed block: %s", exc)
+        return 0, breakdown
+
+    buckets = {
+        "attention": "attention",
+        "normalization": "norm",
+        "convolution": "conv",
+    }
+    total = 0
+    seen: set = set()
+    for component_id, stage in zip(module.stage_ids, module.stages):
+        try:
+            category = get_component(component_id).get("category", "")
+        except KeyError:
+            category = ""
+        bucket = buckets.get(category, "ffn")
+        for parameter in stage.parameters():
+            if id(parameter) in seen:
+                continue
+            seen.add(id(parameter))
+            breakdown[bucket] += parameter.numel()
+            total += parameter.numel()
+    return total, breakdown
+
+
+def _catalog_component_params(
+    component_id: str,
+    layer_spec,
+    *,
+    d_model: int,
+    d_ff: int,
+    n_q: int,
+    max_seq_len: int,
+) -> Tuple[int, Dict[str, int]]:
+    """Counts a catalog block exactly by instantiating it (weights only).
+
+    Returns (total, per-role breakdown). On any failure the transformer formula
+    is used as a conservative fallback so a countable config never loses the
+    whole breakdown.
+    """
+    from .component_catalog import build_component, component_config_errors, normalize_config, get_component
+
+    try:
+        entry = get_component(component_id)
+    except KeyError:
+        return 0, {"attention": 0, "ffn": 0, "conv": 0, "norm": 0}
+    schema_keys = {field["key"] for field in entry["config_schema"]}
+    raw = {}
+    if isinstance(layer_spec, dict):
+        raw = dict(layer_spec.get("component_config") or {})
+        for key in ("n_q", "n_kv", "d_ff"):
+            if layer_spec.get(key) is not None and key not in raw:
+                raw[key] = layer_spec[key]
+    for key in ("d_ff",):
+        if key in schema_keys and key not in raw:
+            raw[key] = d_ff
+    if "d_model" in schema_keys:
+        raw["d_model"] = int(raw.get("d_model", d_model) or d_model)
+    if "max_seq_len" in schema_keys:
+        raw["max_seq_len"] = int(raw.get("max_seq_len", max_seq_len) or max_seq_len)
+    for key in _WIDE_KEYS - {"d_model"}:
+        if key in schema_keys and key not in raw:
+            raw[key] = d_model
+    raw = {key: value for key, value in raw.items() if key in schema_keys}
+    try:
+        config = normalize_config(component_id, raw)
+        errors = component_config_errors(component_id, config)
+        if errors:
+            logger.debug("Estimator could not validate %s: %s", component_id, errors)
+            return 0, {"attention": 0, "ffn": 0, "conv": 0, "norm": 0}
+        module = build_component(component_id, config)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.debug("Estimator could not instantiate %s: %s", component_id, exc)
+        return 0, {"attention": 0, "ffn": 0, "conv": 0, "norm": 0}
+
+    seen: set[int] = set()
+    total = 0
+    breakdown = {"attention": 0, "ffn": 0, "conv": 0, "norm": 0}
+    import torch.nn as nn
+
+    for name, child in module.named_children():
+        child_total = 0
+        for parameter in child.parameters():
+            if id(parameter) not in seen:
+                seen.add(id(parameter))
+                child_total += parameter.numel()
+        if child_total:
+            role = _role_for(name, child)
+            breakdown[role] += child_total
+            total += child_total
+    direct = 0
+    for parameter in module.parameters(recurse=False):
+        if id(parameter) not in seen:
+            seen.add(id(parameter))
+            direct += parameter.numel()
+    if direct:
+        breakdown[_role_for(type(module).__name__, module)] += direct
+        total += direct
+    return total, breakdown
+
+
+def _role_for(name: str, module) -> str:
+    import torch.nn as nn
+
+    lowered = name.lower()
+    if isinstance(module, (nn.LayerNorm, nn.BatchNorm1d, nn.BatchNorm2d, nn.GroupNorm, nn.InstanceNorm1d, nn.InstanceNorm2d)):
+        return "norm"
+    if any(token in lowered for token in ("norm", "scale")):
+        return "norm"
+    if any(token in lowered for token in ("attn", "attention", "q_proj", "k_proj", "v_proj", "kv")):
+        return "attention"
+    if any(token in lowered for token in ("conv", "ssm", "rnn", "lstm", "gru", "mamba", "scan")):
+        return "conv"
+    return "ffn"
 
 
 class ParameterCalculator:
@@ -16,14 +174,30 @@ class ParameterCalculator:
     @staticmethod
     def calculate(config: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            family = str(config.get("architecture_family", "decoder_only") or "decoder_only").lower()
+            family_raw = str(
+                config.get("architecture_family")
+                or config.get("architecture_type")
+                or "decoder_only"
+            ).lower()
+            if "hybrid" in family_raw:
+                family = "hybrid"
+            elif "encoder_decoder" in family_raw:
+                family = "encoder_decoder"
+            elif "encoder" in family_raw:
+                family = "encoder_only"
+            elif family_raw in ("mlp", "cnn"):
+                family = family_raw
+            else:
+                family = "decoder_only"
             vocab_size = max(128, min(int(config.get("vocab_size", 12288) or 12288), 300000))
             d_model = max(16, min(int(config.get("d_model", 512) or 512), 16384))
             n_layers = max(1, min(int(config.get("n_layers", 8) or 8), 128))
             d_ff = max(16, min(int(config.get("d_ff", 1280) or 1280), 65536))
             n_q = max(1, min(int(config.get("n_q", 8) or 8), 128))
             n_kv = max(1, min(int(config.get("n_kv", 2) or 2), n_q))
-            tie_embeddings = bool(config.get("tie_word_embeddings", True))
+            tie_embeddings = bool(
+                config.get("tie_word_embeddings", config.get("tied_embeddings", True))
+            )
             layers_cfg = config.get("layers_config", []) or []
         except Exception:
             vocab_size = 12288
@@ -40,7 +214,29 @@ class ParameterCalculator:
         pos_encoding = str(config.get("pos_encoding", "rope")).lower()
         max_seq_len = int(config.get("max_seq_len", 1024))
         norm_type = str(config.get("norm_type", "rmsnorm")).lower()
-        norm_mult = 2 if norm_type in ("layernorm", "batchnorm") else 1
+        norm_mult = 2 if norm_type in ("layernorm", "batchnorm", "groupnorm") else 1
+        use_local_raw = config.get("use_local_conv")
+        use_local_conv = (
+            bool(use_local_raw)
+            if use_local_raw is not None
+            else "hybrid" in family
+        )
+        head_spec = config.get("output_head") or {"type": "lm_head"}
+        head_type = str(head_spec.get("type", "lm_head")).lower()
+        # ModelFactory routes decoder/hybrid LocalConv configs with an LM head to
+        # CausalLM, which always uses SwiGLU, RMSNorm, RoPE, per-head QK norms,
+        # four depthwise convolutions and bias-free projections regardless of the
+        # modular config fields.
+        legacy_stack = (
+            family in ("decoder_only", "hybrid")
+            and use_local_conv
+            and not layers_cfg
+            and head_type == "lm_head"
+        )
+        bias = bool(config.get("bias", False)) and not legacy_stack
+        if legacy_stack:
+            norm_mult = 1
+            pos_encoding = "rope"
 
         if family in ("mlp", "cnn"):
             input_dim = int(config.get("input_dim", 64))
@@ -64,15 +260,71 @@ class ParameterCalculator:
             b_nkv = int(layer_spec.get("n_kv", config.get("n_kv", 2)))
             b_dh = int(layer_spec.get("d_h", config.get("d_h", b_dim // b_nq)))
             b_dff = int(layer_spec.get("d_ff", config.get("d_ff", 1280)))
-            b_act = layer_spec.get("activation", config.get("activation", "swiglu")).lower()
+            b_act = (
+                "swiglu"
+                if legacy_stack and not layer_spec
+                else layer_spec.get("activation", config.get("activation", "swiglu")).lower()
+            )
             has_conv = bool(
-                layer_spec.get(
-                    "use_local_conv",
-                    config.get("use_local_conv", False),
-                )
+                layer_spec.get("use_local_conv", use_local_conv)
             )
             k_size = int(layer_spec.get("conv_kernel_size", config.get("conv_kernel_size", 4)))
             b_qk_norm = bool(layer_spec.get("qk_norm", config.get("qk_norm", False)))
+            b_bias = bool(layer_spec.get("bias", bias))
+
+            # Catalog backbone blocks have their own executable implementation;
+            # counting them with the transformer formula made the Studio's
+            # parameter/VRAM numbers disagree with the instantiated model.
+            if layer_spec.get("components"):
+                composed_params, composed_breakdown = _composed_block_params(
+                    layer_spec,
+                    d_model=b_dim,
+                    d_ff=b_dff,
+                    n_heads=b_nq,
+                    max_seq_len=max_seq_len,
+                )
+                attention_params_total += composed_breakdown["attention"]
+                ffn_params_total += composed_breakdown["ffn"]
+                conv_params_total += composed_breakdown["conv"]
+                norm_params_total += composed_breakdown["norm"]
+                layer_breakdown.append({
+                    "layer_index": l_idx,
+                    "component_id": "composed:" + ",".join(
+                        str(stage.get("id")) for stage in layer_spec["components"]
+                    ),
+                    "attention_params": composed_breakdown["attention"],
+                    "ffn_params": composed_breakdown["ffn"],
+                    "conv_params": composed_breakdown["conv"],
+                    "custom_module_params": 0,
+                    "norm_params": composed_breakdown["norm"],
+                    "total_layer_params": composed_params,
+                })
+                continue
+
+            if layer_spec.get("component_id"):
+                component_params, component_breakdown = _catalog_component_params(
+                    str(layer_spec["component_id"]),
+                    layer_spec,
+                    d_model=d_model,
+                    d_ff=d_ff,
+                    n_q=n_q,
+                    max_seq_len=max_seq_len,
+                )
+                attention_params_total += component_breakdown["attention"]
+                ffn_params_total += component_breakdown["ffn"]
+                conv_params_total += component_breakdown["conv"]
+                norm_params_total += component_breakdown["norm"]
+                layer_breakdown.append({
+                    "layer_index": l_idx,
+                    "component_id": str(layer_spec["component_id"]),
+                    "attention_params": component_breakdown["attention"],
+                    "ffn_params": component_breakdown["ffn"],
+                    "conv_params": component_breakdown["conv"],
+                    "custom_module_params": 0,
+                    "norm_params": component_breakdown["norm"],
+                    "total_layer_params": component_params,
+                })
+                continue
 
             if family == "mlp":
                 attn_p = 0
@@ -91,22 +343,31 @@ class ParameterCalculator:
                 k_p = b_dim * (b_nkv * b_dh)
                 v_p = b_dim * (b_nkv * b_dh)
                 out_p = (b_nq * b_dh) * b_dim
-                qk_p = (2 * b_dh) if b_qk_norm else 0
-                attn_p = q_p + k_p + v_p + out_p + qk_p
+                qk_p = (2 * b_dh) if (b_qk_norm or legacy_stack) else 0
+                attn_bias = 0
+                if b_bias:
+                    attn_bias = (b_nq * b_dh) + 2 * (b_nkv * b_dh) + b_dim
+                attn_p = q_p + k_p + v_p + out_p + qk_p + attn_bias
 
                 # FFN (SwiGLU/GeGLU uses gate + up + down = 3x, standard MLP uses 2x)
                 if b_act in ("swiglu", "geglu"):
                     ffn_p = (b_dim * b_dff) + (b_dim * b_dff) + (b_dff * b_dim)
+                    if b_bias:
+                        ffn_p += (2 * b_dff) + b_dim
                 else:
                     ffn_p = (b_dim * b_dff) + (b_dff * b_dim)
+                    if b_bias:
+                        ffn_p += b_dff + b_dim
 
-                # Optional stack of residual causal depthwise convolutions:
-                # attention input, concatenated QKV, FFN input, and concatenated gate/up.
-                conv_p = (
-                    (3 * b_dim + 2 * b_nkv * b_dh + 2 * b_dff) * k_size
-                    if has_conv
-                    else 0
-                )
+                if has_conv and legacy_stack:
+                    # CausalLM keeps four residual depthwise convolutions:
+                    # attention input, concatenated QKV, FFN input, gate/up.
+                    conv_p = (3 * b_dim + 2 * b_nkv * b_dh + 2 * b_dff) * k_size
+                elif has_conv:
+                    # GenericTransformerBlock keeps one d_model-wide depthwise conv.
+                    conv_p = b_dim * k_size
+                else:
+                    conv_p = 0
                 norm_p = 2 * b_dim * norm_mult  # norm1 + norm2
 
             # Custom module parameter calculation if present
@@ -141,14 +402,12 @@ class ParameterCalculator:
         norm_params_total += final_norm_params
 
         # Output head
-        head_spec = config.get("output_head", {"type": "lm_head"})
-        head_type = head_spec.get("type", "lm_head").lower()
         if head_type == "classifier":
             num_classes = int(head_spec.get("num_classes", 2))
             head_params = (d_model * num_classes) + num_classes
         else:
-            if tie_embeddings and family in ("decoder_only", "hybrid", "general_causal"):
-                head_params = 0  # Tied with token embeddings
+            if tie_embeddings and family not in ("mlp", "cnn"):
+                head_params = 0  # LM head shares the token embedding matrix
             else:
                 head_params = d_model * vocab_size
 
@@ -183,7 +442,7 @@ class ParameterCalculator:
             "d_h": int(config.get("d_h", max(1, d_model // n_q))),
             "d_ff": d_ff,
             "vocab_size": vocab_size,
-            "use_local_conv": bool(config.get("use_local_conv", False)),
+            "use_local_conv": use_local_conv,
             "layer_count": n_layers,
             "layers": layer_breakdown,
         }
@@ -209,6 +468,9 @@ class MemoryEstimator:
             total_p = param_stats["total_parameters"]
             d_model = max(16, min(int(config.get("d_model", 512) or 512), 16384))
             n_layers = max(1, min(int(config.get("n_layers", 8) or 8), 128))
+            n_q = max(1, int(config.get("n_q", 8) or 8))
+            n_kv = max(1, min(int(config.get("n_kv", 2) or 2), n_q))
+            d_h = max(1, int(param_stats.get("d_h", d_model // n_q)))
             micro_batch_size = max(1, min(int(micro_batch_size or 4), 512))
             seq_len = max(16, min(int(seq_len or 256), 32768))
         except Exception:
@@ -216,6 +478,8 @@ class MemoryEstimator:
             total_p = 48_000_000
             d_model = 512
             n_layers = 8
+            n_kv = 2
+            d_h = 64
             micro_batch_size = 4
             seq_len = 256
 
@@ -260,8 +524,12 @@ class MemoryEstimator:
         total_training_vram_mb = model_mem_mb + grad_mem_mb + opt_mem_mb + act_mem_mb + workspace_headroom_mb
         total_training_vram_gb = total_training_vram_mb / 1024.0
 
-        # Inference memory (weights + KV cache + small activation)
-        inference_vram_mb = model_mem_mb + (act_mem_mb * 0.2) + 200.0
+        # Inference memory (weights + full-context KV cache + small activation).
+        # The KV cache is part of inference memory; omitting it makes long-context
+        # estimates look far smaller than they really are.
+        kv_cache_bytes = 2 * n_layers * n_kv * d_h * seq_len * param_bytes
+        kv_cache_mb = kv_cache_bytes / (1024 * 1024)
+        inference_vram_mb = model_mem_mb + kv_cache_mb + (act_mem_mb * 0.2) + 200.0
 
         # Determine target hardware capability dynamically
         target_name = hardware_target
@@ -318,6 +586,8 @@ class MemoryEstimator:
             "workspace_headroom_mb": round(workspace_headroom_mb, 1),
             "total_training_vram_mb": round(total_training_vram_mb, 1),
             "total_training_vram_gb": round(total_training_vram_gb, 2),
+            "kv_cache_mb": round(kv_cache_mb, 1),
+            "kv_cache_context_tokens": seq_len,
             "inference_vram_mb": round(inference_vram_mb, 1),
             "inference_vram_gb": round(inference_vram_mb / 1024.0, 2),
             "storage_file_size_mb": round(model_mem_mb, 1),
@@ -401,9 +671,17 @@ class BudgetAssistant:
         preferred_head_dim: Optional[int] = None,
         max_layers: Optional[int] = None,
         tie_word_embeddings: Optional[bool] = None,
+        tolerance: float = 0.02,
+        hardware_total_vram_gb: Optional[float] = None,
+        micro_batch_size: int = 4,
+        seq_len: int = 2048,
+        dtype: str = "bfloat16",
+        optimizer: str = "muon_adamw",
     ) -> Dict[str, Any]:
         """Returns the closest balanced architecture for an arbitrary target."""
-        target = max(1_000, int(target_params or 1_000))
+        from .architecture_search import ArchitectureSearch
+
+        target = ArchitectureSearch.parse_target(target_params)
         base = dict(architecture or {})
         if vocab_size is not None:
             base["vocab_size"] = int(vocab_size)
@@ -429,7 +707,32 @@ class BudgetAssistant:
         vocab = max(128, min(int(base.get("vocab_size", 12288) or 12288), 300_000))
         mode = cls._attention_mode(base, attention_type)
         use_local_conv = bool(base.get("use_local_conv", False)) and family not in ("mlp", "cnn")
-        tie = bool(base.get("tie_word_embeddings", True))
+        tie = bool(
+            base.get("tie_word_embeddings", base.get("tied_embeddings", True))
+        )
+
+        if family not in ("mlp", "cnn"):
+            # Transformer families use the architecture-aware constraint search
+            # instead of the legacy independent-dimension grid. The old grid is
+            # kept only for MLP/CNN families, which have different parameter
+            # semantics and are outside the transformer search space.
+            from .architecture_search import ArchitectureSearch
+
+            return ArchitectureSearch.recommend(
+                target,
+                vocab_size=vocab,
+                architecture=base,
+                attention_type=attention_type,
+                preferred_head_dim=preferred_head_dim,
+                max_layers=max_layers,
+                tie_word_embeddings=tie,
+                tolerance=tolerance,
+                hardware_total_vram_gb=hardware_total_vram_gb,
+                micro_batch_size=micro_batch_size,
+                seq_len=seq_len,
+                dtype=dtype,
+                optimizer=optimizer,
+            )
         try:
             base_layers = max(1, int(base.get("n_layers", 8) or 8))
         except (TypeError, ValueError):

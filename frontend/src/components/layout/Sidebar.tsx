@@ -17,6 +17,7 @@ import {
   Settings,
   Terminal,
   GraduationCap,
+  NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
@@ -46,6 +47,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Learn",
     items: [
       { name: "Academy", href: "/academy", icon: GraduationCap },
+      { name: "Training Playbook", href: "/playbook", icon: NotebookPen },
     ],
   },
   {

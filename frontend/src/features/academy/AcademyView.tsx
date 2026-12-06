@@ -3,25 +3,26 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
+  ArrowUpRight,
   Boxes,
-  Eye,
+  ChevronDown,
   FlaskConical,
   GitCompare,
   GraduationCap,
   RefreshCw,
-  Route,
   TriangleAlert,
 } from "lucide-react";
 import styles from "./academy.module.css";
 import { SECTION_INTROS, type ExplanationLevel } from "./content";
 import type { NormalizedArchitecture } from "./architecture";
 import { useAcademyData } from "./useAcademyData";
-import { HomeView, type AcademyTab } from "./components/HomeView";
-import { Badge, Segmented } from "./components/shared";
+import type { AcademyTab, LibraryFilter } from "./types";
+import { ArchitectureLibrary } from "./components/ArchitectureLibrary";
+import { OverviewView } from "./components/OverviewView";
+import { Segmented } from "./components/shared";
 
-const ArchitectureExplorer = dynamic(() => import("./components/ArchitectureExplorer").then((module) => module.ArchitectureExplorer), { ssr: false, loading: () => <ViewLoading label="Opening the architecture explorer" /> });
-const Walkthrough = dynamic(() => import("./components/Walkthrough").then((module) => module.Walkthrough), { ssr: false, loading: () => <ViewLoading label="Loading the walkthrough" /> });
+const ExplainerWorkbench = dynamic(() => import("./explainer/components/ExplainerWorkbench").then((module) => module.ExplainerWorkbench), { ssr: false, loading: () => <ViewLoading label="Preparing the explainer" /> });
+const AcademyTransformer = dynamic(() => import("./flow/AcademyTransformer").then((module) => module.AcademyTransformer), { ssr: false, loading: () => <ViewLoading label="Preparing the transformer" /> });
 const AttentionLab = dynamic(() => import("./components/AttentionLab").then((module) => module.AttentionLab), { ssr: false, loading: () => <ViewLoading label="Preparing the attention lab" /> });
 const Playground = dynamic(() => import("./components/Playground").then((module) => module.Playground), { ssr: false, loading: () => <ViewLoading label="Opening the custom lab" /> });
 const CompareView = dynamic(() => import("./components/CompareView").then((module) => module.CompareView), { ssr: false, loading: () => <ViewLoading label="Building the comparison" /> });
@@ -29,13 +30,13 @@ const CompareView = dynamic(() => import("./components/CompareView").then((modul
 const RECENT_KEY = "nf-academy-recent";
 const LEVEL_KEY = "nf-academy-level";
 const COMPARE_KEY = "nf-academy-compare";
-const TABS: { id: AcademyTab; label: string; icon: typeof BookOpen; hint: string }[] = [
-  { id: "home", label: "Overview", icon: BookOpen, hint: "Start here" },
-  { id: "explore", label: "Architectures", icon: Boxes, hint: "Real registry configs" },
-  { id: "walkthrough", label: "Walkthrough", icon: Route, hint: "Text to prediction" },
-  { id: "attention", label: "Attention", icon: Eye, hint: "Query–key matrix" },
-  { id: "playground", label: "Custom lab", icon: FlaskConical, hint: "Draft a new shape" },
-  { id: "compare", label: "Compare", icon: GitCompare, hint: "Up to four side by side" },
+const TABS: { id: AcademyTab; label: string }[] = [
+  { id: "home", label: "Overview" },
+  { id: "explainer", label: "Explainer" },
+  { id: "walkthrough", label: "Walkthrough" },
+  { id: "attention", label: "Attention" },
+  { id: "playground", label: "Custom lab" },
+  { id: "compare", label: "Compare" },
 ];
 
 function readStored<T>(key: string, fallback: T): T {
@@ -47,8 +48,31 @@ function readStored<T>(key: string, fallback: T): T {
   }
 }
 
+function joinClasses(...values: Array<string | false | null | undefined>): string {
+  return values.filter(Boolean).join(" ");
+}
+
+function architectureSummary(arch: NormalizedArchitecture | null): string {
+  if (!arch) return "Open the library to pick a real saved model";
+  const params = arch.knownParams ? (arch.knownParams / 1_000_000).toFixed(2) + "M params" : "parameters unavailable";
+  return arch.architectureLabel + " · " + arch.nLayers + " layers · " + params;
+}
+
 function ViewLoading({ label }: { label: string }) {
   return <div className={styles.viewLoading}><span className={styles.loadingRule} /><span>{label}…</span></div>;
+}
+
+function NoArchitectures({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  return (
+    <div className={styles.emptyState}>
+      <Boxes size={22} />
+      <div>
+        <h2>No architectures available</h2>
+        <p>{error ? "Start the NeuralFoundry backend, then retry the registry." : "The registry returned no templates. Academy will not invent example architectures."}</p>
+      </div>
+      <button type="button" className={styles.secondaryButton} onClick={onRetry}>Retry registry</button>
+    </div>
+  );
 }
 
 export function AcademyView() {
@@ -59,16 +83,18 @@ export function AcademyView() {
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const compareReady = useRef(false);
 
   const all = useMemo(() => [...templates, ...custom], [templates, custom]);
   const existingIds = useMemo(() => all.map((arch) => arch.id), [all]);
   const selected = all.find((arch) => arch.id === selectedId) || all[0] || null;
-  const recent = recentIds.map((id) => all.find((arch) => arch.id === id)).filter((arch): arch is NormalizedArchitecture => Boolean(arch));
 
   const navigate = useCallback((next: AcademyTab) => {
     setTab(next);
-    try { window.history.replaceState(null, "", `#${next}`); } catch { /* history is optional */ }
+    setLibraryOpen(false);
+    try { window.history.replaceState(null, "", "#" + next); } catch { /* history is optional */ }
     const reduceMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   }, []);
@@ -78,13 +104,28 @@ export function AcademyView() {
     setRecentIds((current) => [id, ...current.filter((item) => item !== id)].slice(0, 5));
   }, []);
 
-  const select = useCallback((id: string) => { remember(id); navigate("explore"); }, [navigate, remember]);
+  const select = useCallback((id: string) => {
+    remember(id);
+    setLibraryOpen(false);
+    navigate("home");
+  }, [navigate, remember]);
+
+  const openLibrary = useCallback((filter: LibraryFilter = "all") => {
+    setLibraryFilter(filter);
+    setLibraryOpen(true);
+  }, []);
 
   const showNotice = useCallback((message: string) => { setNotice(message); }, []);
 
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash.replace("#", "");
+      if (hash === "explore") {
+        setTab("home");
+        setLibraryFilter("all");
+        setLibraryOpen(true);
+        return;
+      }
       if (TABS.some((item) => item.id === hash)) setTab(hash as AcademyTab);
     };
     syncHash();
@@ -140,23 +181,23 @@ export function AcademyView() {
   };
 
   const onSaved = useCallback((id: string) => {
-    showNotice(`Saved ${id} as a new architecture. Explorer will show it after refresh.`);
+    showNotice("Saved " + id + " as a new architecture. The library will show it after refresh.");
     void refresh();
   }, [refresh, showNotice]);
 
   return (
     <div className={styles.academy}>
-      <header className={styles.masthead}>
-        <div className={styles.brand}>
-          <div className={styles.brandMark}><GraduationCap size={22} strokeWidth={1.7} /></div>
-          <div className={styles.brandText}>
-            <div className={styles.brandLine}><h1 className={styles.brandName}>Academy</h1><span className={styles.brandEdition}>NeuralFoundry · vol. 01</span></div>
-            <div className={styles.brandSub}>The architectures you build, explained from the tensor up.</div>
+      <header className={styles.pageHeader}>
+        <div className={styles.headerIdentity}>
+          <div className={styles.brandMark}><GraduationCap size={19} strokeWidth={1.8} /></div>
+          <div className={styles.headerText}>
+            <h1 className={styles.pageTitle}>Academy</h1>
+            <p className={styles.pageSub}>A working cutaway of the architectures in your registry — token to logit.</p>
           </div>
         </div>
-        <div className={styles.mastheadMeta}>
+        <div className={styles.headerTools}>
           <div className={styles.liveStatus} title={error || undefined}>
-            <span className={`${styles.statusDot} ${error ? styles.statusOffline : loading || refreshing ? styles.statusDotBusy : ""}`} />
+            <span className={joinClasses(styles.statusDot, error ? styles.statusOffline : loading || refreshing ? styles.statusDotBusy : undefined)} />
             {error ? "registry offline" : loading ? "loading registry" : refreshing ? "syncing registry" : "registry live"}
           </div>
           <Segmented label="Explanation level" value={level} options={[{ value: "beginner", label: "Beginner" }, { value: "advanced", label: "Advanced" }]} onChange={setLevel} />
@@ -164,40 +205,66 @@ export function AcademyView() {
         </div>
       </header>
 
+      <section className={styles.architectureBar} aria-label="Selected architecture">
+        <button type="button" className={styles.architectureSelector} onClick={() => openLibrary("all")} aria-haspopup="dialog" aria-expanded={libraryOpen}>
+          <span className={styles.architectureGlyph}><Boxes size={16} /></span>
+          <span className={styles.architectureText}>
+            <small>Current architecture</small>
+            <strong>{selected?.name || (loading ? "Reading registry…" : "Choose an architecture")}</strong>
+            <span>{architectureSummary(selected)}</span>
+          </span>
+          <span className={styles.architectureBadge}>{selected?.isCustom ? "yours" : selected ? "built-in" : "library"}</span>
+          <ChevronDown size={15} className={styles.architectureChevron} />
+        </button>
+        <div className={styles.architectureActions}>
+          <button type="button" className={styles.secondaryButton} onClick={() => openLibrary("all")}><Boxes size={13} /> Library <b>{all.length || ""}</b></button>
+          <button type="button" className={styles.secondaryButton} onClick={() => navigate("compare")}><GitCompare size={13} /> Compare <b>{compareIds.length}/4</b></button>
+          {selected && <button type="button" className={styles.primaryButton} onClick={() => openPlayground(selected)}><FlaskConical size={13} /> Open in Lab <ArrowUpRight size={12} /></button>}
+        </div>
+      </section>
+
       <nav className={styles.tabs} role="tablist" aria-label="Academy sections">
-        {TABS.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => navigate(item.id)}>
-              <Icon size={14} />
-              <span>{item.label}</span>
-              {item.id === "explore" && custom.length > 0 && <b className={styles.tabCount}>{custom.length}</b>}
-            </button>
-          );
-        })}
+        {TABS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={joinClasses(styles.tab, tab === item.id ? styles.tabActive : undefined)} onClick={() => navigate(item.id)}>
+            {item.label}
+          </button>
+        ))}
       </nav>
 
       {error && <div className={styles.registryBanner}><TriangleAlert size={15} /><div><strong>The registry API is not answering.</strong><span>{error} Academy can still explain concepts, but saved architectures cannot be listed until the backend is available.</span></div><button type="button" className={styles.secondaryButton} onClick={() => void refresh()}>Retry</button></div>}
-      {!error && unavailable.length > 0 && <div className={styles.warningBanner}><TriangleAlert size={14} /><span>{unavailable.length === 1 ? `${unavailable[0]} could not be loaded from the registry and is omitted.` : `${unavailable.length} architectures could not be loaded from the registry and are omitted.`}</span></div>}
+      {!error && unavailable.length > 0 && <div className={styles.warningBanner}><TriangleAlert size={14} /><span>{unavailable.length === 1 ? unavailable[0] + " could not be loaded from the registry and is omitted." : unavailable.length + " architectures could not be loaded from the registry and are omitted."}</span></div>}
 
       <main className={styles.stage}>
-        {tab === "home" && <HomeView templates={templates} custom={custom} recent={recent} loading={loading} onNavigate={navigate} onSelect={select} />}
-
+        {tab === "home" && selected && (
+          <OverviewView arch={selected} level={level} compareIds={compareIds} onNavigate={navigate} onOpenLab={openPlayground} onOpenLibrary={() => openLibrary("all")} onToggleCompare={toggleCompare} />
+        )}
         {tab !== "home" && loading && !all.length && <ViewLoading label="Reading the architecture registry" />}
-        {tab !== "home" && !loading && !all.length && <div className={styles.empty}><Boxes size={24} /><h3>No architectures available</h3><p>{error ? "Start the NeuralFoundry backend, then retry the registry." : "The registry returned no templates. Academy will not invent example architectures."}</p><button type="button" className={styles.secondaryButton} onClick={() => void refresh()}>Retry</button></div>}
-
-        {tab === "explore" && all.length > 0 && <ArchitectureExplorer templates={templates} custom={custom} selectedId={selected?.id || null} onSelect={remember} compareIds={compareIds} onToggleCompare={toggleCompare} onOpenPlayground={openPlayground} />}
-        {tab === "walkthrough" && selected && <Walkthrough arch={selected} architectures={all} level={level} onSelectArchitecture={remember} onNavigate={navigate} />}
+        {tab !== "explainer" && !selected && !loading && <NoArchitectures error={error} onRetry={() => void refresh()} />}
+        {tab === "explainer" && <ExplainerWorkbench />}
+        {tab === "walkthrough" && selected && <AcademyTransformer arch={selected} />}
         {tab === "attention" && selected && <AttentionLab arch={selected} architectures={all} level={level} onSelectArchitecture={remember} />}
         {tab === "playground" && selected && <Playground key={selected.id} arch={selected} existingIds={existingIds} level={level} onSaved={onSaved} onNavigate={navigate} />}
-        {tab === "compare" && all.length > 0 && <CompareView architectures={all} compareIds={compareIds} level={level} onToggleCompare={toggleCompare} onOpenArchitecture={(id) => { remember(id); navigate("explore"); }} />}
+        {tab === "compare" && all.length > 0 && <CompareView architectures={all} compareIds={compareIds} level={level} onToggleCompare={toggleCompare} onOpenArchitecture={(id) => { remember(id); navigate("home"); }} />}
       </main>
 
       <footer className={styles.academyFooter}>
         <div><GraduationCap size={13} /> NeuralFoundry Academy</div>
         <p>{SECTION_INTROS[tab]} <span>Counts and shapes come from the live registry. Explanations are educational; no trained weights are loaded.</span></p>
-        <Badge tone="neutral">v1 · field notes</Badge>
+        <span className={styles.footerSource}>registry-backed</span>
       </footer>
+
+      <ArchitectureLibrary
+        open={libraryOpen}
+        templates={templates}
+        custom={custom}
+        selectedId={selected?.id || null}
+        compareIds={compareIds}
+        initialFilter={libraryFilter}
+        onClose={() => setLibraryOpen(false)}
+        onSelect={select}
+        onToggleCompare={toggleCompare}
+        onOpenLab={(arch) => { setLibraryOpen(false); openPlayground(arch); }}
+      />
 
       {notice && <div className={styles.toast} role="status"><span>{notice}</span><button type="button" onClick={() => setNotice(null)} aria-label="Dismiss message">×</button></div>}
     </div>

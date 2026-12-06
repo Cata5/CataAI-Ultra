@@ -1,0 +1,8 @@
+easy-library easyPressed=true count=15 / 103 blocks sections=7 addButtons=15 hiddenNote="88 layers, stage modules and preview components wait in Advanced."
+easy-inspector chars=1019 contract=true internalLayers=true formula=true validate=1 fields="14 fields" unlockHint=false stageSettings=0 blockOptions=0
+advanced-library easyPressed=false count=103 components sections=14 addButtons=103 hiddenNote="none"
+advanced-inspector chars=1019 contract=true internalLayers=true formula=true validate=1 fields="14 fields" unlockHint=false stageSettings=0 blockOptions=0
+inspector identical across modes: true
+easy-search-silu: Block Library | EASY | ADVANCED |  | Easy: the blocks that train as a backbone. The rest of the studio is unchanged. |  | 0 / 103 | Layer | Module | Architecture Block |  | No components match this search. |  | 2 matches are only in Advanced. |  | Clear search | Drag-free placement: add a block, the
+advanced-search-silu: Block Library | EASY | ADVANCED |  | Advanced: every layer, stage module and preview component in the registry. |  | 2 / 103 | Layer | Module | Architecture Block | 06 | Activation | 1 | SiLU / Swish | Layer | STAGE |  |
+after-reload easyPressed=false

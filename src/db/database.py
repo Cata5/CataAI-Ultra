@@ -658,6 +658,156 @@ class StudioDatabase:
                 results.append(d)
             return results
 
+    # ------------------- Lessons Learned -------------------
+    @staticmethod
+    def _lesson_row(row: sqlite3.Row) -> Dict[str, Any]:
+        item = dict(row)
+        for column, key in (("tags_json", "tags"), ("issue_tags_json", "issue_tags"), ("document_json", "document")):
+            raw = item.pop(column, None)
+            try:
+                item[key] = json.loads(raw) if raw else ({} if key == "document" else [])
+            except Exception:
+                item[key] = {} if key == "document" else []
+        item["is_example"] = bool(item.get("is_example"))
+        item["run_available"] = None
+        return item
+
+    def create_lesson(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        now = time.time()
+        lesson_id = str(record["id"])
+        workspace_id = str(record.get("workspace_id") or "default")
+        snapshot = json.dumps(record.get("document") or {})
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO lessons
+                (id, workspace_id, title, description, category, status, outcome, model_name,
+                 architecture, parameter_count, lesson_date, source_kind, source_run_id,
+                 tags_json, issue_tags_json, document_json, is_example, example_key,
+                 created_at, updated_at, archived_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    lesson_id, workspace_id, str(record.get("title") or ""),
+                    str(record.get("description") or ""), str(record.get("category") or "Other"),
+                    str(record.get("status") or "draft"), str(record.get("outcome") or "unknown"),
+                    record.get("model_name"), record.get("architecture"), record.get("parameter_count"),
+                    record.get("lesson_date"), str(record.get("source_kind") or "manual"),
+                    record.get("source_run_id"), json.dumps(record.get("tags") or []),
+                    json.dumps(record.get("issue_tags") or []), snapshot,
+                    1 if record.get("is_example") else 0, record.get("example_key"),
+                    float(record.get("created_at") or now), float(record.get("updated_at") or now),
+                    record.get("archived_at"),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO lesson_revisions (lesson_id, version, snapshot_json, created_at) VALUES (?, 1, ?, ?)",
+                (lesson_id, snapshot, now),
+            )
+        created = self.get_lesson(lesson_id, workspace_id)
+        if created is None:
+            raise RuntimeError("Lesson insert succeeded but could not be read back")
+        return created
+
+    def create_lesson_if_absent(self, record: Dict[str, Any]) -> bool:
+        """Seeds built-in examples without overwriting a user's edits."""
+        if self.get_lesson(str(record["id"]), str(record.get("workspace_id") or "default")):
+            return False
+        try:
+            self.create_lesson(record)
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def get_lesson(self, lesson_id: str, workspace_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with self._lock, self._get_connection() as conn:
+            if workspace_id:
+                row = conn.execute(
+                    "SELECT * FROM lessons WHERE id = ? AND workspace_id = ?", (lesson_id, workspace_id)
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+            return self._lesson_row(row) if row else None
+
+    def list_lessons(self, workspace_id: str) -> List[Dict[str, Any]]:
+        with self._lock, self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM lessons WHERE workspace_id = ? ORDER BY updated_at DESC",
+                (workspace_id,),
+            ).fetchall()
+            return [self._lesson_row(row) for row in rows]
+
+    def update_lesson(self, lesson_id: str, workspace_id: str, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        now = time.time()
+        snapshot = json.dumps(record.get("document") or {})
+        with self._lock, self._get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id FROM lessons WHERE id = ? AND workspace_id = ?", (lesson_id, workspace_id)
+            ).fetchone()
+            if not existing:
+                return None
+            conn.execute(
+                """
+                UPDATE lessons SET
+                    title = ?, description = ?, category = ?, status = ?, outcome = ?,
+                    model_name = ?, architecture = ?, parameter_count = ?, lesson_date = ?,
+                    source_kind = ?, source_run_id = ?, tags_json = ?, issue_tags_json = ?,
+                    document_json = ?, updated_at = ?, archived_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (
+                    str(record.get("title") or ""), str(record.get("description") or ""),
+                    str(record.get("category") or "Other"), str(record.get("status") or "draft"),
+                    str(record.get("outcome") or "unknown"), record.get("model_name"),
+                    record.get("architecture"), record.get("parameter_count"),
+                    record.get("lesson_date"), str(record.get("source_kind") or "manual"),
+                    record.get("source_run_id"), json.dumps(record.get("tags") or []),
+                    json.dumps(record.get("issue_tags") or []), snapshot, now,
+                    record.get("archived_at"), lesson_id, workspace_id,
+                ),
+            )
+            version_row = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM lesson_revisions WHERE lesson_id = ?",
+                (lesson_id,),
+            ).fetchone()
+            version = int(version_row[0]) if version_row else 1
+            conn.execute(
+                "INSERT INTO lesson_revisions (lesson_id, version, snapshot_json, created_at) VALUES (?, ?, ?, ?)",
+                (lesson_id, version, snapshot, now),
+            )
+            # Revision history is an audit trail, not an unbounded second copy of
+            # the database. Keep the latest snapshots and prune can keep loading fast.
+            if version > 30:
+                conn.execute(
+                    "DELETE FROM lesson_revisions WHERE lesson_id = ? AND version < ?",
+                    (lesson_id, version - 29),
+                )
+        return self.get_lesson(lesson_id, workspace_id)
+
+    def delete_lesson(self, lesson_id: str, workspace_id: str) -> bool:
+        with self._lock, self._get_connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM lessons WHERE id = ? AND workspace_id = ?", (lesson_id, workspace_id)
+            )
+            return cur.rowcount > 0
+
+    def list_lesson_revisions(self, lesson_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._lock, self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT version, snapshot_json, created_at FROM lesson_revisions "
+                "WHERE lesson_id = ? ORDER BY version DESC LIMIT ?",
+                (lesson_id, limit),
+            ).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                try:
+                    item["document"] = json.loads(item.pop("snapshot_json"))
+                except Exception:
+                    item["document"] = {}
+                result.append(item)
+            return result
+
     # ------------------- Benchmarks -------------------
     def log_benchmark_result(
         self,

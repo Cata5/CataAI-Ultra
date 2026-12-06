@@ -4,6 +4,7 @@ import styles from "../academy.module.css";
 import { formatParamCount, type NormalizedArchitecture } from "../architecture";
 import { computeAttention, defaultCausal, type AttentionResult } from "../attentionMath";
 import { WALKTHROUGH_STAGES, type ExplanationLevel } from "../content";
+import type { AcademyTab } from "../types";
 import { useTokenizedText } from "../useTokenizedText";
 import { AttentionHeatmap } from "./AttentionHeatmap";
 import { Badge, Formula, HeadTopology, SectionHeader, Spinner } from "./shared";
@@ -13,7 +14,7 @@ interface WalkthroughProps {
   architectures: NormalizedArchitecture[];
   level: ExplanationLevel;
   onSelectArchitecture: (id: string) => void;
-  onNavigate: (tab: "attention" | "explore") => void;
+  onNavigate: (tab: AcademyTab) => void;
 }
 
 function VectorStrip({ values, label, color = "cyan" }: { values: number[]; label: string; color?: string }) {
@@ -264,7 +265,7 @@ export function Walkthrough({ arch, architectures, level, onSelectArchitecture, 
             <div className={styles.progressTrack}><span className={styles.progressFill} style={{ width: `${((stageIndex + 1) / WALKTHROUGH_STAGES.length) * 100}%` }} /></div>
             {stageIndex < WALKTHROUGH_STAGES.length - 1
               ? <button type="button" className={styles.primaryButton} onClick={() => setStageIndex((value) => Math.min(WALKTHROUGH_STAGES.length - 1, value + 1))}>Next stage <ArrowRight size={14} /></button>
-              : <button type="button" className={styles.primaryButton} onClick={() => onNavigate("explore")}>Inspect the stack <Layers3 size={14} /></button>}
+              : <button type="button" className={styles.primaryButton} onClick={() => onNavigate("home")}>Inspect the stack <Layers3 size={14} /></button>}
           </div>
         </section>
       </div>

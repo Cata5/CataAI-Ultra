@@ -7,6 +7,9 @@ import {
   DatasetOperationStatus,
   HardwareTelemetry,
   MetricPoint,
+  NetworkComponent,
+  NetworkComponentCatalog,
+  NetworkComponentPreview,
   NetworkConfig,
   PipelineItem,
   PluginItem,
@@ -16,6 +19,15 @@ import {
   StorageInfo,
   SFTFormatResult,
   SystemStatus,
+  LessonExportResult,
+  LessonFilters,
+  LessonInsightsResponse,
+  LessonListResponse,
+  LessonRecord,
+  LessonSourceResponse,
+  PlaybookAnalysis,
+  PlaybookAnalysisRequest,
+  PlaybookCatalog,
 } from "@/types/api";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
@@ -801,6 +813,48 @@ export const api = {
     }
     return request<any[]>("/api/networks/custom_modules");
   },
+  getNetworkComponents: async (): Promise<NetworkComponentCatalog> => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("get_network_components");
+      } catch (e) {
+        console.warn("Tauri get_network_components fallback:", e);
+      }
+    }
+    return request<NetworkComponentCatalog>("/api/networks/components");
+  },
+  getNetworkComponent: async (id: string): Promise<NetworkComponent> => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("get_network_component", { id });
+      } catch (e) {
+        console.warn("Tauri get_network_component fallback:", e);
+      }
+    }
+    return request<NetworkComponent>(`/api/networks/components/${encodeURIComponent(id)}`);
+  },
+  previewNetworkComponent: async (
+    componentId: string,
+    config: Record<string, any>,
+  ): Promise<NetworkComponentPreview> => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("preview_network_component", {
+          componentId,
+          config,
+        });
+      } catch (e) {
+        console.warn("Tauri preview_network_component fallback:", e);
+      }
+    }
+    return request<NetworkComponentPreview>("/api/networks/components/preview", {
+      method: "POST",
+      body: JSON.stringify({ component_id: componentId, config }),
+    });
+  },
   getNetwork: async (id: string): Promise<NetworkConfig> => {
     const inv = await getTauriInvoke();
     if (inv) {
@@ -813,19 +867,26 @@ export const api = {
     return request<NetworkConfig>(`/api/networks/${encodeURIComponent(id)}`);
   },
   saveNetwork: async (network: Partial<NetworkConfig>): Promise<any> => {
-    const inv = await getTauriInvoke();
-    if (inv) {
-      try {
-        const name = network.name || network.id || "custom_network";
-        return await inv("save_network", { name, config: network });
-      } catch (e) {
-        console.warn("Tauri save_network fallback:", e);
-      }
-    }
-    return request<NetworkConfig>("/api/networks", {
+    // Saving must run through the Python registry: it derives `layers_config`
+    // from Architecture Block nodes, validates the backbone contract, and
+    // recomputes exact parameter counts. The desktop `save_network` command
+    // only wrote the raw JSON, so canvas edits never reached model construction.
+    const response = await fetch(`${BASE_URL}/api/networks`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(network),
     });
+    if (!response.ok) {
+      let message = `API Error: ${response.status} ${response.statusText}`;
+      try {
+        const payload = await response.json();
+        if (payload && payload.error) message = payload.error;
+      } catch {
+        // ignore non-JSON errors
+      }
+      throw new Error(message);
+    }
+    return response.json();
   },
   cloneNetwork: async (origId: string, newId: string, newName: string): Promise<NetworkConfig> => {
     const inv = await getTauriInvoke();
@@ -926,8 +987,27 @@ export const api = {
   recommendBudget: async (
  targetParams: string | number,
  architecture?: Record<string, any>,
+ options?: {
+   hardware_total_vram_gb?: number | null;
+   micro_batch_size?: number;
+   seq_len?: number;
+   dtype?: string;
+   optimizer?: string;
+   tolerance?: number;
+   attention_type?: "auto" | "mha" | "gqa" | "mqa" | null;
+   preferred_head_dim?: number | null;
+   max_layers?: number | null;
+ },
  ): Promise<any> => {
- const payload = { target_params: targetParams, architecture: architecture || {} };
+ const payload: Record<string, any> = {
+   target_params: targetParams,
+   architecture: architecture || {},
+ };
+ if (options && typeof options === "object") {
+   for (const [key, value] of Object.entries(options)) {
+     if (value !== undefined && value !== null) payload[key] = value;
+   }
+ }
  const inv = await getTauriInvoke();
  if (inv) {
  try {
@@ -1073,6 +1153,143 @@ export const api = {
       method: "POST",
       body: JSON.stringify(options || {}),
     });
+  },
+
+
+  // Training Playbook: deterministic analysis
+  getPlaybookCatalog: async (): Promise<PlaybookCatalog> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_playbook_catalog");
+    return request<PlaybookCatalog>("/api/playbook");
+  },
+  analyzePlaybook: async (payload: PlaybookAnalysisRequest): Promise<PlaybookAnalysis> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("analyze_playbook", { payload });
+    return request<PlaybookAnalysis>("/api/playbook/analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Training Playbook: Lessons Learned
+  listLessons: async (filters: LessonFilters = {}): Promise<LessonListResponse> => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      return inv("list_lessons", { filters });
+    }
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === "") return;
+      params.set(key, String(value));
+    });
+    const query = params.toString();
+    return request<LessonListResponse>("/api/lessons" + (query ? "?" + query : ""));
+  },
+  getLesson: async (id: string): Promise<LessonRecord> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_lesson", { id });
+    return request<LessonRecord>("/api/lessons/" + encodeURIComponent(id));
+  },
+  createLesson: async (payload: Record<string, any>): Promise<LessonRecord> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("create_lesson", { payload });
+    return request<LessonRecord>("/api/lessons", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  updateLesson: async (id: string, payload: Record<string, any>): Promise<LessonRecord> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("update_lesson", { id, payload });
+    return request<LessonRecord>("/api/lessons/" + encodeURIComponent(id), {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteLesson: async (id: string): Promise<{ success: boolean }> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("delete_lesson", { id });
+    return request<{ success: boolean }>("/api/lessons/" + encodeURIComponent(id), {
+      method: "DELETE",
+    });
+  },
+  duplicateLesson: async (id: string): Promise<LessonRecord> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("duplicate_lesson", { id });
+    return request<LessonRecord>("/api/lessons/" + encodeURIComponent(id) + "/duplicate", {
+      method: "POST",
+    });
+  },
+  archiveLesson: async (id: string, archived = true): Promise<LessonRecord> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("archive_lesson", { id, archived });
+    return request<LessonRecord>("/api/lessons/" + encodeURIComponent(id) + "/archive", {
+      method: "POST",
+      body: JSON.stringify({ archived }),
+    });
+  },
+  getLessonRevisions: async (id: string): Promise<any[]> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_lesson_revisions", { id });
+    const result = await request<{ revisions: any[] }>(
+      "/api/lessons/" + encodeURIComponent(id) + "/revisions"
+    );
+    return result.revisions;
+  },
+  getLessonSource: async (runId: string): Promise<LessonSourceResponse> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_lesson_source", { runId });
+    return request<LessonSourceResponse>(
+      "/api/lessons/source/" + encodeURIComponent(runId)
+    );
+  },
+  getLessonInsights: async (params: {
+    q?: string;
+    evidence?: string;
+    issue?: string;
+    include_examples?: boolean;
+    include_drafts?: boolean;
+    limit?: number;
+  } = {}): Promise<LessonInsightsResponse> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("get_lesson_insights", { params });
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === "") return;
+      query.set(key, String(value));
+    });
+    const suffix = query.toString();
+    return request<LessonInsightsResponse>("/api/lessons/insights" + (suffix ? "?" + suffix : ""));
+  },
+  exportLesson: async (id: string, format: "markdown" | "json"): Promise<LessonExportResult> => {
+    const inv = await getTauriInvoke();
+    if (inv) return inv("export_lesson", { id, format });
+    const response = await fetch(
+      BASE_URL + "/api/lessons/" + encodeURIComponent(id) + "/export?format=" + format
+    );
+    if (!response.ok) {
+      let message = "Export failed: " + response.status;
+      try {
+        const body = await response.json();
+        if (body?.error) message = body.error;
+      } catch {
+        // non-JSON error
+      }
+      throw new Error(message);
+    }
+    const content = await response.text();
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+    const plain = /filename="([^"]+)"/i.exec(disposition)?.[1];
+    let filename = plain || "lesson-" + id + (format === "json" ? ".json" : ".md");
+    if (encoded) {
+      try {
+        filename = decodeURIComponent(encoded);
+      } catch {
+        // keep plain filename
+      }
+    }
+    return { filename, content };
   },
 
   // Workspaces

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import logging
 import os
 import re
@@ -19,6 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import quote
 
 import torch
 from aiohttp import WSMsgType, web
@@ -29,6 +31,7 @@ from ..db.database import StudioDatabase
 from ..eval.benchmarks import BenchmarkManager
 from ..eval.inference import InferenceEngine
 from ..infer.export import export_to_safetensors
+from ..lessons import LessonManager
 from ..model.architecture import ModelConfig, CausalLM
 from ..networks import (
     ALL_TEMPLATES,
@@ -39,9 +42,25 @@ from ..networks import (
     ModelFactory,
     NetworkRegistry,
     ParameterCalculator,
+    build_component,
+    catalog_snapshot,
+    component_config_errors,
+    module_parameter_breakdown,
+    component_for_legacy_layer_type,
+    get_component,
     get_template_by_id,
+    normalize_config,
 )
+from ..networks.architecture_search import ArchitectureSearch, ArchitectureSearchError
 from ..pipeline.manager import PipelineManager
+from ..playbook import analyze as analyze_playbook
+from ..playbook.knowledge import (
+    CATEGORIES as PLAYBOOK_CATEGORIES,
+    CHECKLIST_ITEMS as PLAYBOOK_CHECKLIST,
+    EVIDENCE_GUIDE as PLAYBOOK_EVIDENCE_GUIDE,
+    KNOWLEDGE_BASE as PLAYBOOK_KNOWLEDGE,
+    SEVERITY_GUIDE as PLAYBOOK_SEVERITY_GUIDE,
+)
 from ..pipeline.runner import PipelineRunner
 from ..pipeline.scheduler_math import calculate_schedule_curve
 from ..plugins.manager import PluginManager
@@ -117,6 +136,7 @@ CHECKPOINT_MGR = CheckpointManager(db=DB)
 DATASET_MGR = DatasetManager(db=DB)
 PIPELINE_MGR = PipelineManager(db=DB)
 PIPELINE_RUNNER = PipelineRunner(pipeline_mgr=PIPELINE_MGR, worker_mgr=WORKER_MGR)
+LESSON_MGR = LessonManager(db=DB)
 BENCHMARK_MGR = BenchmarkManager(db=DB)
 HW_MONITOR = HardwareMonitor()
 NETWORK_REGISTRY = NetworkRegistry()
@@ -620,6 +640,341 @@ async def handle_advance_pipeline(request: web.Request) -> web.Response:
     return web.json_response(res)
 
 
+
+
+
+# ---------------- Training Playbook: deterministic analysis ----------------
+
+def _playbook_network(network_id: Optional[str], provided: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    if isinstance(provided, dict):
+        record = dict(provided)
+    elif network_id:
+        record = NETWORK_REGISTRY.get_network(str(network_id))
+        if not record:
+            return None
+    else:
+        return None
+    if not isinstance(record, dict):
+        return None
+    if not _finite_playbook_number(record.get("total_parameters")):
+        try:
+            estimate = ParameterCalculator.calculate(record)
+            total = estimate.get("total_parameters")
+            if total:
+                record["total_parameters"] = total
+        except Exception:
+            logger.debug("Could not estimate parameters for playbook network", exc_info=True)
+    return record
+
+
+def _finite_playbook_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and float(value) > 0
+
+
+def _playbook_dataset(dataset_id: Optional[str], workspace_id: str, provided: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    if isinstance(provided, dict):
+        return provided
+    if not dataset_id:
+        return None
+    found = DATASET_MGR.get_dataset_details(str(dataset_id), workspace_id=workspace_id)
+    if found:
+        return found
+    return {
+        "id": str(dataset_id),
+        "name": str(dataset_id),
+        "available": False,
+        "missing_reason": f"Dataset '{dataset_id}' is not registered in workspace '{workspace_id}'.",
+    }
+
+
+def _playbook_live_metrics(run_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not run_id or str(WORKER_MGR.current_run_id or "") != str(run_id):
+        return None
+    if getattr(WORKER_MGR.current_state, "value", None) not in ("RUNNING", "STARTING"):
+        return None
+    live = dict(WORKER_MGR.latest_metrics or {})
+    return live or None
+
+
+async def handle_get_playbook_catalog(request: web.Request) -> web.Response:
+    return web.json_response(
+        {
+            "schema_version": 1,
+            "categories": PLAYBOOK_CATEGORIES,
+            "checklist": PLAYBOOK_CHECKLIST,
+            "knowledge": PLAYBOOK_KNOWLEDGE,
+            "severity_guide": PLAYBOOK_SEVERITY_GUIDE,
+            "evidence_guide": PLAYBOOK_EVIDENCE_GUIDE,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def handle_analyze_playbook(request: web.Request) -> web.Response:
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"error": "Playbook payload must be a JSON object."}, status=400)
+
+    workspace_id = get_request_workspace_id(request)
+    run_id = str(data.get("run_id") or "").strip() or None
+    run: Optional[Dict[str, Any]] = None
+    if run_id:
+        run = DB.get_run(run_id)
+        if not run:
+            return web.json_response({"error": f"Run '{run_id}' was not found."}, status=404)
+        if str(run.get("workspace_id") or "default") != workspace_id:
+            return web.json_response({"error": "Run belongs to a different workspace."}, status=404)
+
+    config = data.get("config")
+    if config is not None and not isinstance(config, dict):
+        return web.json_response({"error": "config must be a JSON object."}, status=400)
+    config = dict(config or {})
+    stored_config = (run or {}).get("config") if isinstance((run or {}).get("config"), dict) else {}
+    if isinstance(stored_config, dict):
+        for key, value in stored_config.items():
+            config.setdefault(key, value)
+
+    arch = config.get("arch") if isinstance(config.get("arch"), dict) else {}
+    dataset_id = (
+        str(data.get("dataset_id") or "").strip()
+        or str(config.get("dataset_id") or "").strip()
+        or str((run or {}).get("dataset_id") or "").strip()
+        or None
+    )
+    network_id = (
+        str(data.get("network_id") or "").strip()
+        or str(config.get("network_id") or "").strip()
+        or str(arch.get("id") or "").strip()
+        or None
+    )
+
+    dataset = _playbook_dataset(dataset_id, workspace_id, data.get("dataset") if isinstance(data.get("dataset"), dict) else None)
+    network = _playbook_network(network_id, data.get("network") if isinstance(data.get("network"), dict) else None)
+
+    metrics: List[Dict[str, Any]] = []
+    supplied_metrics = data.get("metrics")
+    if isinstance(supplied_metrics, list):
+        metrics = [item for item in supplied_metrics if isinstance(item, dict)]
+    elif run_id:
+        metrics = DB.get_metrics(run_id, max_points=5000)
+
+    hardware: Optional[Dict[str, Any]] = None
+    if isinstance(data.get("hardware"), dict):
+        hardware = data["hardware"]
+    else:
+        try:
+            hardware = HW_MONITOR.read_telemetry().to_dict()
+        except Exception:
+            logger.debug("Hardware telemetry unavailable for playbook", exc_info=True)
+
+    live_metrics = _playbook_live_metrics(run_id) if data.get("include_live", True) else None
+    supplied_live = data.get("live") if isinstance(data.get("live"), dict) else None
+    if live_metrics and supplied_live:
+        live_metrics = {**live_metrics, **supplied_live}
+
+    try:
+        result = analyze_playbook(
+            config=config,
+            dataset=dataset,
+            network=network,
+            run=run,
+            metrics=metrics,
+            live=live_metrics,
+            hardware=hardware,
+        )
+    except Exception as exc:
+        logger.exception("Training Playbook analysis failed")
+        return web.json_response({"error": f"Could not analyze this configuration: {exc}"}, status=500)
+
+    result.pop("knowledge", None)
+    result["context"]["workspace_id"] = workspace_id
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Training Playbook: Lessons Learned ----------------
+
+def _query_bool(request: web.Request, name: str, default: bool = False) -> bool:
+    raw = request.query.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().casefold() in ("1", "true", "yes", "on")
+
+
+def _query_int(request: web.Request, name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        return max(minimum, min(maximum, int(request.query.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _lesson_error(exc: Exception, action: str) -> web.Response:
+    if isinstance(exc, PermissionError):
+        return web.json_response({"error": str(exc)}, status=403)
+    if isinstance(exc, KeyError):
+        message = exc.args[0] if exc.args else "Lesson not found."
+        return web.json_response({"error": str(message)}, status=404)
+    if isinstance(exc, ValueError):
+        return web.json_response({"error": str(exc)}, status=400)
+    logger.exception("Lesson %s failed", action)
+    return web.json_response({"error": f"Could not {action} the lesson: {exc}"}, status=500)
+
+
+async def handle_list_lessons(request: web.Request) -> web.Response:
+    try:
+        result = LESSON_MGR.list(
+            get_request_workspace_id(request),
+            query=str(request.query.get("q") or ""),
+            category=str(request.query.get("category") or ""),
+            outcome=str(request.query.get("outcome") or ""),
+            model=str(request.query.get("model") or ""),
+            architecture=str(request.query.get("architecture") or ""),
+            issue=str(request.query.get("issue") or ""),
+            tag=str(request.query.get("tag") or ""),
+            status=str(request.query.get("status") or ""),
+            include_examples=_query_bool(request, "include_examples", True),
+            examples_only=_query_bool(request, "examples_only", False),
+            include_archived=_query_bool(request, "include_archived", False),
+            limit=_query_int(request, "limit", 500, 1, 500),
+            offset=_query_int(request, "offset", 0, 0, 100000),
+        )
+        return web.json_response(result)
+    except Exception as exc:
+        return _lesson_error(exc, "list")
+
+
+async def handle_lesson_source(request: web.Request) -> web.Response:
+    run_id = str(request.match_info.get("run_id") or "").strip()
+    if not run_id:
+        return web.json_response({"error": "A run id is required."}, status=400)
+    try:
+        return web.json_response(LESSON_MGR.source_draft(run_id, get_request_workspace_id(request)))
+    except Exception as exc:
+        return _lesson_error(exc, "capture source run for")
+
+
+async def handle_lesson_insights(request: web.Request) -> web.Response:
+    try:
+        result = LESSON_MGR.insights(
+            get_request_workspace_id(request),
+            query=str(request.query.get("q") or ""),
+            evidence=str(request.query.get("evidence") or ""),
+            issue=str(request.query.get("issue") or ""),
+            include_examples=_query_bool(request, "include_examples", True),
+            include_drafts=_query_bool(request, "include_drafts", False),
+            limit=_query_int(request, "limit", 200, 1, 500),
+        )
+        return web.json_response(result)
+    except Exception as exc:
+        return _lesson_error(exc, "list insights from")
+
+
+async def handle_create_lesson(request: web.Request) -> web.Response:
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"error": "Lesson payload must be a JSON object."}, status=400)
+    try:
+        created = LESSON_MGR.create(data, get_request_workspace_id(request))
+        return web.json_response(created, status=201)
+    except Exception as exc:
+        return _lesson_error(exc, "create")
+
+
+async def handle_get_lesson(request: web.Request) -> web.Response:
+    try:
+        lesson = LESSON_MGR.get_detail(str(request.match_info.get("id")), get_request_workspace_id(request))
+        return web.json_response(lesson)
+    except Exception as exc:
+        return _lesson_error(exc, "read")
+
+
+async def handle_update_lesson(request: web.Request) -> web.Response:
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"error": "Lesson payload must be a JSON object."}, status=400)
+    try:
+        updated = LESSON_MGR.update(
+            str(request.match_info.get("id")), data, get_request_workspace_id(request)
+        )
+        return web.json_response(updated)
+    except Exception as exc:
+        return _lesson_error(exc, "update")
+
+
+async def handle_delete_lesson(request: web.Request) -> web.Response:
+    try:
+        LESSON_MGR.delete(str(request.match_info.get("id")), get_request_workspace_id(request))
+        return web.json_response({"success": True})
+    except Exception as exc:
+        return _lesson_error(exc, "delete")
+
+
+async def handle_duplicate_lesson(request: web.Request) -> web.Response:
+    try:
+        duplicate = LESSON_MGR.duplicate(str(request.match_info.get("id")), get_request_workspace_id(request))
+        return web.json_response(duplicate, status=201)
+    except Exception as exc:
+        return _lesson_error(exc, "duplicate")
+
+
+async def handle_archive_lesson(request: web.Request) -> web.Response:
+    try:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        archived = bool(data.get("archived", True)) if isinstance(data, dict) else True
+        updated = LESSON_MGR.set_archived(
+            str(request.match_info.get("id")), get_request_workspace_id(request), archived
+        )
+        return web.json_response(updated)
+    except Exception as exc:
+        return _lesson_error(exc, "archive")
+
+
+async def handle_lesson_revisions(request: web.Request) -> web.Response:
+    try:
+        revisions = LESSON_MGR.revisions(str(request.match_info.get("id")), get_request_workspace_id(request))
+        return web.json_response({"revisions": revisions})
+    except Exception as exc:
+        return _lesson_error(exc, "read revisions for")
+
+
+async def handle_export_lesson(request: web.Request) -> web.Response:
+    lesson_id = str(request.match_info.get("id"))
+    workspace_id = get_request_workspace_id(request)
+    fmt = str(request.query.get("format") or "markdown").strip().casefold()
+    if fmt not in ("markdown", "md", "json"):
+        return web.json_response({"error": "Export format must be markdown or json."}, status=400)
+    try:
+        lesson = LESSON_MGR.get_detail(lesson_id, workspace_id)
+        safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", str(lesson.get("title") or "lesson")).strip("._")[:80]
+        safe_title = safe_title or "lesson"
+        if fmt in ("markdown", "md"):
+            body = LESSON_MGR.export_markdown(lesson_id, workspace_id)
+            filename = f"{safe_title}_{lesson_id}.md"
+            content_type = "text/markdown"
+        else:
+            body = json.dumps(LESSON_MGR.export_json(lesson_id, workspace_id), indent=2, ensure_ascii=False)
+            filename = f"{safe_title}_{lesson_id}.json"
+            content_type = "application/json"
+        headers = {
+            "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+        }
+        return web.Response(text=body, content_type=content_type, headers=headers)
+    except Exception as exc:
+        return _lesson_error(exc, "export")
+
+
 async def handle_get_settings(request: web.Request) -> web.Response:
     # Never return a usable webhook URL or bot token to the renderer. The
     # *_configured flags let the UI show presence without holding the secret.
@@ -1089,6 +1444,229 @@ async def handle_attention_map(request: web.Request) -> web.Response:
     result["gpu_arbitrated"] = is_training_active
     return web.json_response(result)
 
+# ---------------------------------------------------------------------------
+# Academy explainer: forward-pass instrumentation for the visual walkthrough.
+# Every number the Academy draws comes from one of these handlers, which run a
+# real forward pass (see src/networks/explainer.py). Nothing here is mocked.
+# ---------------------------------------------------------------------------
+_EXPLAINER_CACHE: Dict[str, Any] = {"tokenizer": None, "models": {}}
+
+
+def _explainer_tokenizer() -> Any:
+    if _EXPLAINER_CACHE["tokenizer"] is None:
+        from ..tokenizer.tokenizer import ModelTokenizer
+
+        _EXPLAINER_CACHE["tokenizer"] = ModelTokenizer()
+    return _EXPLAINER_CACHE["tokenizer"]
+
+
+def _resolve_explainer_model(payload: Dict[str, Any]) -> tuple:
+    """Return (model, label) for the requested weights, without loading twice."""
+    from ..networks.explainer import ExplainerError
+    from ..networks.factory import ModelFactory
+
+    engine = get_inference_engine()
+    checkpoint = str(payload.get("checkpoint") or "").strip()
+    network_id = str(payload.get("network_id") or "").strip()
+    models = _EXPLAINER_CACHE["models"]
+
+    if checkpoint:
+        path = str(CHECKPOINT_MGR.resolve_checkpoint_path(checkpoint))
+        key = "checkpoint:" + path
+        if key not in models:
+            engine.load_checkpoint_weights(checkpoint)
+            models[key] = engine.model
+        return models[key], "checkpoint:" + Path(path).name
+
+    if network_id:
+        config = NETWORK_REGISTRY.get_network(network_id)
+        if not config:
+            raise ExplainerError("Unknown network: " + network_id)
+        key = "network:" + network_id
+        if key not in models:
+            models[key] = ModelFactory.create(config).to(engine.device)
+            models[key].eval()
+        return models[key], "network:" + network_id + " (untrained weights)"
+
+    return engine.model, "default model (untrained weights)"
+
+
+async def handle_explainer_catalog(request: web.Request) -> web.Response:
+    """What the Academy can open: Studio architectures, checkpoints and the tokenizer."""
+    from ..networks.explainer import summarize_config
+
+    architectures: List[Dict[str, Any]] = []
+    try:
+        for item in NETWORK_REGISTRY.list_networks() or []:
+            network_id = str(item.get("id") or "")
+            if not network_id:
+                continue
+            config = NETWORK_REGISTRY.get_network(network_id) or {}
+            summary = summarize_config(config, fallback_name=item.get("name"))
+            summary["id"] = network_id
+            architectures.append(summary)
+    except Exception as exc:
+        logger.warning("Explainer catalog: network registry unavailable: %s", exc)
+
+    checkpoints: List[Dict[str, Any]] = []
+    try:
+        for info in CHECKPOINT_MGR.list_checkpoints_on_disk()[:50]:
+            checkpoints.append({
+                "path": str(info.get("path") or info.get("filename") or ""),
+                "name": Path(str(info.get("path") or info.get("filename") or "")).name,
+                "step": info.get("step"),
+                "val_loss": info.get("val_loss"),
+                "network_id": info.get("network_id") or info.get("model_id"),
+                "size_bytes": info.get("size_bytes"),
+            })
+    except Exception as exc:
+        logger.warning("Explainer catalog: checkpoint scan failed: %s", exc)
+
+    tokenizer_info: Dict[str, Any] = {}
+    try:
+        tok = _explainer_tokenizer()
+        tokenizer_info = {
+            "vocab_size": int(tok.vocab_size),
+            "bos_token_id": int(tok.bos_token_id),
+            "eos_token_id": int(tok.eos_token_id),
+            "name": "NeuralFoundry BPE (bundled)",
+        }
+    except Exception as exc:
+        tokenizer_info = {"error": str(exc)}
+
+    return web.json_response({
+        "architectures": architectures,
+        "checkpoints": checkpoints,
+        "tokenizer": tokenizer_info,
+        "default_model": {
+            "label": "General Causal LM (untrained unless a checkpoint is picked)",
+            "source": "default",
+        },
+    })
+
+
+async def handle_explainer_forward(request: web.Request) -> web.Response:
+    """One real forward pass, instrumented for the Academy visualisation."""
+    from ..networks.explainer import ExplainerError, describe_model, explain_forward
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        return web.json_response({"error": "prompt is required"}, status=400)
+
+    max_tokens = max(2, min(64, int(data.get("max_tokens", 16) or 16)))
+    vector_dims = max(8, min(256, int(data.get("vector_dims", 64) or 64)))
+    layer_index = int(data.get("layer_index", 0) or 0)
+    head_index = int(data.get("head_index", 0) or 0)
+
+    try:
+        tokenizer = _explainer_tokenizer()
+        model, label = _resolve_explainer_model(data)
+    except ExplainerError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except Exception as exc:
+        logger.error("Explainer model could not be prepared: %s", exc)
+        return web.json_response({"error": str(exc)}, status=400)
+
+    all_ids = tokenizer.encode(prompt, add_special_tokens=True)
+    truncated = len(all_ids) > max_tokens
+    ids = all_ids[:max_tokens]
+    token_text = [tokenizer.decode([int(token_id)]) for token_id in ids]
+
+    def _run() -> Dict[str, Any]:
+        return explain_forward(
+            model,
+            ids,
+            layer_index=layer_index,
+            head_index=head_index,
+            max_tokens=max_tokens,
+            vector_dims=vector_dims,
+        )
+
+    try:
+        loop = asyncio.get_running_loop()
+        payload = await loop.run_in_executor(None, _run)
+    except ExplainerError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except Exception as exc:
+        logger.exception("Explainer forward pass failed")
+        return web.json_response({"error": str(exc)}, status=400)
+
+    payload["tokenizer"] = {"vocab_size": int(tokenizer.vocab_size), "token_text": token_text}
+    payload["source"] = {
+        "weights": label,
+        "checkpoint": data.get("checkpoint") or None,
+        "network_id": data.get("network_id") or None,
+        "prompt": prompt,
+        "truncated": truncated,
+        "requested_tokens": len(all_ids),
+    }
+    engine = get_inference_engine()
+    payload["device"] = str(engine.device)
+    payload["gpu_arbitrated"] = getattr(WORKER_MGR, "current_state", RunState.IDLE) in (
+        RunState.RUNNING,
+        RunState.STARTING,
+    )
+    return web.json_response(payload)
+
+
+async def handle_explainer_vocabulary(request: web.Request) -> web.Response:
+    """Decoded vocabulary text so the client can label any candidate token itself."""
+    cached = _EXPLAINER_CACHE.get("vocab")
+    if cached is None:
+        try:
+            tokenizer = _explainer_tokenizer()
+            vocab_size = int(tokenizer.vocab_size)
+            special = {
+                int(tokenizer.bos_token_id): "<|bos|>",
+                int(tokenizer.eos_token_id): "<|eos|>",
+                int(tokenizer.pad_token_id) if getattr(tokenizer, "pad_token_id", None) is not None else -1: "<|pad|>",
+            }
+            tokens = []
+            for token_id in range(vocab_size):
+                if token_id in special:
+                    tokens.append(special[token_id])
+                else:
+                    tokens.append(tokenizer.decode([token_id]))
+            cached = {"tokens": tokens, "totals": vocab_size}
+        except Exception as exc:
+            logger.error("Explainer vocabulary failed: %s", exc)
+            return web.json_response({"error": str(exc)}, status=500)
+        _EXPLAINER_CACHE["vocab"] = cached
+    return web.json_response(cached)
+
+
+async def handle_explainer_architecture(request: web.Request) -> web.Response:
+    """Architecture Exploration mode: shapes and parameter counts, no prompt needed."""
+    from ..networks.explainer import ExplainerError, describe_model
+
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    try:
+        model, label = _resolve_explainer_model(data)
+    except ExplainerError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    description = describe_model(model)
+    blocks = list(getattr(model, "blocks", []) or getattr(model, "layers", []))
+    description["blocks"] = [
+        {
+            "index": index,
+            "type": type(block).__name__,
+            "parameters": int(sum(p.numel() for p in block.parameters())),
+        }
+        for index, block in enumerate(blocks)
+    ]
+    return web.json_response({"model": description, "weights": label, "source": "config"})
+
+
 async def handle_eval_generate(request: web.Request) -> web.Response:
     try:
         data = await request.json()
@@ -1437,7 +2015,172 @@ async def handle_delete_dataset(request: web.Request) -> web.Response:
     return web.json_response({"success": True, "id": dataset_id, "deleted_files": deleted_files})
 
 
+async def handle_list_network_components(request: web.Request) -> web.Response:
+    snapshot = catalog_snapshot()
+    level = (request.query.get("level") or "").strip().lower()
+    category = (request.query.get("category") or "").strip().lower()
+    search = (request.query.get("search") or "").strip().lower()
+    legacy = (request.query.get("legacy") or "").strip()
+
+    if legacy:
+        entry = component_for_legacy_layer_type(legacy)
+        if not entry:
+            return web.json_response({"error": f"Unknown legacy layer type: {legacy}"}, status=404)
+        return web.json_response(entry)
+
+    components = snapshot["components"]
+    if level:
+        components = [item for item in components if item["level"] == level]
+    if category:
+        components = [item for item in components if item["category"] == category]
+    if search:
+        needle = search
+        components = [
+            item for item in components
+            if needle in item["name"].lower()
+            or needle in item["description"].lower()
+            or any(needle in tag.lower() for tag in item["tags"])
+            or needle in item["id"].lower()
+        ]
+    if level or category or search:
+        snapshot["components"] = components
+        snapshot["counts"] = {
+            "total": len(components),
+            "layer": sum(1 for item in components if item["level"] == "layer"),
+            "module": sum(1 for item in components if item["level"] == "module"),
+            "architecture": sum(1 for item in components if item["level"] == "architecture"),
+        }
+    return web.json_response(snapshot)
+
+
+async def handle_get_network_component(request: web.Request) -> web.Response:
+    component_id = request.match_info.get("component_id", "")
+    try:
+        entry = get_component(component_id)
+    except KeyError:
+        return web.json_response({"error": f"Unknown component: {component_id}"}, status=404)
+    return web.json_response(entry)
+
+
+async def handle_preview_network_component(request: web.Request) -> web.Response:
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"error": "Expected a JSON object"}, status=400)
+    component_id = str(data.get("component_id") or "").strip()
+    if not component_id:
+        return web.json_response({"error": "component_id is required"}, status=400)
+    raw_config = data.get("config")
+    if raw_config is not None and not isinstance(raw_config, dict):
+        return web.json_response({"error": "config must be an object"}, status=400)
+    try:
+        entry = get_component(component_id)
+    except KeyError:
+        return web.json_response({"error": f"Unknown component: {component_id}"}, status=404)
+
+    try:
+        config = normalize_config(component_id, raw_config)
+    except ValueError as exc:
+        return web.json_response({
+            "component_id": component_id,
+            "valid": False,
+            "errors": [str(exc)],
+            "parameter_count": 0,
+            "parameter_breakdown": {},
+        })
+
+    errors = component_config_errors(component_id, config)
+    if errors:
+        return web.json_response({
+            "component_id": component_id,
+            "valid": False,
+            "errors": errors,
+            "normalized_config": config,
+            "parameter_count": 0,
+            "parameter_breakdown": {},
+        })
+
+    try:
+        module = build_component(component_id, config)
+        parameter_count = sum(p.numel() for p in module.parameters())
+        breakdown = module_parameter_breakdown(module)
+    except Exception as exc:
+        logger.warning("Component preview failed for %s: %s", component_id, exc)
+        return web.json_response({
+            "component_id": component_id,
+            "valid": False,
+            "errors": [f"Could not instantiate the PyTorch module: {exc}"],
+            "normalized_config": config,
+            "parameter_count": 0,
+            "parameter_breakdown": {},
+        })
+
+    return web.json_response({
+        "component_id": component_id,
+        "valid": True,
+        "errors": [],
+        "normalized_config": config,
+        "parameter_count": parameter_count,
+        "parameter_breakdown": breakdown,
+        "input_contract": entry["input_contract"],
+        "output_contract": entry["output_contract"],
+        "children": entry["children"],
+        "pytorch_reference": entry["pytorch_reference"],
+    })
+
+
+def _canvas_merged_config(config: Dict[str, Any]) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Merges canvas nodes into an executable config and lists ignored nodes.
+
+    Network Studio posts the drawing (layers/nodes/edges), not the derived
+    layers_config. Validating or estimating only the global config made the
+    panel describe a homogeneous transformer while the canvas showed something
+    else, and it always answered valid: true.
+    """
+    merged = dict(config or {})
+    layers = merged.get("layers")
+    unused: List[Dict[str, Any]] = []
+    if not isinstance(layers, list) or not layers:
+        return merged, unused
+    from ..networks.registry import canvas_unused_nodes, layers_config_from_canvas
+
+    n_layers = int(merged.get("n_layers", 0) or 0)
+    unused = canvas_unused_nodes(layers, merged.get("edges"), n_layers)
+    if not merged.get("layers_config"):
+        synthesized = layers_config_from_canvas(layers, merged.get("edges"), n_layers)
+        if synthesized:
+            merged["layers_config"] = synthesized
+    return merged, unused
+
+
 async def handle_validate_network(request: web.Request) -> web.Response:
+    try:
+        config = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+
+    config, unused = _canvas_merged_config(config)
+    res = ArchitectureValidator.run_preflight_check(config, device="cpu", batch_size=2, seq_len=16)
+    errors = list(res.get("errors", []))
+    warnings = [
+        f"{node.get('component_id') or node.get('node_id')}: {node.get('message')}"
+        for node in unused
+    ]
+    blocks = config.get("layers_config") or []
+    if config.get("layers") and not blocks:
+        errors.append(
+            "No node on the canvas can be executed as a backbone block; the saved model would "
+            "fall back to a default transformer instead of the drawing."
+        )
+    if errors:
+        res["valid"] = False
+    res["issues"] = errors
+    res["warnings"] = warnings
+    res["unsupported_nodes"] = unused
+    res["deployable_block_count"] = len(blocks)
+    return web.json_response(res)
     try:
         config = await request.json()
     except Exception:
@@ -1458,6 +2201,7 @@ async def handle_estimate_network(request: web.Request) -> web.Response:
 
     try:
         config = data.get("config", data)
+        config, unused = _canvas_merged_config(config)
         bs = int(data.get("micro_batch_size", 4) or 4)
         sl = int(data.get("seq_len", 256) or 256)
         dt = data.get("dtype", "bfloat16")
@@ -1475,7 +2219,12 @@ async def handle_estimate_network(request: web.Request) -> web.Response:
             optimizer=opt,
             gradient_checkpointing=gc,
         )
-        return web.json_response({"parameters": params, "memory": mem})
+        return web.json_response({
+            "parameters": params,
+            "memory": mem,
+            "unsupported_nodes": unused,
+            "deployable_block_count": len(config.get("layers_config") or []),
+        })
     except Exception as e:
         logger.warning("Error in handle_estimate_network: %s", e)
         return web.json_response({
@@ -1492,22 +2241,9 @@ async def handle_budget_recommend(request: web.Request) -> web.Response:
 
     raw_target = data.get("target_params", data.get("target_parameters", 15_000_000))
     try:
-        if isinstance(raw_target, str):
-            cleaned = raw_target.strip().lower().replace(",", "").replace("_", "").replace(" ", "")
-            multiplier = 1
-            if cleaned.endswith("b"):
-                multiplier, cleaned = 1_000_000_000, cleaned[:-1]
-            elif cleaned.endswith("m"):
-                multiplier, cleaned = 1_000_000, cleaned[:-1]
-            elif cleaned.endswith("k"):
-                multiplier, cleaned = 1_000, cleaned[:-1]
-            target = int(float(cleaned) * multiplier)
-        else:
-            target = int(raw_target)
-    except (TypeError, ValueError):
-        return web.json_response({"error": "target_params must be a positive parameter count (for example 48500000 or 48.5M)."}, status=400)
-    if target < 1_000:
-        return web.json_response({"error": "target_params must be at least 1,000."}, status=400)
+        target = ArchitectureSearch.parse_target(raw_target)
+    except ArchitectureSearchError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
 
     architecture = data.get("architecture")
     if not isinstance(architecture, dict):
@@ -1517,6 +2253,38 @@ async def handle_budget_recommend(request: web.Request) -> web.Response:
     preferred_head_dim = data.get("preferred_head_dim")
     max_layers = data.get("max_layers")
     tie_word_embeddings = data.get("tie_word_embeddings")
+
+    def _optional_number(raw: Any) -> Optional[float]:
+        if raw is None or raw == "":
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return value if value > 0 and math.isfinite(value) else None
+
+    def _optional_int(raw: Any, default: int) -> int:
+        try:
+            return int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+    tolerance = 0.02
+    raw_tolerance = data.get("tolerance")
+    if raw_tolerance is not None and raw_tolerance != "":
+        try:
+            tolerance = float(raw_tolerance)
+        except (TypeError, ValueError, OverflowError):
+            return web.json_response(
+                {"error": "tolerance must be a number between 0 and 0.25."},
+                status=400,
+            )
+        if not 0.0 <= tolerance <= 0.25:
+            return web.json_response(
+                {"error": "tolerance must be between 0 (exact match) and 0.25 (25%)."},
+                status=400,
+            )
+
     try:
         rec = BudgetAssistant.recommend(
             target,
@@ -1526,6 +2294,16 @@ async def handle_budget_recommend(request: web.Request) -> web.Response:
             preferred_head_dim=preferred_head_dim,
             max_layers=max_layers,
             tie_word_embeddings=tie_word_embeddings,
+            tolerance=tolerance,
+            hardware_total_vram_gb=_optional_number(
+                data.get("hardware_total_vram_gb", data.get("vram_gb"))
+            ),
+            micro_batch_size=max(
+                1, min(4096, _optional_int(data.get("micro_batch_size"), 4))
+            ),
+            seq_len=max(1, min(131_072, _optional_int(data.get("seq_len"), 2048))),
+            dtype=str(data.get("dtype") or "bfloat16"),
+            optimizer=str(data.get("optimizer") or "muon_adamw"),
         )
     except Exception as e:
         logger.warning("Budget recommendation failed: %s", e)
@@ -2298,6 +3076,9 @@ def create_app() -> web.Application:
     app.router.add_get("/api/logs", handle_get_logs)
     app.router.add_post("/api/logs/clear", handle_clear_logs)
 
+    app.router.add_get("/api/playbook", handle_get_playbook_catalog)
+    app.router.add_post("/api/playbook/analyze", handle_analyze_playbook)
+
     app.router.add_get("/api/sweeps", handle_list_sweeps)
     app.router.add_post("/api/sweeps", handle_create_sweep)
     app.router.add_get("/api/sweeps/{id}", handle_get_sweep)
@@ -2316,6 +3097,19 @@ def create_app() -> web.Application:
     app.router.add_post("/api/runs/lr", handle_update_lr)
     app.router.add_post("/api/runs/{id}/lr", handle_update_lr)
     app.router.add_get("/api/runs/{id}/metrics", handle_run_metrics)
+
+    # Training Playbook: Lessons Learned
+    app.router.add_get("/api/lessons", handle_list_lessons)
+    app.router.add_post("/api/lessons", handle_create_lesson)
+    app.router.add_get("/api/lessons/insights", handle_lesson_insights)
+    app.router.add_get("/api/lessons/source/{run_id}", handle_lesson_source)
+    app.router.add_get("/api/lessons/{id}/revisions", handle_lesson_revisions)
+    app.router.add_get("/api/lessons/{id}/export", handle_export_lesson)
+    app.router.add_put("/api/lessons/{id}", handle_update_lesson)
+    app.router.add_delete("/api/lessons/{id}", handle_delete_lesson)
+    app.router.add_post("/api/lessons/{id}/duplicate", handle_duplicate_lesson)
+    app.router.add_post("/api/lessons/{id}/archive", handle_archive_lesson)
+    app.router.add_get("/api/lessons/{id}", handle_get_lesson)
 
     app.router.add_get("/api/checkpoints", handle_get_checkpoints)
     app.router.add_delete("/api/checkpoints/{id}", handle_delete_checkpoint)
@@ -2348,6 +3142,10 @@ def create_app() -> web.Application:
     app.router.add_post("/api/tokenizer/inspect", handle_tokenizer_inspect)
     app.router.add_post("/api/notifications/test", handle_test_notification)
 
+    app.router.add_get("/api/explainer/catalog", handle_explainer_catalog)
+    app.router.add_post("/api/explainer/forward", handle_explainer_forward)
+    app.router.add_post("/api/explainer/architecture", handle_explainer_architecture)
+    app.router.add_get("/api/explainer/vocabulary", handle_explainer_vocabulary)
     app.router.add_post("/api/evaluation/attention", handle_attention_map)
     app.router.add_post("/api/evaluation/generate", handle_eval_generate)
     app.router.add_post("/api/evaluation/stream", handle_eval_stream)
@@ -2361,6 +3159,9 @@ def create_app() -> web.Application:
     app.router.add_get("/api/networks", handle_list_networks)
     app.router.add_get("/api/networks/templates", handle_get_network_templates)
     app.router.add_get("/api/networks/custom_modules", handle_custom_modules)
+    app.router.add_get("/api/networks/components", handle_list_network_components)
+    app.router.add_post("/api/networks/components/preview", handle_preview_network_component)
+    app.router.add_get("/api/networks/components/{component_id}", handle_get_network_component)
     app.router.add_post("/api/networks/validate", handle_validate_network)
     app.router.add_post("/api/networks/estimate", handle_estimate_network)
     app.router.add_post("/api/networks/budget_recommend", handle_budget_recommend)
