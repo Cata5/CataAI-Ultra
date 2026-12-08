@@ -1018,3 +1018,118 @@ Bugs found and fixed on the way (outside the diagram itself):
 | The diagram needed 1134 px inside an 864 px area (fixed textbook rail), crushing every column | rail moves below the diagram under 1560 px; column grid retuned; below 1210 px the line scrolls, below 720 px it stacks |
 | Attention heatmaps were cut to their top-left corner for longer prompts | Canvas pitch now adapts to the measured column width |
 
+## 23. The blueprint guide and the presets now build from the registry
+
+Section 21 settled what Easy/Advanced may change. This one settles a different complaint: the studio could
+describe the standard transformer, but it could not *build* one. Every stage the Blueprint Guide listed, and
+every node the built-in presets placed, was a legacy `layerType` node (`Embedding`, `PositionalEncoding`,
+`GQAAttention`, `SwiGLU`, `Linear`). The backend maps canvas nodes by `node.data.componentId`
+(`registry.layers_config_from_canvas`), so those nodes had no component to map to and the studio answered a
+complete, correctly drawn chain with:
+
+```
+No node on the canvas can be executed as a backbone block. The canvas is a diagram;
+the configured model is what gets trained.
+```
+
+The registry also holds no graphs to copy: `/api/networks/templates` and `/api/networks` return networks with
+`nodes: 0, layers: 0, layers_config: 0`. A preset therefore had to compose its own canvas, and it composed it
+wrong.
+
+### 23.1 What changed
+
+| Before | Now |
+| --- | --- |
+| Guide stages named layer types (`Embedding`, `GQAAttention`, `SwiGLU`, `Linear`) | Guide stages name registry components: `embedding_position_module`, `rmsnorm`, `self_attention_module`, `gated_ffn`, `lm_head` |
+| Presets shipped a hand-drawn graph of legacy nodes | Presets ship a global config only; the canvas is composed from the component catalog |
+| A fresh studio opened on a pre-built legacy chain | A fresh studio seeds the five registry blocks, each with its real shape and parameter count |
+| Guide inserted nothing (`+ Insert` was decorative) | Guide inserts the real component (`+ Insert` on a stage, `Place Full Flow` on an empty canvas, `Align Recommended Flow` in the flyout) |
+| The guide flyout was open by default and covered the chain (and its own toolbar button) | Closed by default; the toolbar sits above the flyout so `Guide n/5` always toggles |
+
+The chain a fresh studio now seeds, read from the running app (`audit/screenshots/network-studio-guide/browser-facts.txt`):
+
+| # | Node | Registry component | Level | Params |
+| --- | --- | --- | --- | --- |
+| 1 | Embedding + Position Module | `embedding_position_module` | Module | 7,340,032 |
+| 2 | RMSNorm | `rmsnorm` | Layer | 512 |
+| 3 | Self-Attention Module | `self_attention_module` | Module | 655,360 |
+| 4 | Gated FFN (SwiGLU / GeGLU) | `gated_ffn` (node type `swiglu`) | Module | 1,966,080 |
+| 5 | Language Model Head | `lm_head` | Layer | 6,291,456 |
+
+Parameters come from `/api/networks/components/preview` per node, not from a formula written in the frontend.
+
+### 23.2 How a preset becomes a canvas
+
+`blueprintOverrides(globalConfig)` carries the widths a component shares with the global config (`d_model`,
+`vocab_size`, `d_ff`) plus the head split (`n_q`→`n_heads`, `n_kv`→`n_kv_heads`, `head_dim = d_model / n_heads`).
+`placeBlueprintChain(overrides)` then places the five components at fixed positions, wires them in order, and
+refreshes each preview. Loading a preset fills the global config and calls the same function, so a preset, the
+first-visit seed, the guide and `Align Recommended Flow` all produce the same executable chain.
+
+Two deliberate exceptions:
+
+* a CNN preset (`architecture_type` containing `cnn`) leaves the canvas empty and says so, because the blueprint
+  describes a transformer and inventing convolution blocks for it would be a guess;
+* the seed runs once per visit (`seededChainRef`) and never overwrites a canvas the user cleared or loaded.
+
+### 23.3 Measured in the browser
+
+`frontend/scripts/nf-studio-guide-shots.mjs` drives the running app at 1600x1000 and writes
+`audit/screenshots/network-studio-guide/browser-facts.txt`. Observations from that run:
+
+| Observation | Result |
+| --- | --- |
+| Fresh visit | 5 nodes, `Guide 5/5`, no "Issues Found" banner |
+| Guide flyout closed on arrival | yes (opened by the toolbar button) |
+| Guide content | `5/5 Stages`, five rows, each `Placed`, shapes `[B, S] → [B, S, 512]` … `[B, S, 512] → [B, S, 12288]` |
+| `Clear` | 0 nodes, the ARCHITECTURE BLUEPRINT panel with 5 x `+ Place` and `Place Full Flow` |
+| One `+ Place` (stage 4) | one node, Gated FFN, 2,096,640 params, status "… placed on the canvas", inspector lists it under REGISTRY COMPONENT |
+| `Place Full Flow` | the same five components back, `Guide 5/5`, status "Placed the five registry blocks that make a causal LM." |
+| Validation | `Validated with warnings` (see 23.4), no issues, `Deploy to Training` enabled |
+| Console | no errors or warnings |
+
+| Screenshot | File |
+| --- | --- |
+| Seeded chain, guide closed | `audit/screenshots/network-studio-guide/studio-seeded.png` |
+| Guide flyout, 5/5 placed | `audit/screenshots/network-studio-guide/guide-seeded.png` |
+| Empty canvas with the blueprint panel | `audit/screenshots/network-studio-guide/guide-empty-canvas.png` |
+| One stage inserted from the panel | `audit/screenshots/network-studio-guide/guide-single-stage.png` |
+| `Place Full Flow` | `audit/screenshots/network-studio-guide/guide-place-full-flow.png` |
+
+### 23.4 What the warning means
+
+The seeded chain validates with one warning per edge module: `embedding_position_module: ... maps [B, S] (int64)
+-> [B, S, d_model]; only [B, S, D] -> [B, S, D] can be a backbone block. The model wrapper supplies its own
+embedding/head.` That is correct: the embedding and the head are drawn for the reader, and the wrapper builds
+their real modules. The three middle blocks - norm, attention, FFN - are the backbone blocks that train.
+
+### 23.5 Tests and type checks
+
+| Command | Result |
+| --- | --- |
+| `npx tsc --noEmit` (frontend) | 0 errors |
+| `npx vitest run src/features/network-studio` | 8 files, 55 tests passed (6 new in `blueprint.test.ts`) |
+| `node scripts/nf-studio-guide-shots.mjs` | run above; no console errors |
+
+`blueprint.test.ts` pins the guide to the registry: the five ids and their order, one id per stage, the tensor
+flow it prints, and the config translation (including that zero, `NaN` and missing widths are ignored rather than
+written into a component).
+
+Files touched: `frontend/src/features/network-studio/NetworkStudioView.tsx`,
+`frontend/src/features/network-studio/blueprint.ts` (new: stages + overrides),
+`frontend/src/features/network-studio/blueprint.test.ts` (new),
+`frontend/scripts/nf-studio-guide-shots.mjs` (new). No backend file changed.
+
+### 23.6 Limits and what is still open
+
+* **The footer total is not the sum of the node badges.** With the five blocks on the canvas the footer reads
+  `PARAMETERS 27.26M (27,263,488)` while the badges add up to 16,253,440. The footer comes from
+  `/api/networks/estimate`, which answers as a stack of `n_layers` blocks (`layer_count: 16` for the same
+  payload), so it describes the model the global config implies rather than the five nodes drawn. That mismatch
+  predates this change and is not repaired here; it is the largest remaining honesty gap in the studio.
+* The chain is a linear flow. Residual connections, layer stacking and `n_layers` are still expressed only in
+  the global config, not in the drawing, so the canvas and the trained model are not yet the same object.
+* The guide teaches the causal-LM flow only. Encoder-only and CNN networks have no comparable guide.
+* `+ Insert` places a stage with catalog defaults rather than the current global config; `Place Full Flow` is the
+  path that applies the config widths.
+

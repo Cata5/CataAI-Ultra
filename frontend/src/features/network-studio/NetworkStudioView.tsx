@@ -17,8 +17,9 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { blueprintOverrides, LLM_BLUEPRINT_STAGES } from "./blueprint";
 import { ArchitectureNode } from "./components/ArchitectureNode";
-import { ComponentPalette, PaletteItem } from "./components/ComponentPalette";
+import { buildPaletteSections, ComponentPalette, PaletteItem } from "./components/ComponentPalette";
 import { ConfigInspector } from "./components/ConfigInspector";
 import {
   blockLayersPayload,
@@ -51,59 +52,6 @@ import {
   Check,
 } from "lucide-react";
 
-// Canonical 5-stage autoregressive LLM blueprint flow
-const LLM_BLUEPRINT_STAGES = [
-  {
-    step: 1,
-    id: "step-embed",
-    name: "Token & Position Embedding",
-    layerType: "Embedding",
-    category: "embedding" as const,
-    shape: (d: number, _v: number) => `[B, S] → [B, S, ${d}]`,
-    role: "Input Discrete-to-Dense Mapping",
-    description: "Transforms discrete vocabulary token IDs into dense semantic vector representations of dimension d_model.",
-  },
-  {
-    step: 2,
-    id: "step-norm",
-    name: "Input RMSNorm",
-    layerType: "RMSNorm",
-    category: "norm" as const,
-    shape: (d: number) => `[B, S, ${d}] → [B, S, ${d}]`,
-    role: "Root Mean Square Variance Stabilizer",
-    description: "Pre-normalizes hidden representations before attention blocks to eliminate internal covariate shift.",
-  },
-  {
-    step: 3,
-    id: "step-attn",
-    name: "Causal Attention (GQA / MHA)",
-    layerType: "GQAAttention",
-    category: "attention" as const,
-    shape: (d: number) => `[B, S, ${d}] → [B, S, ${d}]`,
-    role: "Contextual Token Interaction",
-    description: "Attends to preceding context using causal masking, rotary positional embeddings (RoPE), and grouped KV cache.",
-  },
-  {
-    step: 4,
-    id: "step-ffn",
-    name: "SwiGLU Feed-Forward Network",
-    layerType: "SwiGLU",
-    category: "feedforward" as const,
-    shape: (d: number) => `[B, S, ${d}] → [B, S, ${d}]`,
-    role: "Non-Linear Feature Expansion",
-    description: "Expands token vectors to intermediate dimension (d_ff ≈ 2.5x d_model) with SiLU activation gating.",
-  },
-  {
-    step: 5,
-    id: "step-head",
-    name: "Language Model Head (Linear)",
-    layerType: "Linear",
-    category: "embedding" as const,
-    shape: (d: number, v: number) => `[B, S, ${d}] → [B, S, ${v}]`,
-    role: "Vocabulary Logits Projection",
-    description: "Projects final hidden states back to vocabulary logits for next-token probability distribution sampling.",
-  },
-];
 
 // Canonical layer type to category mapping
 const LAYER_TYPE_CATEGORY_MAP: Record<string, "embedding" | "attention" | "feedforward" | "norm" | "convolution" | "structural"> = {
@@ -129,391 +77,64 @@ const LAYER_TYPE_CATEGORY_MAP: Record<string, "embedding" | "attention" | "feedf
   Dropout: "structural",
 };
 
-// Initial default nodes representing General Causal LM 48.5M architectural pipeline
-const INITIAL_NODES: Node[] = [
-  {
-    id: "node-embed",
-    type: "archNode",
-    position: { x: 250, y: 30 },
-    data: {
-      label: "Token & Position Embed",
-      category: "embedding",
-      layerType: "Embedding",
-      config: { vocab_size: 12288, d_model: 512 },
-      inputShape: "[B, S]",
-      outputShape: "[B, S, 512]",
-      params: 6291456,
-      isValid: true,
-    },
-  },
-  {
-    id: "node-norm1",
-    type: "archNode",
-    position: { x: 250, y: 150 },
-    data: {
-      label: "Input RMSNorm",
-      category: "norm",
-      layerType: "RMSNorm",
-      config: { d_model: 512, eps: 1e-6 },
-      inputShape: "[B, S, 512]",
-      outputShape: "[B, S, 512]",
-      params: 512,
-      isValid: true,
-    },
-  },
-  {
-    id: "node-attn",
-    type: "archNode",
-    position: { x: 250, y: 270 },
-    data: {
-      label: "General Causal LM GQA Blocks (16x)",
-      category: "attention",
-      layerType: "GQAAttention",
-      config: { d_model: 512, n_q: 8, n_kv: 2 },
-      inputShape: "[B, S, 512]",
-      outputShape: "[B, S, 512]",
-      params: 8388608,
-      isValid: true,
-    },
-  },
-  {
-    id: "node-ffn",
-    type: "archNode",
-    position: { x: 250, y: 390 },
-    data: {
-      label: "SwiGLU FFN Blocks (16x)",
-      category: "feedforward",
-      layerType: "SwiGLU",
-      config: { d_model: 512, d_ff: 1280 },
-      inputShape: "[B, S, 512]",
-      outputShape: "[B, S, 512]",
-      params: 31457280,
-      isValid: true,
-    },
-  },
-  {
-    id: "node-head",
-    type: "archNode",
-    position: { x: 250, y: 510 },
-    data: {
-      label: "LM Head (Tied)",
-      category: "embedding",
-      layerType: "Linear",
-      config: { in_features: 512, out_features: 12288, bias: false },
-      inputShape: "[B, S, 512]",
-      outputShape: "[B, S, 12288]",
-      params: 0,
-      isValid: true,
-    },
-  },
-];
-
-const INITIAL_EDGES: Edge[] = [
-  { id: "e1-2", source: "node-embed", target: "node-norm1", animated: true },
-  { id: "e2-3", source: "node-norm1", target: "node-attn", animated: true },
-  { id: "e3-4", source: "node-attn", target: "node-ffn", animated: true },
-  { id: "e4-5", source: "node-ffn", target: "node-head", animated: true },
-];
-
-const PRESET_GRAPHS: Record<string, { config: any; nodes: Node[]; edges: Edge[] }> = {
+// Built-in presets ship a global config only. Their canvas is composed from the
+// component catalog, so a preset can never place a node the runtime cannot build.
+const PRESET_CONFIGS: Record<string, any> = {
   general_causal_48m: {
-    config: {
-      id: "general_causal_48m",
-      name: "General Causal LM 48.5M Baseline",
-      task_type: "causal_lm",
-      architecture_type: "hybrid_cnn_transformer",
-      vocab_size: 12288,
-      d_model: 512,
-      n_layers: 16,
-      n_q: 8,
-      n_kv: 2,
-      d_ff: 1280,
-      kernel_size: 4,
-      tied_embeddings: true,
-    },
-    nodes: INITIAL_NODES,
-    edges: INITIAL_EDGES,
+    id: "general_causal_48m",
+    name: "General Causal LM 48.5M Baseline",
+    task_type: "causal_lm",
+    architecture_type: "hybrid_cnn_transformer",
+    vocab_size: 12288,
+    d_model: 512,
+    n_layers: 16,
+    n_q: 8,
+    n_kv: 2,
+    d_ff: 1280,
+    kernel_size: 4,
+    tied_embeddings: true,
   },
   mini_gpt_15m: {
-    config: {
-      id: "mini_gpt_15m",
-      name: "Llama / GPT Causal Transformer 15M",
-      task_type: "causal_lm",
-      architecture_type: "decoder_only",
-      vocab_size: 12288,
-      d_model: 384,
-      n_layers: 8,
-      n_q: 6,
-      n_kv: 6,
-      d_ff: 1152,
-      kernel_size: 3,
-      tied_embeddings: true,
-    },
-    nodes: [
-      {
-        id: "node-embed",
-        type: "archNode",
-        position: { x: 250, y: 30 },
-        data: {
-          label: "Token & Position Embed",
-          category: "embedding",
-          layerType: "Embedding",
-          config: { vocab_size: 12288, d_model: 384 },
-          inputShape: "[B, S]",
-          outputShape: "[B, S, 384]",
-          params: 4718592,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-norm1",
-        type: "archNode",
-        position: { x: 250, y: 150 },
-        data: {
-          label: "Input RMSNorm",
-          category: "norm",
-          layerType: "RMSNorm",
-          config: { d_model: 384, eps: 1e-6 },
-          inputShape: "[B, S, 384]",
-          outputShape: "[B, S, 384]",
-          params: 384,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-attn",
-        type: "archNode",
-        position: { x: 250, y: 270 },
-        data: {
-          label: "Causal MHA Blocks (8x)",
-          category: "attention",
-          layerType: "MultiheadAttention",
-          config: { d_model: 384, n_heads: 6 },
-          inputShape: "[B, S, 384]",
-          outputShape: "[B, S, 384]",
-          params: 4718592,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-ffn",
-        type: "archNode",
-        position: { x: 250, y: 390 },
-        data: {
-          label: "SwiGLU FFN Blocks (8x)",
-          category: "feedforward",
-          layerType: "SwiGLU",
-          config: { d_model: 384, d_ff: 1152 },
-          inputShape: "[B, S, 384]",
-          outputShape: "[B, S, 384]",
-          params: 5308416,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-head",
-        type: "archNode",
-        position: { x: 250, y: 510 },
-        data: {
-          label: "LM Head (Tied)",
-          category: "embedding",
-          layerType: "Linear",
-          config: { in_features: 384, out_features: 12288, bias: false },
-          inputShape: "[B, S, 384]",
-          outputShape: "[B, S, 12288]",
-          params: 0,
-          isValid: true,
-        },
-      },
-    ],
-    edges: [
-      { id: "e1-2", source: "node-embed", target: "node-norm1", animated: true },
-      { id: "e2-3", source: "node-norm1", target: "node-attn", animated: true },
-      { id: "e3-4", source: "node-attn", target: "node-ffn", animated: true },
-      { id: "e4-5", source: "node-ffn", target: "node-head", animated: true },
-    ],
+    id: "mini_gpt_15m",
+    name: "Llama / GPT Causal Transformer 15M",
+    task_type: "causal_lm",
+    architecture_type: "decoder_only",
+    vocab_size: 12288,
+    d_model: 384,
+    n_layers: 8,
+    n_q: 6,
+    n_kv: 6,
+    d_ff: 1152,
+    kernel_size: 3,
+    tied_embeddings: true,
   },
   bert_encoder_25m: {
-    config: {
-      id: "bert_encoder_25m",
-      name: "BERT / RoBERTa Encoder 25M",
-      task_type: "classification",
-      architecture_type: "encoder_only",
-      vocab_size: 12288,
-      d_model: 448,
-      n_layers: 10,
-      n_q: 7,
-      n_kv: 7,
-      d_ff: 1344,
-      kernel_size: 3,
-      tied_embeddings: false,
-    },
-    nodes: [
-      {
-        id: "node-embed",
-        type: "archNode",
-        position: { x: 250, y: 30 },
-        data: {
-          label: "Token & Position Embed",
-          category: "embedding",
-          layerType: "Embedding",
-          config: { vocab_size: 12288, d_model: 448 },
-          inputShape: "[B, S]",
-          outputShape: "[B, S, 448]",
-          params: 5505024,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-norm",
-        type: "archNode",
-        position: { x: 250, y: 150 },
-        data: {
-          label: "LayerNorm Pre-Attn",
-          category: "norm",
-          layerType: "LayerNorm",
-          config: { d_model: 448, eps: 1e-5 },
-          inputShape: "[B, S, 448]",
-          outputShape: "[B, S, 448]",
-          params: 896,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-attn",
-        type: "archNode",
-        position: { x: 250, y: 270 },
-        data: {
-          label: "Bidirectional Self-Attn (10x)",
-          category: "attention",
-          layerType: "MultiheadAttention",
-          config: { d_model: 448, n_heads: 7 },
-          inputShape: "[B, S, 448]",
-          outputShape: "[B, S, 448]",
-          params: 8028160,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-ffn",
-        type: "archNode",
-        position: { x: 250, y: 390 },
-        data: {
-          label: "GELU FFN Blocks (10x)",
-          category: "feedforward",
-          layerType: "MLP",
-          config: { in_features: 448, out_features: 1344 },
-          inputShape: "[B, S, 448]",
-          outputShape: "[B, S, 448]",
-          params: 12042240,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-head",
-        type: "archNode",
-        position: { x: 250, y: 510 },
-        data: {
-          label: "Sequence Classifier Head",
-          category: "embedding",
-          layerType: "Linear",
-          config: { in_features: 448, out_features: 2, bias: true },
-          inputShape: "[B, S, 448]",
-          outputShape: "[B, 2]",
-          params: 898,
-          isValid: true,
-        },
-      },
-    ],
-    edges: [
-      { id: "e1-2", source: "node-embed", target: "node-norm", animated: true },
-      { id: "e2-3", source: "node-norm", target: "node-attn", animated: true },
-      { id: "e3-4", source: "node-attn", target: "node-ffn", animated: true },
-      { id: "e4-5", source: "node-ffn", target: "node-head", animated: true },
-    ],
+    id: "bert_encoder_25m",
+    name: "BERT / RoBERTa Encoder 25M",
+    task_type: "classification",
+    architecture_type: "encoder_only",
+    vocab_size: 12288,
+    d_model: 448,
+    n_layers: 10,
+    n_q: 7,
+    n_kv: 7,
+    d_ff: 1344,
+    kernel_size: 3,
+    tied_embeddings: false,
   },
   conv1d_network_4m: {
-    config: {
-      id: "conv1d_network_4m",
-      name: "1D Causal CNN Network 4M",
-      task_type: "classification",
-      architecture_type: "cnn",
-      vocab_size: 12288,
-      d_model: 384,
-      n_layers: 8,
-      n_q: 6,
-      n_kv: 6,
-      d_ff: 768,
-      kernel_size: 5,
-      tied_embeddings: false,
-    },
-    nodes: [
-      {
-        id: "node-conv1",
-        type: "archNode",
-        position: { x: 250, y: 30 },
-        data: {
-          label: "Conv1D Input Stem",
-          category: "convolution",
-          layerType: "Conv1D",
-          config: { in_channels: 128, out_channels: 384, kernel_size: 5 },
-          inputShape: "[B, 128, S]",
-          outputShape: "[B, 384, S]",
-          params: 245760,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-conv2",
-        type: "archNode",
-        position: { x: 250, y: 150 },
-        data: {
-          label: "Stacked Conv1D Blocks (8x)",
-          category: "convolution",
-          layerType: "Conv1D",
-          config: { in_channels: 384, out_channels: 384, kernel_size: 5 },
-          inputShape: "[B, 384, S]",
-          outputShape: "[B, 384, S]",
-          params: 3932160,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-norm",
-        type: "archNode",
-        position: { x: 250, y: 270 },
-        data: {
-          label: "RMSNorm & Activation",
-          category: "norm",
-          layerType: "RMSNorm",
-          config: { d_model: 384, eps: 1e-6 },
-          inputShape: "[B, 384, S]",
-          outputShape: "[B, 384, S]",
-          params: 384,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-head",
-        type: "archNode",
-        position: { x: 250, y: 390 },
-        data: {
-          label: "Classification Head",
-          category: "embedding",
-          layerType: "Linear",
-          config: { in_features: 384, out_features: 2, bias: true },
-          inputShape: "[B, 384]",
-          outputShape: "[B, 2]",
-          params: 770,
-          isValid: true,
-        },
-      },
-    ],
-    edges: [
-      { id: "e1-2", source: "node-conv1", target: "node-conv2", animated: true },
-      { id: "e2-3", source: "node-conv2", target: "node-norm", animated: true },
-      { id: "e3-4", source: "node-norm", target: "node-head", animated: true },
-    ],
+    id: "conv1d_network_4m",
+    name: "1D Causal CNN Network 4M",
+    task_type: "classification",
+    architecture_type: "cnn",
+    vocab_size: 12288,
+    d_model: 384,
+    n_layers: 8,
+    n_q: 6,
+    n_kv: 6,
+    d_ff: 768,
+    kernel_size: 5,
+    tied_embeddings: false,
   },
 };
 
@@ -522,14 +143,17 @@ export const NetworkStudioView: React.FC = () => {
   const hardwareVramGb = telemetry?.total_vram_mb && telemetry.total_vram_mb > 0
     ? Math.round((telemetry.total_vram_mb / 1024) * 10) / 10
     : undefined;
-  const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_NODES);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_EDGES);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [componentCatalog, setComponentCatalog] = useState<NetworkComponentCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const flowRef = useRef<ReactFlowInstance<any, any> | null>(null);
+  // The registry chain is seeded once per visit; clearing or loading anything
+  // afterwards must leave the canvas exactly as the user left it.
+  const seededChainRef = useRef(false);
 
   // Global Config state
   const [globalConfig, setGlobalConfig] = useState({
@@ -568,7 +192,9 @@ export const NetworkStudioView: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoModalLayer, setInfoModalLayer] = useState<string | null>(null);
   const [confirmDeleteNet, setConfirmDeleteNet] = useState<boolean>(false);
-  const [showBlueprintGuide, setShowBlueprintGuide] = useState<boolean>(true);
+  // Closed by default: the guide is a floating panel and would otherwise cover the
+  // chain on first visit. The filled "Guide n/5" button is the way in.
+  const [showBlueprintGuide, setShowBlueprintGuide] = useState<boolean>(false);
   const [showFoundationModal, setShowFoundationModal] = useState<boolean>(false);
   const [foundationPresets, setFoundationPresets] = useState<any[]>([]);
   const [customHfRepo, setCustomHfRepo] = useState<string>("");
@@ -585,31 +211,14 @@ export const NetworkStudioView: React.FC = () => {
     window.setTimeout(() => setErrorMessage((current) => (current === message ? null : current)), 7000);
   }, []);
 
-  // Computes which layers exist in the current canvas graph to provide shadow guidance
+  // Which blueprint stages the canvas already holds, matched by registry component.
   const blueprintStatus = useMemo(() => {
-    const hasEmbed = nodes.some((n) => {
-      const d = n.data as any;
-      return d?.category === "embedding" && d?.layerType !== "Linear";
-    });
-    const hasNorm = nodes.some((n) => (n.data as any)?.category === "norm");
-    const hasAttn = nodes.some((n) => (n.data as any)?.category === "attention");
-    const hasFFN = nodes.some((n) => (n.data as any)?.category === "feedforward");
-    const hasHead = nodes.some((n) => {
-      const d = n.data as any;
-      return d?.layerType === "Linear" || String(d?.label || "").toLowerCase().includes("head");
-    });
-
-    const placedMap: Record<number, boolean> = {
-      1: hasEmbed,
-      2: hasNorm,
-      3: hasAttn,
-      4: hasFFN,
-      5: hasHead,
-    };
-
+    const placedComponents = new Set(
+      nodes.map((n) => (n.data as any)?.componentId).filter(Boolean)
+    );
     return LLM_BLUEPRINT_STAGES.map((s) => ({
       ...s,
-      placed: Boolean(placedMap[s.step]),
+      placed: placedComponents.has(s.componentId),
     }));
   }, [nodes]);
 
@@ -757,8 +366,78 @@ export const NetworkStudioView: React.FC = () => {
     setSelectedNodeId(null);
   }, []);
 
+  // Every palette entry the catalog knows, keyed by component id. The blueprint
+  // guide places nodes through this map so it can only ever insert real blocks.
+  const paletteItems = useMemo(() => {
+    const map = new Map<string, PaletteItem>();
+    for (const section of buildPaletteSections(componentCatalog)) {
+      for (const item of section.items) map.set(item.id, item);
+    }
+    return map;
+  }, [componentCatalog]);
+
+  const buildPaletteNode = useCallback(
+    (
+      item: PaletteItem,
+      position: { x: number; y: number },
+      id?: string,
+      config?: Record<string, any>
+    ): Node => ({
+      id: id ?? `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      type: "archNode",
+      position,
+      data: {
+        label: item.name,
+        category: item.category,
+        categoryName: item.categoryName,
+        componentId: item.id,
+        componentLevel: item.level,
+        componentDescription: item.description,
+        componentInput: item.inputContract,
+        componentOutput: item.outputContract,
+        componentParameterFormula: item.parameterFormula,
+        layerType: item.layerType,
+        config: config ?? { ...item.defaultConfig },
+        inputShape: item.inputContract,
+        outputShape: item.outputContract,
+        isValid: undefined,
+      },
+    }),
+    []
+  );
+
+  const refreshNodePreview = useCallback(
+    (id: string, item: PaletteItem, config: Record<string, any> = item.defaultConfig) => {
+      const previewConfigKey = JSON.stringify(config);
+      void api
+        .previewNetworkComponent(item.id, config)
+        .then((preview) => {
+          setNodes((nds) =>
+            nds.map((node) => {
+              if (node.id !== id) return node;
+              // Do not let a slow default preview overwrite a config the user
+              // already changed while the request was in flight.
+              if (JSON.stringify(node.data.config) !== previewConfigKey) return node;
+              return {
+                ...node,
+                data: {
+                  ...node.data,
+                  params: preview.parameter_count,
+                  isValid: preview.valid,
+                  previewErrors: preview.errors,
+                },
+              };
+            })
+          );
+        })
+        .catch(() => {
+          // Keep the node usable even if only the metadata preview is unavailable.
+        });
+    },
+    [setNodes]
+  );
+
   const handleAddPaletteNode = (item: PaletteItem) => {
-    const id = `node-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     // Place the block in the current viewport rather than in an off-screen
     // cascade. The user can still drag it anywhere afterwards.
     let position = { x: 250, y: (nodes.length + 1) * 110 };
@@ -774,56 +453,69 @@ export const NetworkStudioView: React.FC = () => {
         y: Math.max(0, center.y - 60 + offset),
       };
     }
-    const newNode: Node = {
-      id,
-      type: "archNode",
-      position,
-      data: {
-        label: item.name,
-        category: item.category,
-        categoryName: item.categoryName,
-        componentId: item.id,
-        componentLevel: item.level,
-        componentDescription: item.description,
-        componentInput: item.inputContract,
-        componentOutput: item.outputContract,
-        componentParameterFormula: item.parameterFormula,
-        layerType: item.layerType,
-        config: { ...item.defaultConfig },
-        inputShape: item.inputContract,
-        outputShape: item.outputContract,
-        isValid: undefined,
-      },
-    };
+    const newNode = buildPaletteNode(item, position);
     setNodes((nds) => [...nds, newNode]);
-    setSelectedNodeId(id);
-
-    const previewConfigKey = JSON.stringify(item.defaultConfig);
-    void api
-      .previewNetworkComponent(item.id, item.defaultConfig)
-      .then((preview) => {
-        setNodes((nds) =>
-          nds.map((node) => {
-            if (node.id !== id) return node;
-            // Do not let a slow default preview overwrite a config the user
-            // already changed while the request was in flight.
-            if (JSON.stringify(node.data.config) !== previewConfigKey) return node;
-            return {
-              ...node,
-              data: {
-                ...node.data,
-                params: preview.parameter_count,
-                isValid: preview.valid,
-                previewErrors: preview.errors,
-              },
-            };
-          })
-        );
-      })
-      .catch(() => {
-        // Keep the node usable even if only the metadata preview is unavailable.
-      });
+    setSelectedNodeId(newNode.id);
+    refreshNodePreview(newNode.id, item);
   };
+
+  // Composes the five-stage causal LM chain from registry components. Widths from
+  // a preset or saved network are poured into each component's own config keys, so
+  // the canvas stays executable instead of falling back to legacy layer types.
+  const placeBlueprintChain = useCallback(
+    (overrides: Record<string, number> = {}) => {
+      const placed = LLM_BLUEPRINT_STAGES.map((stage, index) => {
+        const item = paletteItems.get(stage.componentId);
+        if (!item) return null;
+        const config: Record<string, any> = { ...item.defaultConfig };
+        for (const key of Object.keys(config)) {
+          const value = overrides[key];
+          if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+            config[key] = value;
+          }
+        }
+        const node = buildPaletteNode(
+          item,
+          { x: 250, y: 30 + index * 150 },
+          `node-blueprint-${stage.componentId}`,
+          config
+        );
+        return { node, item, config };
+      }).filter((entry): entry is { node: Node; item: PaletteItem; config: Record<string, any> } =>
+        Boolean(entry)
+      );
+
+      const chainEdges: Edge[] = placed.slice(1).map((entry, index) => ({
+        id: `e-${placed[index].node.id}-${entry.node.id}`,
+        source: placed[index].node.id,
+        target: entry.node.id,
+        animated: true,
+      }));
+
+      setNodes(placed.map((entry) => entry.node));
+      setEdges(chainEdges);
+      setSelectedNodeId(placed[0]?.node.id ?? null);
+      for (const entry of placed) {
+        refreshNodePreview(entry.node.id, entry.item, entry.config);
+      }
+      return placed.length;
+    },
+    [buildPaletteNode, paletteItems, refreshNodePreview, setEdges, setNodes]
+  );
+
+  // First visit: seed the canvas with the registry chain once the catalog arrives,
+  // so a fresh studio opens on a graph the runtime can actually build. Clearing the
+  // canvas or loading another network sets the guard and is never overwritten.
+  useEffect(() => {
+    if (seededChainRef.current) return;
+    if (nodes.length > 0) {
+      seededChainRef.current = true;
+      return;
+    }
+    if (paletteItems.size === 0) return;
+    seededChainRef.current = true;
+    placeBlueprintChain(blueprintOverrides(globalConfig));
+  }, [globalConfig, nodes.length, paletteItems, placeBlueprintChain]);
 
   const handleRenameNode = useCallback(
     (nodeId: string, label: string) => {
@@ -1151,221 +843,49 @@ export const NetworkStudioView: React.FC = () => {
     },
     [globalConfig, handleUpdateGlobalConfig, setNodes]
   );
-  // Auto-places the complete recommended 5-stage architecture pipeline
+  // carries its componentId, so the canvas stays executable end to end.
   const handleAutoPlaceRecommendedPipeline = useCallback(() => {
-    const d_m = globalConfig.d_model || 512;
-    const v_s = globalConfig.vocab_size || 12288;
-    const n_q = globalConfig.n_q || 8;
-    const n_kv = globalConfig.n_kv || 2;
-    const d_ff = globalConfig.d_ff || Math.round(d_m * 2.5);
-
-    const recommendedNodes: Node[] = [
-      {
-        id: "node-embed",
-        type: "archNode",
-        position: { x: 250, y: 30 },
-        data: {
-          label: "Token & Position Embed",
-          category: "embedding",
-          layerType: "Embedding",
-          config: { vocab_size: v_s, d_model: d_m },
-          inputShape: "[B, S]",
-          outputShape: `[B, S, ${d_m}]`,
-          params: v_s * d_m,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-norm1",
-        type: "archNode",
-        position: { x: 250, y: 150 },
-        data: {
-          label: "Input RMSNorm",
-          category: "norm",
-          layerType: "RMSNorm",
-          config: { d_model: d_m, eps: 1e-6 },
-          inputShape: `[B, S, ${d_m}]`,
-          outputShape: `[B, S, ${d_m}]`,
-          params: d_m,
-          isValid: true,
-        },
-      },
-      {
-        id: "node-attn",
-        type: "archNode",
-        position: { x: 250, y: 270 },
-        data: {
-          label: `GQA Attention Blocks (${globalConfig.n_layers || 16}x)`,
-          category: "attention",
-          layerType: "GQAAttention",
-          config: { d_model: d_m, n_q, n_kv },
-          inputShape: `[B, S, ${d_m}]`,
-          outputShape: `[B, S, ${d_m}]`,
-          params: Math.round(d_m * d_m * 2),
-          isValid: true,
-        },
-      },
-      {
-        id: "node-ffn",
-        type: "archNode",
-        position: { x: 250, y: 390 },
-        data: {
-          label: `SwiGLU FFN Blocks (${globalConfig.n_layers || 16}x)`,
-          category: "feedforward",
-          layerType: "SwiGLU",
-          config: { d_model: d_m, d_ff },
-          inputShape: `[B, S, ${d_m}]`,
-          outputShape: `[B, S, ${d_m}]`,
-          params: Math.round(d_m * d_ff * 3),
-          isValid: true,
-        },
-      },
-      {
-        id: "node-head",
-        type: "archNode",
-        position: { x: 250, y: 510 },
-        data: {
-          label: "LM Head (Tied)",
-          category: "embedding",
-          layerType: "Linear",
-          config: { in_features: d_m, out_features: v_s, bias: false },
-          inputShape: `[B, S, ${d_m}]`,
-          outputShape: `[B, S, ${v_s}]`,
-          params: globalConfig.tied_embeddings ? 0 : d_m * v_s,
-          isValid: true,
-        },
-      },
-    ];
-
-    const recommendedEdges: Edge[] = [
-      { id: "e1-2", source: "node-embed", target: "node-norm1", animated: true },
-      { id: "e2-3", source: "node-norm1", target: "node-attn", animated: true },
-      { id: "e3-4", source: "node-attn", target: "node-ffn", animated: true },
-      { id: "e4-5", source: "node-ffn", target: "node-head", animated: true },
-    ];
-
-    setNodes(recommendedNodes);
-    setEdges(recommendedEdges);
-    setSelectedNodeId("node-embed");
-    setStatusMessage("Recommended 5-stage autoregressive LLM pipeline placed!");
-    setTimeout(() => setStatusMessage(null), 3500);
-  }, [globalConfig, setNodes, setEdges]);
-
-  // Places an individual step from the shadow blueprint guide
-  const handlePlaceBlueprintStage = useCallback(
-    (stepNum: number) => {
-      const d_m = globalConfig.d_model || 512;
-      const v_s = globalConfig.vocab_size || 12288;
-      const n_q = globalConfig.n_q || 8;
-      const n_kv = globalConfig.n_kv || 2;
-      const d_ff = globalConfig.d_ff || Math.round(d_m * 2.5);
-
-      const stepConfigs: Record<
-        number,
-        {
-          id: string;
-          label: string;
-          layerType: string;
-          category: any;
-          config: any;
-          inShape: string;
-          outShape: string;
-          y: number;
-        }
-      > = {
-        1: {
-          id: `node_embed_${Date.now()}`,
-          label: "Token Embedding",
-          layerType: "Embedding",
-          category: "embedding",
-          config: { vocab_size: v_s, d_model: d_m },
-          inShape: "[B, S]",
-          outShape: `[B, S, ${d_m}]`,
-          y: 30,
-        },
-        2: {
-          id: `node_norm_${Date.now()}`,
-          label: "Input RMSNorm",
-          layerType: "RMSNorm",
-          category: "norm",
-          config: { d_model: d_m, eps: 1e-6 },
-          inShape: `[B, S, ${d_m}]`,
-          outShape: `[B, S, ${d_m}]`,
-          y: 150,
-        },
-        3: {
-          id: `node_attn_${Date.now()}`,
-          label: "GQA Attention",
-          layerType: "GQAAttention",
-          category: "attention",
-          config: { d_model: d_m, n_q, n_kv },
-          inShape: `[B, S, ${d_m}]`,
-          outShape: `[B, S, ${d_m}]`,
-          y: 270,
-        },
-        4: {
-          id: `node_ffn_${Date.now()}`,
-          label: "SwiGLU FFN",
-          layerType: "SwiGLU",
-          category: "feedforward",
-          config: { d_model: d_m, d_ff },
-          inShape: `[B, S, ${d_m}]`,
-          outShape: `[B, S, ${d_m}]`,
-          y: 390,
-        },
-        5: {
-          id: `node_head_${Date.now()}`,
-          label: "LM Head",
-          layerType: "Linear",
-          category: "embedding",
-          config: { in_features: d_m, out_features: v_s, bias: false },
-          inShape: `[B, S, ${d_m}]`,
-          outShape: `[B, S, ${v_s}]`,
-          y: 510,
-        },
-      };
-
-      const target = stepConfigs[stepNum];
-      if (!target) return;
-
-      const newNode: Node = {
-        id: target.id,
-        type: "archNode",
-        position: { x: 250, y: target.y },
-        data: {
-          label: target.label,
-          category: target.category,
-          layerType: target.layerType,
-          config: target.config,
-          inputShape: target.inShape,
-          outputShape: target.outShape,
-          params: 0,
-          isValid: true,
-        },
-      };
-
-      setNodes((nds) => [...nds, newNode]);
-      setSelectedNodeId(target.id);
-
-      // Auto-wire to last existing node
-      if (nodes.length > 0) {
-        const lastNode = nodes[nodes.length - 1];
-        setEdges((eds) => [
-          ...eds,
-          {
-            id: `e_${lastNode.id}_${target.id}`,
-            source: lastNode.id,
-            target: target.id,
-            animated: true,
-          },
-        ]);
-      }
-
-      setStatusMessage(`Step ${stepNum} (${target.label}) placed on canvas`);
+    const placedCount = placeBlueprintChain(blueprintOverrides(globalConfig));
+    if (placedCount === 0) {
+      setStatusMessage("The component catalog is still loading. Nothing was placed.");
       setTimeout(() => setStatusMessage(null), 3000);
-    },
-    [globalConfig, nodes, setNodes, setEdges]
-  );
+      return;
+    }
+
+    setStatusMessage(
+      placedCount === LLM_BLUEPRINT_STAGES.length
+        ? "Placed the five registry blocks that make a causal LM."
+        : `Placed ${placedCount} of ${LLM_BLUEPRINT_STAGES.length} registry blocks; the rest are missing from the catalog.`
+    );
+    setTimeout(() => setStatusMessage(null), 3500);
+  }, [globalConfig, placeBlueprintChain]);
+
+  // Places one blueprint stage as the registry component it now stands for.
+  const handlePlaceBlueprintStage = (componentId: string) => {
+    const item = paletteItems.get(componentId);
+    if (!item) {
+      setStatusMessage(`${componentId} is not in the loaded component catalog.`);
+      setTimeout(() => setStatusMessage(null), 3000);
+      return;
+    }
+
+    const newNode = buildPaletteNode(item, { x: 250, y: (nodes.length + 1) * 120 });
+    setNodes((nds) => [...nds, newNode]);
+    setSelectedNodeId(newNode.id);
+    refreshNodePreview(newNode.id, item);
+
+    // Auto-wire to the last existing node so the chain stays connected.
+    if (nodes.length > 0) {
+      const lastNode = nodes[nodes.length - 1];
+      setEdges((eds) => [
+        ...eds,
+        { id: `e_${lastNode.id}_${newNode.id}`, source: lastNode.id, target: newNode.id, animated: true },
+      ]);
+    }
+
+    setStatusMessage(`${item.name} placed on the canvas`);
+    setTimeout(() => setStatusMessage(null), 3000);
+  };
 
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
@@ -1427,6 +947,7 @@ export const NetworkStudioView: React.FC = () => {
   }, [selectedNodeId, handleDeleteNode, handleDuplicateSelectedNode]);
 
   const handleCreateScratch = useCallback(() => {
+    seededChainRef.current = true;
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
@@ -1469,8 +990,8 @@ export const NetworkStudioView: React.FC = () => {
           // Fallback to presets or templates
         }
 
-        if (!fullNet && PRESET_GRAPHS[networkId]) {
-          const preset = PRESET_GRAPHS[networkId];
+        if (!fullNet && PRESET_CONFIGS[networkId]) {
+          const preset = PRESET_CONFIGS[networkId];
           const presetD = Number(preset.config.d_model || 512);
           const presetQ = Number(preset.config.n_q || 8);
           const presetKernel = Number(
@@ -1488,11 +1009,21 @@ export const NetworkStudioView: React.FC = () => {
                     "hybrid"
                   ),
           });
-          setNodes(preset.nodes);
-          setEdges(preset.edges);
+          const presetIsCnn = String(preset.architecture_type || "").includes("cnn");
+          const placedCount = presetIsCnn
+            ? 0
+            : placeBlueprintChain(blueprintOverrides(preset));
+          if (presetIsCnn) {
+            setNodes([]);
+            setEdges([]);
+          }
           setSelectedNodeId(null);
-          setStatusMessage(`Loaded architecture preset: ${preset.config.name}`);
-          setTimeout(() => setStatusMessage(null), 3000);
+          setStatusMessage(
+            presetIsCnn
+              ? `Loaded ${preset.name}: global config only. Place convolution blocks from the library.`
+              : `Loaded ${preset.name}: ${placedCount} registry blocks placed.`
+          );
+          setTimeout(() => setStatusMessage(null), 3500);
           return;
         }
 
@@ -1601,107 +1132,19 @@ export const NetworkStudioView: React.FC = () => {
 
           setNodes(reconstructedNodes);
           setEdges(reconstructedEdges);
-        } else if (PRESET_GRAPHS[networkId]) {
-          setNodes(PRESET_GRAPHS[networkId].nodes);
-          setEdges(PRESET_GRAPHS[networkId].edges);
         } else {
-          // Synthesize canonical LLM pipeline
-          const d_m = fullNet.d_model || 512;
-          const v_s = fullNet.vocab_size || 12288;
-          const n_l = fullNet.n_layers || 8;
-          const n_q = fullNet.n_q || 8;
-          const n_kv = fullNet.n_kv || 2;
-          const d_ff = fullNet.d_ff || d_m * 4;
-
-          const syntheticNodes: Node[] = [
-            {
-              id: "node-embed",
-              type: "archNode",
-              position: { x: 250, y: 30 },
-              data: {
-                label: "Token & Position Embed",
-                category: "embedding",
-                layerType: "Embedding",
-                config: { vocab_size: v_s, d_model: d_m },
-                inputShape: "[B, S]",
-                outputShape: `[B, S, ${d_m}]`,
-                params: v_s * d_m,
-                isValid: true,
-              },
-            },
-            {
-              id: "node-norm1",
-              type: "archNode",
-              position: { x: 250, y: 150 },
-              data: {
-                label: "Input RMSNorm",
-                category: "norm",
-                layerType: "RMSNorm",
-                config: { d_model: d_m, eps: 1e-6 },
-                inputShape: `[B, S, ${d_m}]`,
-                outputShape: `[B, S, ${d_m}]`,
-                params: d_m,
-                isValid: true,
-              },
-            },
-            {
-              id: "node-attn",
-              type: "archNode",
-              position: { x: 250, y: 270 },
-              data: {
-                label: `Attention Blocks (${n_l}x)`,
-                category: "attention",
-                layerType: n_kv === n_q ? "MultiheadAttention" : "GQAAttention",
-                config: { d_model: d_m, n_q, n_kv },
-                inputShape: `[B, S, ${d_m}]`,
-                outputShape: `[B, S, ${d_m}]`,
-                params: 4 * d_m * d_m * n_l,
-                isValid: true,
-              },
-            },
-            {
-              id: "node-ffn",
-              type: "archNode",
-              position: { x: 250, y: 390 },
-              data: {
-                label: `SwiGLU FFN Blocks (${n_l}x)`,
-                category: "feedforward",
-                layerType: "SwiGLU",
-                config: { d_model: d_m, d_ff },
-                inputShape: `[B, S, ${d_m}]`,
-                outputShape: `[B, S, ${d_m}]`,
-                params: 3 * d_m * d_ff * n_l,
-                isValid: true,
-              },
-            },
-            {
-              id: "node-head",
-              type: "archNode",
-              position: { x: 250, y: 510 },
-              data: {
-                label: "LM Head (Projection)",
-                category: "embedding",
-                layerType: "Linear",
-                config: { in_features: d_m, out_features: v_s, bias: false },
-                inputShape: `[B, S, ${d_m}]`,
-                outputShape: `[B, S, ${v_s}]`,
-                params: 0,
-                isValid: true,
-              },
-            },
-          ];
-
-          const syntheticEdges: Edge[] = [
-            { id: "e1-2", source: "node-embed", target: "node-norm1", animated: true },
-            { id: "e2-3", source: "node-norm1", target: "node-attn", animated: true },
-            { id: "e3-4", source: "node-attn", target: "node-ffn", animated: true },
-            { id: "e4-5", source: "node-ffn", target: "node-head", animated: true },
-          ];
-
-          setNodes(syntheticNodes);
-          setEdges(syntheticEdges);
+          // The saved network carries no graph: compose one from the registry with
+          // this network's widths, so the canvas stays executable.
+          const isCnn = String(
+            fullNet.architecture_type || fullNet.architecture_family || ""
+          ).includes("cnn");
+          if (isCnn) {
+            setNodes([]);
+            setEdges([]);
+          } else {
+            placeBlueprintChain(blueprintOverrides(fullNet));
+          }
         }
-
         setSelectedNodeId(null);
         setStatusMessage(`Loaded architecture: ${fullNet.name || networkId}`);
         setTimeout(() => setStatusMessage(null), 3500);
@@ -1711,7 +1154,14 @@ export const NetworkStudioView: React.FC = () => {
         setTimeout(() => setStatusMessage(null), 4000);
       }
     },
-    [handleCreateScratch, templates, registeredNetworks, setNodes, setEdges]
+    [
+      handleCreateScratch,
+      templates,
+      registeredNetworks,
+      placeBlueprintChain,
+      setNodes,
+      setEdges,
+    ]
   );
 
   // URL Query parameter navigation: ?network=<id> or ?id=<id> or ?template=<id> or ?scratch=true
@@ -1894,7 +1344,7 @@ export const NetworkStudioView: React.FC = () => {
           </ReactFlowProvider>
 
           {/* Canvas Floating Top Info & Model Switcher Toolbar */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-10">
+          <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-2 pointer-events-none z-30">
             {/* Left: Active Model Switcher */}
             <div className="flex items-center gap-2 pointer-events-auto">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#202020]/95 border border-[#333333] shadow-sm">
@@ -2047,7 +1497,7 @@ export const NetworkStudioView: React.FC = () => {
 
           {/* Floating Shadow Architecture Blueprint Guide (When canvas has nodes) */}
           {showBlueprintGuide && nodes.length > 0 && (
-            <div className="absolute top-12 right-3 z-20 w-80 max-h-[calc(100%-60px)] overflow-y-auto bg-[#202020] p-3 rounded-lg border border-[#333333] shadow-xl space-y-2.5 font-mono text-xs">
+            <div className="absolute top-14 right-3 z-20 w-80 max-h-[calc(100%-70px)] overflow-y-auto bg-[#202020] p-3 rounded-lg border border-[#333333] shadow-xl space-y-2.5 font-mono text-xs">
               <div className="flex items-center justify-between pb-1.5 border-b border-[#262626]">
                 <div className="flex items-center gap-1.5">
                   <Lightbulb className="w-3.5 h-3.5 text-[#737373]" />
@@ -2062,6 +1512,7 @@ export const NetworkStudioView: React.FC = () => {
                   <button
                     onClick={() => setShowBlueprintGuide(false)}
                     className="p-1 rounded text-[#737373] hover:text-[#F2F2F2]"
+                    aria-label="Close the blueprint guide"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -2069,7 +1520,7 @@ export const NetworkStudioView: React.FC = () => {
               </div>
 
               <p className="text-[10px] text-[#737373] leading-relaxed">
-                Standard autoregressive LLM layer execution flow:
+                The five registry blocks a causal LM is built from. Insert adds the real component.
               </p>
 
               <div className="space-y-1">
@@ -2095,7 +1546,7 @@ export const NetworkStudioView: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handlePlaceBlueprintStage(stage.step)}
+                            onClick={() => handlePlaceBlueprintStage(stage.componentId)}
                             className="text-[9px] px-1.5 py-0.2 rounded bg-[#262626] hover:bg-[#333333] text-[#D4D4D4] border border-[#333333]"
                           >
                             + Insert
@@ -2168,7 +1619,7 @@ export const NetworkStudioView: React.FC = () => {
 
                         <button
                           type="button"
-                          onClick={() => handlePlaceBlueprintStage(stage.step)}
+                          onClick={() => handlePlaceBlueprintStage(stage.componentId)}
                           className="btn btn-secondary btn-sm px-2 text-[10px] shrink-0"
                         >
                           + Place

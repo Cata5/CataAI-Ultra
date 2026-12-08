@@ -120,6 +120,7 @@ Resuming a checkpoint continues the original `run_id`; the LR schedule is evalua
 ### 7. Visual Neural Architecture Studio
 
 - **Drag-and-Drop Canvas**: Visually compose custom transformer and hybrid architectures with strict tensor dimension contracts.
+- **A guide that builds what it describes**: the Blueprint Guide names the five registry blocks a causal LM is made of and places the real components, and the canvas only trains blocks whose contract is `[B, S, D] -> [B, S, D]`. Step-by-step instructions: [`docs/NETWORK_STUDIO.md`](docs/NETWORK_STUDIO.md).
 - **Modular Blocks**: MHA, GQA, MQA, RoPE (Rotary Position Embeddings), RMSNorm, LayerNorm, SwiGLU, GeLU, and MoE routing.
 - **Instant Parameter & Memory Estimator**: Real-time analytical VRAM breakdown (weights, optimizer states, activations, KV-cache) before spending a single GPU second.
 - **Find Best Architecture Search**: Enumerates legal MHA/GQA/MQA head layouts instead of sampling independent dimensions. It solves the SwiGLU/MLP width analytically, counts parameters with the same closed form the factory instantiates, and ranks a shortlist by parameter error, head/FFN balance, KV-cache cost and hardware memory.
