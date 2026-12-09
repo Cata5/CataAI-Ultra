@@ -49,7 +49,10 @@ echo "[3/4] Installing PyTorch (this can download several GB)..."
 "$PYTHON_BIN" -m installer torch --venv "$SCRIPT_DIR/.venv" --manifest "$SCRIPT_DIR/.venv/runtime.json" "${PLAN_ARGS[@]}"
 "$PIP_BIN" install -r requirements.txt
 
-echo "[4/4] Installing Frontend dependencies..."
+echo "[4/5] Downloading pretrained GPT-2 Small model for Academy..."
+"$PYTHON_BIN" -m installer gpt2 --venv "$SCRIPT_DIR/.venv"
+
+echo "[5/5] Installing Frontend dependencies..."
 cd frontend
 npm install
 cd ..

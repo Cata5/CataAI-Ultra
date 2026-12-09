@@ -1449,110 +1449,49 @@ async def handle_attention_map(request: web.Request) -> web.Response:
 # Every number the Academy draws comes from one of these handlers, which run a
 # real forward pass (see src/networks/explainer.py). Nothing here is mocked.
 # ---------------------------------------------------------------------------
-_EXPLAINER_CACHE: Dict[str, Any] = {"tokenizer": None, "models": {}}
-
-
-def _explainer_tokenizer() -> Any:
-    if _EXPLAINER_CACHE["tokenizer"] is None:
-        from ..tokenizer.tokenizer import ModelTokenizer
-
-        _EXPLAINER_CACHE["tokenizer"] = ModelTokenizer()
-    return _EXPLAINER_CACHE["tokenizer"]
-
-
-def _resolve_explainer_model(payload: Dict[str, Any]) -> tuple:
-    """Return (model, label) for the requested weights, without loading twice."""
-    from ..networks.explainer import ExplainerError
-    from ..networks.factory import ModelFactory
-
-    engine = get_inference_engine()
-    checkpoint = str(payload.get("checkpoint") or "").strip()
-    network_id = str(payload.get("network_id") or "").strip()
-    models = _EXPLAINER_CACHE["models"]
-
-    if checkpoint:
-        path = str(CHECKPOINT_MGR.resolve_checkpoint_path(checkpoint))
-        key = "checkpoint:" + path
-        if key not in models:
-            engine.load_checkpoint_weights(checkpoint)
-            models[key] = engine.model
-        return models[key], "checkpoint:" + Path(path).name
-
-    if network_id:
-        config = NETWORK_REGISTRY.get_network(network_id)
-        if not config:
-            raise ExplainerError("Unknown network: " + network_id)
-        key = "network:" + network_id
-        if key not in models:
-            models[key] = ModelFactory.create(config).to(engine.device)
-            models[key].eval()
-        return models[key], "network:" + network_id + " (untrained weights)"
-
-    return engine.model, "default model (untrained weights)"
+# ---------------------------------------------------------------------------
+# NeuralFoundry Academy — Dedicated GPT-2 Small Runtime
+# ---------------------------------------------------------------------------
 
 
 async def handle_explainer_catalog(request: web.Request) -> web.Response:
-    """What the Academy can open: Studio architectures, checkpoints and the tokenizer."""
-    from ..networks.explainer import summarize_config
+    """Return the fixed pretrained GPT-2 Small configuration and runtime status."""
+    from ..academy.gpt2 import get_gpt2_runtime
 
-    architectures: List[Dict[str, Any]] = []
-    try:
-        for item in NETWORK_REGISTRY.list_networks() or []:
-            network_id = str(item.get("id") or "")
-            if not network_id:
-                continue
-            config = NETWORK_REGISTRY.get_network(network_id) or {}
-            summary = summarize_config(config, fallback_name=item.get("name"))
-            summary["id"] = network_id
-            architectures.append(summary)
-    except Exception as exc:
-        logger.warning("Explainer catalog: network registry unavailable: %s", exc)
-
-    checkpoints: List[Dict[str, Any]] = []
-    try:
-        for info in CHECKPOINT_MGR.list_checkpoints_on_disk()[:50]:
-            checkpoints.append({
-                "path": str(info.get("path") or info.get("filename") or ""),
-                "name": Path(str(info.get("path") or info.get("filename") or "")).name,
-                "step": info.get("step"),
-                "val_loss": info.get("val_loss"),
-                "network_id": info.get("network_id") or info.get("model_id"),
-                "size_bytes": info.get("size_bytes"),
-            })
-    except Exception as exc:
-        logger.warning("Explainer catalog: checkpoint scan failed: %s", exc)
-
-    tokenizer_info: Dict[str, Any] = {}
-    try:
-        tok = _explainer_tokenizer()
-        tokenizer_info = {
-            "vocab_size": int(tok.vocab_size),
-            "bos_token_id": int(tok.bos_token_id),
-            "eos_token_id": int(tok.eos_token_id),
-            "name": "NeuralFoundry BPE (bundled)",
-        }
-    except Exception as exc:
-        tokenizer_info = {"error": str(exc)}
-
+    runtime = get_gpt2_runtime()
+    status = runtime.get_runtime_status()
+    cfg = status["config"]
     return web.json_response({
-        "architectures": architectures,
-        "checkpoints": checkpoints,
-        "tokenizer": tokenizer_info,
-        "default_model": {
-            "label": "General Causal LM (untrained unless a checkpoint is picked)",
-            "source": "default",
+        "architectures": [],
+        "checkpoints": [],
+        "tokenizer": {
+            "vocab_size": cfg["vocab_size"],
+            "bos_token_id": cfg["bos_token_id"],
+            "eos_token_id": cfg["eos_token_id"],
+            "name": "GPT-2 BPE (openai-community/gpt2)",
         },
+        "default_model": {
+            "label": "GPT-2 Small (openai-community/gpt2 · Pretrained 124M)",
+            "source": "pretrained",
+        },
+        "runtime": status,
     })
 
 
 async def handle_explainer_forward(request: web.Request) -> web.Response:
-    """One real forward pass, instrumented for the Academy visualisation."""
-    from ..networks.explainer import ExplainerError, describe_model, explain_forward
+    """Run one real GPT-2 Small forward pass instrumented for Academy."""
+    from ..academy.gpt2 import (
+        AcademyBusyError,
+        AcademySuspendedError,
+        Gpt2LoadError,
+        get_gpt2_runtime,
+    )
 
     try:
         data = await request.json()
     except Exception:
         return web.json_response({"error": "Invalid JSON"}, status=400)
+
     prompt = str(data.get("prompt") or "").strip()
     if not prompt:
         return web.json_response({"error": "prompt is required"}, status=400)
@@ -1561,25 +1500,14 @@ async def handle_explainer_forward(request: web.Request) -> web.Response:
     vector_dims = max(8, min(256, int(data.get("vector_dims", 64) or 64)))
     layer_index = int(data.get("layer_index", 0) or 0)
     head_index = int(data.get("head_index", 0) or 0)
+    mode = str(data.get("mode") or "visualization")
 
-    try:
-        tokenizer = _explainer_tokenizer()
-        model, label = _resolve_explainer_model(data)
-    except ExplainerError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    except Exception as exc:
-        logger.error("Explainer model could not be prepared: %s", exc)
-        return web.json_response({"error": str(exc)}, status=400)
-
-    all_ids = tokenizer.encode(prompt, add_special_tokens=True)
-    truncated = len(all_ids) > max_tokens
-    ids = all_ids[:max_tokens]
-    token_text = [tokenizer.decode([int(token_id)]) for token_id in ids]
+    runtime = get_gpt2_runtime()
 
     def _run() -> Dict[str, Any]:
-        return explain_forward(
-            model,
-            ids,
+        return runtime.forward_pass(
+            prompt,
+            mode=mode,
             layer_index=layer_index,
             head_index=head_index,
             max_tokens=max_tokens,
@@ -1589,82 +1517,128 @@ async def handle_explainer_forward(request: web.Request) -> web.Response:
     try:
         loop = asyncio.get_running_loop()
         payload = await loop.run_in_executor(None, _run)
-    except ExplainerError as exc:
+    except AcademySuspendedError as exc:
+        return web.json_response({"error": str(exc), "suspended": True}, status=409)
+    except AcademyBusyError as exc:
+        return web.json_response({"error": str(exc), "busy": True}, status=409)
+    except Gpt2LoadError as exc:
+        return web.json_response({"error": str(exc)}, status=503)
+    except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except Exception as exc:
-        logger.exception("Explainer forward pass failed")
-        return web.json_response({"error": str(exc)}, status=400)
+        logger.exception("Academy GPT-2 forward pass failed")
+        return web.json_response({"error": str(exc)}, status=500)
 
-    payload["tokenizer"] = {"vocab_size": int(tokenizer.vocab_size), "token_text": token_text}
-    payload["source"] = {
-        "weights": label,
-        "checkpoint": data.get("checkpoint") or None,
-        "network_id": data.get("network_id") or None,
-        "prompt": prompt,
-        "truncated": truncated,
-        "requested_tokens": len(all_ids),
-    }
-    engine = get_inference_engine()
-    payload["device"] = str(engine.device)
-    payload["gpu_arbitrated"] = getattr(WORKER_MGR, "current_state", RunState.IDLE) in (
-        RunState.RUNNING,
-        RunState.STARTING,
-    )
     return web.json_response(payload)
 
 
 async def handle_explainer_vocabulary(request: web.Request) -> web.Response:
-    """Decoded vocabulary text so the client can label any candidate token itself."""
-    cached = _EXPLAINER_CACHE.get("vocab")
-    if cached is None:
-        try:
-            tokenizer = _explainer_tokenizer()
-            vocab_size = int(tokenizer.vocab_size)
-            special = {
-                int(tokenizer.bos_token_id): "<|bos|>",
-                int(tokenizer.eos_token_id): "<|eos|>",
-                int(tokenizer.pad_token_id) if getattr(tokenizer, "pad_token_id", None) is not None else -1: "<|pad|>",
-            }
-            tokens = []
-            for token_id in range(vocab_size):
-                if token_id in special:
-                    tokens.append(special[token_id])
-                else:
-                    tokens.append(tokenizer.decode([token_id]))
-            cached = {"tokens": tokens, "totals": vocab_size}
-        except Exception as exc:
-            logger.error("Explainer vocabulary failed: %s", exc)
-            return web.json_response({"error": str(exc)}, status=500)
-        _EXPLAINER_CACHE["vocab"] = cached
-    return web.json_response(cached)
+    """Decoded GPT-2 50,257-token vocabulary kept on CPU."""
+    from ..academy.gpt2 import get_gpt2_runtime
+
+    try:
+        loop = asyncio.get_running_loop()
+        tokens = await loop.run_in_executor(None, get_gpt2_runtime().get_vocabulary)
+        return web.json_response({"tokens": tokens, "totals": len(tokens)})
+    except Exception as exc:
+        logger.error("Academy GPT-2 vocabulary failed: %s", exc)
+        return web.json_response({"error": str(exc)}, status=500)
 
 
 async def handle_explainer_architecture(request: web.Request) -> web.Response:
-    """Architecture Exploration mode: shapes and parameter counts, no prompt needed."""
-    from ..networks.explainer import ExplainerError, describe_model
+    """Return the verified GPT-2 Small architecture summary."""
+    from ..academy.gpt2 import get_gpt2_runtime
+
+    return web.json_response(get_gpt2_runtime().get_architecture_summary())
+
+
+async def handle_academy_gpt2_status(request: web.Request) -> web.Response:
+    from ..academy.gpt2 import get_gpt2_runtime
+
+    return web.json_response(get_gpt2_runtime().get_runtime_status())
+
+
+async def handle_academy_gpt2_load(request: web.Request) -> web.Response:
+    from ..academy.gpt2 import (
+        AcademyBusyError,
+        AcademySuspendedError,
+        Gpt2LoadError,
+        get_gpt2_runtime,
+    )
+
+    try:
+        loop = asyncio.get_running_loop()
+        status = await loop.run_in_executor(None, get_gpt2_runtime().load_model)
+        return web.json_response(status)
+    except AcademySuspendedError as exc:
+        return web.json_response({"error": str(exc), "suspended": True}, status=409)
+    except AcademyBusyError as exc:
+        return web.json_response({"error": str(exc), "busy": True}, status=409)
+    except Gpt2LoadError as exc:
+        return web.json_response({"error": str(exc)}, status=503)
+    except Exception as exc:
+        logger.exception("Academy GPT-2 load failed")
+        return web.json_response({"error": str(exc)}, status=500)
+
+
+async def handle_academy_gpt2_unload(request: web.Request) -> web.Response:
+    from ..academy.gpt2 import AcademyBusyError, get_gpt2_runtime
+
+    try:
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, get_gpt2_runtime().unload_model)
+        return web.json_response(result)
+    except AcademyBusyError as exc:
+        return web.json_response({"error": str(exc), "busy": True}, status=409)
+    except Exception as exc:
+        logger.exception("Academy GPT-2 unload failed")
+        return web.json_response({"error": str(exc)}, status=500)
+
+
+async def handle_academy_gpt2_generate(request: web.Request) -> web.Response:
+    from ..academy.gpt2 import (
+        AcademyBusyError,
+        AcademySuspendedError,
+        Gpt2LoadError,
+        get_gpt2_runtime,
+    )
 
     try:
         data = await request.json()
     except Exception:
-        data = {}
-    try:
-        model, label = _resolve_explainer_model(data)
-    except ExplainerError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response({"error": "Invalid JSON"}, status=400)
 
-    description = describe_model(model)
-    blocks = list(getattr(model, "blocks", []) or getattr(model, "layers", []))
-    description["blocks"] = [
-        {
-            "index": index,
-            "type": type(block).__name__,
-            "parameters": int(sum(p.numel() for p in block.parameters())),
-        }
-        for index, block in enumerate(blocks)
-    ]
-    return web.json_response({"model": description, "weights": label, "source": "config"})
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        return web.json_response({"error": "prompt is required"}, status=400)
+
+    max_new_tokens = max(1, min(128, int(data.get("max_new_tokens", 24) or 24)))
+    temperature = float(data.get("temperature", 1.0))
+    top_k = int(data["top_k"]) if data.get("top_k") is not None else None
+    top_p = float(data["top_p"]) if data.get("top_p") is not None else None
+
+    def _run() -> Dict[str, Any]:
+        return get_gpt2_runtime().generate(
+            prompt,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_k=top_k,
+            top_p=top_p,
+        )
+
+    try:
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, _run)
+        return web.json_response(result)
+    except AcademySuspendedError as exc:
+        return web.json_response({"error": str(exc), "suspended": True}, status=409)
+    except AcademyBusyError as exc:
+        return web.json_response({"error": str(exc), "busy": True}, status=409)
+    except Gpt2LoadError as exc:
+        return web.json_response({"error": str(exc)}, status=503)
+    except Exception as exc:
+        logger.exception("Academy GPT-2 generate failed")
+        return web.json_response({"error": str(exc)}, status=500)
 
 
 async def handle_eval_generate(request: web.Request) -> web.Response:
@@ -3146,6 +3120,10 @@ def create_app() -> web.Application:
     app.router.add_post("/api/explainer/forward", handle_explainer_forward)
     app.router.add_post("/api/explainer/architecture", handle_explainer_architecture)
     app.router.add_get("/api/explainer/vocabulary", handle_explainer_vocabulary)
+    app.router.add_get("/api/academy/gpt2/status", handle_academy_gpt2_status)
+    app.router.add_post("/api/academy/gpt2/load", handle_academy_gpt2_load)
+    app.router.add_post("/api/academy/gpt2/unload", handle_academy_gpt2_unload)
+    app.router.add_post("/api/academy/gpt2/generate", handle_academy_gpt2_generate)
     app.router.add_post("/api/evaluation/attention", handle_attention_map)
     app.router.add_post("/api/evaluation/generate", handle_eval_generate)
     app.router.add_post("/api/evaluation/stream", handle_eval_stream)

@@ -14,6 +14,7 @@ import { LayerRail } from "./LayerRail";
 import { MlpColumn } from "./MlpColumn";
 import { NormColumn } from "./NormColumn";
 import { OutputColumn } from "./OutputColumn";
+import { ProbabilityInspector } from "./ProbabilityInspector";
 import { QkvColumn } from "./QkvColumn";
 import { StageRail } from "./StageRail";
 import { TextbookPanel } from "./TextbookPanel";
@@ -26,10 +27,25 @@ const EXAMPLES = [
   "NeuralFoundry trains small models from scratch",
 ];
 
+export type DisclosureLevel = "guided" | "explore" | "advanced";
+
+const LEVELS: Array<{ id: DisclosureLevel; label: string; hint: string }> = [
+  { id: "guided", label: "Guided", hint: "5 essential stages with step-by-step navigation" },
+  { id: "explore", label: "Explore", hint: "Q/K/V, Norm, layer rail, and sampling controls" },
+  { id: "advanced", label: "Advanced", hint: "Full tensor diagnostics and Token Probability Inspector" },
+];
+
+const GUIDED_CHAPTERS = [
+  { id: "tokens", chapter: "Chapter 1 · From Text to Tokens" },
+  { id: "embedding", chapter: "Chapter 2 · Embeddings" },
+  { id: "scores", chapter: "Chapter 3 · Self-Attention" },
+  { id: "mlp", chapter: "Chapter 4 · Transformer Block" },
+  { id: "logits", chapter: "Chapter 5 · Predicting the Next Token" },
+] as const;
+
 const MODES: Array<{ id: ExplainerMode; label: string; hint: string }> = [
-  { id: "live", label: "Live model", hint: "Run your prompt through real weights on this machine." },
-  { id: "architecture", label: "Architecture", hint: "Shapes and parameter counts only — no activations are invented." },
-  { id: "demo", label: "Guided demo", hint: "A scripted tour that still runs the real model once." },
+  { id: "live", label: "Interactive", hint: "Run your prompt through the classic decoder-only Transformer." },
+  { id: "demo", label: "Guided tour", hint: "Step automatically through every stage of the forward pass." },
 ];
 
 function hashString(value: string): number {
@@ -45,13 +61,11 @@ export function ExplainerWorkbench() {
   const ex = useExplainer();
   const reducedMotion = useReducedMotion();
   const [prompt, setPrompt] = useState(EXAMPLES[0]);
-  const [networkId, setNetworkId] = useState<string>("");
-  const [checkpoint, setCheckpoint] = useState<string>("");
+  const [level, setLevel] = useState<DisclosureLevel>("guided");
   const [stageId, setStageId] = useState("tokens");
   const [playing, setPlaying] = useState(false);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
-  const [advanced, setAdvanced] = useState(false);
 
   const flowRef = useRef<HTMLDivElement | null>(null);
   const columnsRef = useRef<HTMLDivElement | null>(null);
@@ -81,23 +95,22 @@ export function ExplainerWorkbench() {
     async (requestedLayer?: number, requestedHead?: number) => {
       await ex.run({
         prompt,
-        networkId: networkId || null,
-        checkpoint: checkpoint || null,
+        networkId: null,
+        checkpoint: null,
         layerIndex: requestedLayer ?? payload?.layer_index ?? 0,
         headIndex: requestedHead ?? layer?.attention?.head_index ?? 0,
       });
     },
-    [ex, prompt, networkId, checkpoint, payload?.layer_index, layer?.attention?.head_index],
+    [ex, prompt, payload?.layer_index, layer?.attention?.head_index],
   );
 
-  // Mode changes: architecture mode never runs the model; the guided demo runs it once.
+  // Run the classic Transformer forward pass on mount and when switching between Interactive / Guided tour.
   useEffect(() => {
-    if (ex.mode === "architecture") {
-      void ex.loadArchitecture(networkId || null, checkpoint || null);
-    }
     if (ex.mode === "demo") {
       setStageId("tokens");
       setPlaying(true);
+    }
+    if (prompt.trim()) {
       void run(0, 0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -164,6 +177,18 @@ export function ExplainerWorkbench() {
   const isActive = (column: string) => stage.columns.includes(column as never);
   const isDimmed = (column: string) => stage.columns.length > 0 && !isActive(column);
 
+  const guidedStages = useMemo(
+    () =>
+      GUIDED_CHAPTERS.flatMap((entry) => {
+        const s = stageById(entry.id);
+        return s ? [{ ...s, chapter: entry.chapter }] : [];
+      }),
+    [],
+  );
+  const activeGuidedIndex = Math.max(0, guidedStages.findIndex((item) => item.id === stage.id));
+  const isGuided = level === "guided";
+  const isAdvancedLevel = level === "advanced";
+
   const flowSize = flowRef.current
     ? { width: flowRef.current.clientWidth, height: flowRef.current.scrollHeight }
     : { width: 0, height: 0 };
@@ -185,14 +210,24 @@ export function ExplainerWorkbench() {
             </button>
           ))}
         </div>
+        <div className={styles.modeGroup} role="group" aria-label="Disclosure level">
+          {LEVELS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className={[styles.modeButton, level === entry.id ? styles.modeButtonActive : ""].join(" ")}
+              aria-pressed={level === entry.id}
+              onClick={() => setLevel(entry.id)}
+              title={entry.hint}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
         <p className={styles.modeHint}>{MODES.find((mode) => mode.id === ex.mode)?.hint}</p>
-        <button type="button" className={styles.ghostButton} onClick={() => setAdvanced((value) => !value)} aria-expanded={advanced}>
-          {advanced ? "Hide model" : "Choose model"}
-        </button>
       </div>
 
-      {ex.mode !== "architecture" ? (
-        <div className={styles.promptRow}>
+      <div className={styles.promptRow}>
           <label className={styles.promptField}>
             <span className={styles.fieldLabel}>Prompt</span>
             <textarea
@@ -216,37 +251,9 @@ export function ExplainerWorkbench() {
             </div>
           </div>
         </div>
-      ) : null}
 
-      {advanced && ex.mode !== "architecture" ? (
-        <div className={styles.modelRow}>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Network</span>
-            <select value={networkId} onChange={(event) => setNetworkId(event.target.value)}>
-              <option value="">{ex.catalog?.default_model.label ?? "Default model"}</option>
-              {(ex.catalog?.architectures ?? []).map((entry) => (
-                <option key={entry.id} value={entry.id} disabled={!entry.explainable}>
-                  {entry.name} · {entry.family} · {entry.n_layers}×{entry.d_model}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Checkpoint</span>
-            <select value={checkpoint} onChange={(event) => setCheckpoint(event.target.value)}>
-              <option value="">None (built-in weights)</option>
-              {(ex.catalog?.checkpoints ?? []).map((entry) => (
-                <option key={entry.path} value={entry.path}>
-                  {entry.name}
-                  {entry.step ? " · step " + entry.step : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      ) : null}
-
-      <div className={styles.samplingRow} role="group" aria-label="Sampling controls">
+      {!isGuided ? (
+        <div className={styles.samplingRow} role="group" aria-label="Sampling controls">
         <label className={styles.slider}>
           <span className={styles.fieldLabel}>Temperature {ex.sampling.temperature.toFixed(2)}</span>
           <input
@@ -259,13 +266,22 @@ export function ExplainerWorkbench() {
           />
         </label>
         <label className={styles.slider}>
-          <span className={styles.fieldLabel}>Top-k {ex.sampling.topK ?? "off"}</span>
+          <span className={styles.fieldLabel}>
+            Top-k {ex.sampling.topK !== null ? ex.sampling.topK : "off"}
+            <input
+              type="checkbox"
+              checked={ex.sampling.topK !== null}
+              onChange={(event) => ex.setSampling({ ...ex.sampling, topK: event.target.checked ? 10 : null })}
+              aria-label="Enable top-k"
+            />
+          </span>
           <input
             type="range"
             min={1}
             max={50}
             step={1}
-            value={ex.sampling.topK ?? 50}
+            disabled={ex.sampling.topK === null}
+            value={ex.sampling.topK ?? 10}
             onChange={(event) => ex.setSampling({ ...ex.sampling, topK: Number(event.target.value) })}
           />
         </label>
@@ -290,16 +306,47 @@ export function ExplainerWorkbench() {
           />
         </label>
       </div>
+      ) : null}
 
       <div className={styles.statusRow} aria-live="polite">
         <span className={[styles.badge, ex.mode === "demo" ? styles.badgeDemo : styles.badgeLive].join(" ")}>
-          {ex.mode === "demo" ? "Guided demo · real forward pass" : ex.mode === "architecture" ? "Architecture only" : "Live weights"}
+          {ex.mode === "demo" ? "Guided tour · GPT-2 Small" : "GPT-2 Small · Pretrained 124M"}
         </span>
+        {ex.runtimeStatus ? (
+          <span
+            className={[
+              styles.statusItem,
+              ex.runtimeStatus.state === "suspended_for_training" || ex.runtimeStatus.state === "error"
+                ? styles.statusWarn
+                : ex.runtimeStatus.state === "ready"
+                  ? styles.statusOk
+                  : "",
+            ].join(" ")}
+          >
+            {ex.runtimeStatus.label}
+          </span>
+        ) : null}
+        {payload?.model ? (
+          <span className={styles.statusItem}>
+            {payload.model.n_layers}L · {payload.model.d_model}-d · {payload.model.n_heads}H ({payload.model.d_h ?? 64}-d) · MHA ·{" "}
+            {payload.model.ffn_kind ?? "gelu_new"}
+          </span>
+        ) : null}
         {source ? <span className={styles.statusItem}>{source.weights}</span> : null}
         {payload?.device ? <span className={styles.statusItem}>{payload.device}</span> : null}
+        {payload?.performance ? (
+          <span className={styles.statusItem}>
+            {payload.performance.dtype} · {payload.performance.latency_ms.toFixed(1)} ms
+          </span>
+        ) : null}
+        {(payload?.memory ?? ex.runtimeStatus?.memory)?.cuda_available ? (
+          <span className={styles.statusItem}>
+            VRAM {(payload?.memory ?? ex.runtimeStatus?.memory)?.allocated_mb.toFixed(1)} MB
+          </span>
+        ) : null}
         {payload ? <span className={styles.statusItem}>{payload.tokens.count} tokens</span> : null}
         {payload?.tokenizer ? <span className={styles.statusItem}>vocab {payload.tokenizer.vocab_size.toLocaleString("en-US")}</span> : null}
-        {verification && verification.ok !== undefined ? (
+        {isAdvancedLevel && verification && verification.ok !== undefined ? (
           <span className={[styles.statusItem, verification.ok ? styles.statusOk : styles.statusWarn].join(" ")}>
             {verification.ok ? "replay verified" : "replay mismatch"}
             {verification.block_max_abs_diff !== undefined ? " · " + verification.block_max_abs_diff.toExponential(1) : ""}
@@ -307,21 +354,81 @@ export function ExplainerWorkbench() {
         ) : null}
         {source?.truncated ? <span className={styles.statusWarn}>prompt truncated to {payload?.tokens.count} tokens</span> : null}
         {reducedMotion ? <span className={styles.statusItem}>reduced motion</span> : null}
+        {ex.runtimeStatus && !ex.runtimeStatus.training_active ? (
+          ex.runtimeStatus.model_loaded ? (
+            <button type="button" className={styles.ghostButton} onClick={() => void ex.unloadModel()} disabled={busy}>
+              Unload GPU
+            </button>
+          ) : (
+            <button type="button" className={styles.ghostButton} onClick={() => void ex.loadModel()} disabled={busy}>
+              {ex.runtimeStatus.reload_available ? "Reload GPT-2" : "Load GPT-2"}
+            </button>
+          )
+        ) : null}
       </div>
 
       {ex.error ? <p className={styles.errorBox} role="alert">{ex.error}</p> : null}
       {payload?.limitation ? <p className={styles.limitation}>{payload.limitation}</p> : null}
 
-      <StageRail
-        activeId={stage.id}
-        onSelect={(next) => {
-          setStageId(next.id);
-          setPlaying(false);
-        }}
-        playing={playing}
-        onTogglePlay={() => setPlaying((value) => !value)}
-        demo={ex.mode === "demo"}
-      />
+      {isGuided ? (
+        <nav className={styles.guidedBar} aria-label="Guided forward pass stages">
+          <div className={styles.guidedSteps}>
+            {guidedStages.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                className={[styles.stageButton, item.id === stage.id ? styles.stageButtonActive : ""].join(" ")}
+                aria-current={item.id === stage.id ? "step" : undefined}
+                onClick={() => {
+                  setStageId(item.id);
+                  setPlaying(false);
+                }}
+              >
+                <span className={styles.stageIndex}>{idx + 1}</span>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className={styles.guidedActions}>
+            <button
+              type="button"
+              className={styles.ghostButton}
+              disabled={activeGuidedIndex <= 0}
+              onClick={() => {
+                setStageId(guidedStages[Math.max(0, activeGuidedIndex - 1)].id);
+                setPlaying(false);
+              }}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className={styles.ghostButton}
+              disabled={activeGuidedIndex >= guidedStages.length - 1}
+              onClick={() => {
+                setStageId(guidedStages[Math.min(guidedStages.length - 1, activeGuidedIndex + 1)].id);
+                setPlaying(false);
+              }}
+            >
+              Next
+            </button>
+            <button type="button" className={styles.ghostButton} onClick={() => setPlaying((value) => !value)}>
+              {playing ? "Pause tour" : "Play tour"}
+            </button>
+          </div>
+        </nav>
+      ) : (
+        <StageRail
+          activeId={stage.id}
+          onSelect={(next) => {
+            setStageId(next.id);
+            setPlaying(false);
+          }}
+          playing={playing}
+          onTogglePlay={() => setPlaying((value) => !value)}
+          demo={ex.mode === "demo"}
+        />
+      )}
 
       <div className={styles.body}>
         <div className={styles.flowArea} ref={flowRef}>
@@ -335,7 +442,7 @@ export function ExplainerWorkbench() {
               height={flowSize.height}
             />
           ) : null}
-          <div className={styles.columns} ref={columnsRef}>
+          <div className={[styles.columns, isGuided ? styles.columnsGuided : ""].join(" ")} ref={columnsRef}>
             <TokensColumn payload={payload} active={isActive("input")} highlight={highlight} onHighlight={setHighlight} onInfo={() => setPageId("tokenization")} />
             <EmbeddingColumn
               payload={payload}
@@ -345,15 +452,19 @@ export function ExplainerWorkbench() {
               onInfo={() => setPageId("embedding")}
               reducedMotion={reducedMotion}
             />
-            <NormColumn
-              layer={layer}
-              model={payload?.model ?? null}
-              active={isActive("norm")}
-              highlight={highlight}
-              onHighlight={setHighlight}
-              onInfo={() => setPageId("norm")}
-            />
-            <QkvColumn attention={layer?.attention ?? null} active={isActive("qkv")} highlight={highlight} onHighlight={setHighlight} onInfo={() => setPageId("qkv")} />
+            {!isGuided ? (
+              <NormColumn
+                layer={layer}
+                model={payload?.model ?? null}
+                active={isActive("norm")}
+                highlight={highlight}
+                onHighlight={setHighlight}
+                onInfo={() => setPageId("norm")}
+              />
+            ) : null}
+            {!isGuided ? (
+              <QkvColumn attention={layer?.attention ?? null} active={isActive("qkv")} highlight={highlight} onHighlight={setHighlight} onInfo={() => setPageId("qkv")} />
+            ) : null}
             <AttentionColumn
               attention={layer?.attention ?? null}
               active={isActive("attention") || isActive("heads")}
@@ -383,35 +494,27 @@ export function ExplainerWorkbench() {
             />
           </div>
           <div className={styles.stageSummary}>
-            <span className={styles.stageSummaryIndex}>Stage {stage.index}/12</span>
+            <span className={styles.stageSummaryIndex}>
+              {isGuided ? guidedStages[activeGuidedIndex]?.chapter ?? `Chapter ${activeGuidedIndex + 1}/5` : `Stage ${stage.index}/12`}
+            </span>
             <p>{stage.summary}</p>
-            {isDimmed("qkv") ? null : null}
           </div>
         </div>
         <TextbookPanel pageId={pageId} payload={payload} onClose={() => setPageId(null)} />
       </div>
 
-      <LayerRail payload={payload} onSelect={(index) => void run(index)} busy={busy} />
+      {!isGuided ? <LayerRail payload={payload} onSelect={(index) => void run(index)} busy={busy} /> : null}
 
-      {ex.mode === "architecture" && ex.architecture ? (
-        <div className={styles.architecturePanel}>
-          <h3>{ex.architecture.model.family}</h3>
-          <dl className={styles.archGrid}>
-            <div><dt>Layers</dt><dd>{ex.architecture.model.n_layers}</dd></div>
-            <div><dt>d_model</dt><dd>{ex.architecture.model.d_model}</dd></div>
-            <div><dt>Heads</dt><dd>{ex.architecture.model.n_heads} q / {ex.architecture.model.n_kv_heads} kv</dd></div>
-            <div><dt>Norm</dt><dd>{ex.architecture.model.norm_type}</dd></div>
-            <div><dt>Positions</dt><dd>{ex.architecture.model.pos_encoding}</dd></div>
-            <div><dt>FFN</dt><dd>{ex.architecture.model.ffn_kind ?? "—"}</dd></div>
-            <div><dt>Parameters</dt><dd>{ex.architecture.model.total_parameters.toLocaleString("en-US")}</dd></div>
-            <div><dt>Context</dt><dd>{ex.architecture.model.max_seq_len}</dd></div>
-          </dl>
-          <p className={styles.vectorExplain}>
-            Block types: {ex.architecture.model.block_types.slice(0, 6).join(", ")}
-            {ex.architecture.model.block_types.length > 6 ? " …" : ""}. Switch to Live model to see real activations.
-          </p>
-        </div>
+      {isAdvancedLevel && payload?.logits.length ? (
+        <ProbabilityInspector
+          logits={payload.logits}
+          sampling={ex.sampling}
+          eosTokenId={payload.tokenizer.eos_token_id}
+          selectedTokenId={sampled?.id ?? null}
+          decode={(id) => vocabulary[id] ?? "#" + id}
+        />
       ) : null}
+
     </section>
   );
 }

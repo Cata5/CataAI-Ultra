@@ -14,6 +14,7 @@ from .plan import TorchPlan, choose_plan, format_plan
 from .runtime import (
     check_disk,
     ensure_venv,
+    install_academy_gpt2,
     install_all,
     install_torch,
     read_manifest,
@@ -126,10 +127,25 @@ def _cmd_install(args: argparse.Namespace) -> int:
         manifest=manifest,
         plan=plan,
         hardware=profile,
+        skip_gpt2=bool(getattr(args, "skip_gpt2", False)),
         dry_run=args.dry_run,
     )
     if args.json:
         print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_gpt2(args: argparse.Namespace) -> int:
+    venv_dir = Path(args.venv).expanduser().resolve()
+    python = venv_python(venv_dir)
+    if not python.is_file() and not args.dry_run:
+        print(f"Virtual environment not found: {venv_dir}", file=sys.stderr)
+        return 1
+    result = install_academy_gpt2(python, model_id=args.model_id, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"Academy GPT-2 ready: {result.get('model_id')} (cached={result.get('cached')})")
     return 0
 
 
@@ -194,10 +210,18 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--requirements", default="requirements.txt", help="Requirements file.")
     install.add_argument("--manifest", help="Runtime manifest path (default: <venv>/runtime.json).")
     install.add_argument("--python", help="Base interpreter used when creating the venv.")
+    install.add_argument("--skip-gpt2", action="store_true", help="Skip downloading the Academy GPT-2 Small model.")
     install.add_argument("--dry-run", action="store_true")
     install.add_argument("--json", action="store_true")
     _add_plan_flags(install)
     install.set_defaults(func=_cmd_install)
+
+    gpt2 = subparsers.add_parser("gpt2", help="Download and cache pretrained GPT-2 Small for Academy.")
+    gpt2.add_argument("--venv", default=".venv", help="Virtual environment path (default: .venv).")
+    gpt2.add_argument("--model-id", default="openai-community/gpt2", help="Hugging Face model ID.")
+    gpt2.add_argument("--dry-run", action="store_true")
+    gpt2.add_argument("--json", action="store_true")
+    gpt2.set_defaults(func=_cmd_gpt2)
 
     verify = subparsers.add_parser("verify", help="Import torch from a venv and check CUDA.")
     verify.add_argument("--venv", default=".venv")

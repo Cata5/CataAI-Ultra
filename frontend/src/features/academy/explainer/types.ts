@@ -105,10 +105,39 @@ export interface ModelDescription {
   block_types: string[];
 }
 
+export interface Gpt2MemoryStats {
+  cuda_available: boolean;
+  allocated_mb: number;
+  reserved_mb: number;
+  peak_allocated_mb: number;
+  peak_reserved_mb: number;
+  free_vram_mb: number | null;
+  total_vram_mb: number | null;
+  kv_cache_mb: number;
+}
+
+export interface Gpt2RuntimeStatus {
+  state: "unloaded" | "loading" | "ready" | "inferring" | "unloading" | "suspended_for_training" | "error";
+  label: string;
+  model_loaded: boolean;
+  training_active: boolean;
+  reload_available: boolean;
+  active_inferences: number;
+  last_error: string | null;
+  last_unload_duration_ms: number | null;
+  model_id: string;
+  device: string;
+  dtype: string;
+  load_time_ms: number | null;
+  used_safetensors: boolean | null;
+  sdpa_backends: Record<string, boolean> | null;
+  memory: Gpt2MemoryStats;
+}
+
 export interface ExplainerPayload {
   model: ModelDescription;
   tokens: { ids: number[]; count: number };
-  tokenizer: { vocab_size: number; token_text: string[] };
+  tokenizer: { vocab_size: number; token_text: string[]; bos_token_id?: number; eos_token_id?: number };
   embeddings: {
     token: VectorGrid;
     position: VectorGrid;
@@ -123,6 +152,17 @@ export interface ExplainerPayload {
   layer_index: number;
   logits: number[];
   data_source: "live-weights";
+  performance?: {
+    mode: string;
+    latency_ms: number;
+    dtype: string;
+    device: string;
+    sdpa_backends?: Record<string, boolean>;
+    used_safetensors?: boolean;
+    load_time_ms?: number | null;
+  };
+  memory?: Gpt2MemoryStats;
+  runtime?: Gpt2RuntimeStatus;
   source: {
     weights: string;
     checkpoint: string | null;

@@ -23,6 +23,7 @@ param(
     [switch]$Check,
     [switch]$SkipFrontend,
     [switch]$SkipRust,
+    [switch]$SkipGpt2,
     [switch]$CpuOnly,
     [string]$CudaTag = "",
     [string]$PythonExe = ""
@@ -118,6 +119,12 @@ if ($LASTEXITCODE -ne 0) { Fail "PyTorch installation failed. See the message ab
 Info "Installing remaining Python dependencies"
 & $venvPython -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) { Fail "Python dependency installation failed" }
+
+if (-not $SkipGpt2) {
+    Info "Downloading pretrained GPT-2 Small model for Academy (openai-community/gpt2)"
+    & $venvPython -m installer gpt2 --venv $venv
+    if ($LASTEXITCODE -ne 0) { Fail "Academy GPT-2 Small download failed" }
+}
 
 if (-not $SkipFrontend -and $node -and $npm) {
     Info "Installing frontend dependencies"

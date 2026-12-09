@@ -226,6 +226,12 @@ class WorkerManager:
             # The run is closed in SQLite; do not keep it as the control plane's
             # active id, or /api/system/status reports a stale run after failure.
             self.current_run_id = None
+            try:
+                from ..academy.gpt2 import get_gpt2_runtime
+
+                get_gpt2_runtime().resume_from_training()
+            except Exception as exc:
+                logger.debug("Could not notify Academy GPT-2 runtime after run end: %s", exc)
 
         # Broadcast to UI WebSockets
         self._broadcast(event)
@@ -246,6 +252,17 @@ class WorkerManager:
         if self.current_state in (RunState.RUNNING, RunState.STARTING, RunState.STOPPING):
             logger.warning("Cannot start run: worker is already %s", self.current_state.value)
             return False
+
+        # Training always has GPU priority over Academy GPT-2 inference.
+        # Unload GPT-2 and verify CUDA memory release before spawning/starting training.
+        try:
+            from ..academy.gpt2 import get_gpt2_runtime
+
+            get_gpt2_runtime().suspend_for_training()
+        except Exception as exc:
+            logger.error("Aborting training start because Academy GPT-2 unload failed: %s", exc)
+            return False
+
         with self._lock:
             self._reap_token += 1
         run_id = str(payload.get("run_id") or "").strip() or None
@@ -258,6 +275,12 @@ class WorkerManager:
         if not sent:
             self.current_state = RunState.IDLE
             self.current_run_id = None
+            try:
+                from ..academy.gpt2 import get_gpt2_runtime
+
+                get_gpt2_runtime().resume_from_training()
+            except Exception:
+                pass
         return sent
 
     def pause_run(self) -> bool:
@@ -277,6 +300,12 @@ class WorkerManager:
             self.current_run_id = None
             self.current_state = RunState.IDLE
             self.state_machine.force_state(RunState.IDLE)
+            try:
+                from ..academy.gpt2 import get_gpt2_runtime
+
+                get_gpt2_runtime().resume_from_training()
+            except Exception:
+                pass
             return True
         cmd = WorkerCommand(command_type=CommandType.STOP_RUN)
         sent = self.send_command(cmd)

@@ -92,17 +92,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function runPrompt() {
+async function runPrompt(level: "Guided" | "Explore" | "Advanced" = "Explore") {
   render(<ExplainerWorkbench />);
-  await waitFor(() => expect(screen.getByText("Live weights")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("GPT-2 Small · Pretrained 124M")).toBeTruthy());
+  await waitFor(() => expect(forwardCalls.length).toBeGreaterThanOrEqual(1));
+  const before = forwardCalls.length;
+  if (level !== "Guided") {
+    fireEvent.click(screen.getByRole("button", { name: level }));
+  }
   fireEvent.click(screen.getByRole("button", { name: "Run forward pass" }));
-  await waitFor(() => expect(forwardCalls.length).toBe(1));
-  await waitFor(() => expect(screen.getByText("replay verified", { exact: false })).toBeTruthy());
+  await waitFor(() => expect(forwardCalls.length).toBe(before + 1));
+  if (level === "Advanced") {
+    await waitFor(() => expect(screen.getByText("replay verified", { exact: false })).toBeTruthy());
+  } else {
+    await waitFor(() => expect(screen.getByText("4 tokens")).toBeTruthy());
+  }
 }
 
 describe("ExplainerWorkbench", () => {
-  it("offers all twelve forward-pass stages", async () => {
+  it("starts in Guided mode with 5 chapters and Previous/Next navigation", async () => {
     render(<ExplainerWorkbench />);
+    const rail = screen.getByRole("navigation", { name: "Guided forward pass stages" });
+    const buttons = within(rail).getAllByRole("button");
+    expect(buttons).toHaveLength(8);
+    expect(buttons[0].getAttribute("aria-current")).toBe("step");
+    expect(screen.getByText("Chapter 1 · From Text to Tokens")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Sampling controls" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Chapter 2 · Embeddings")).toBeTruthy();
+  });
+
+  it("offers all twelve forward-pass stages in Explore mode", async () => {
+    render(<ExplainerWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Explore" }));
     const rail = screen.getByRole("navigation", { name: "Forward pass stages" });
     const stages = within(rail).getAllByRole("button");
     expect(stages).toHaveLength(12);
@@ -139,17 +161,19 @@ describe("ExplainerWorkbench", () => {
   it("re-runs the forward pass when another head is selected", async () => {
     await runPrompt();
     const group = screen.getByRole("group", { name: "Attention heads grouped by key/value head" });
+    const before = forwardCalls.length;
     fireEvent.click(within(group).getByRole("button", { name: "2" }));
-    await waitFor(() => expect(forwardCalls.length).toBe(2));
-    expect(forwardCalls[1]).toMatchObject({ head_index: 2 });
+    await waitFor(() => expect(forwardCalls.length).toBe(before + 1));
+    expect(forwardCalls.at(-1)).toMatchObject({ head_index: 2 });
   });
 
   it("re-runs the forward pass when another layer is selected", async () => {
     await runPrompt();
     const rail = screen.getByRole("group", { name: "Layers" });
+    const before = forwardCalls.length;
     fireEvent.click(within(rail).getAllByRole("button")[2]);
-    await waitFor(() => expect(forwardCalls.length).toBe(2));
-    expect(forwardCalls[1]).toMatchObject({ layer_index: 2 });
+    await waitFor(() => expect(forwardCalls.length).toBe(before + 1));
+    expect(forwardCalls.at(-1)).toMatchObject({ layer_index: 2 });
   });
 
   it("moves through stages and switches the attention matrix view", async () => {
@@ -169,30 +193,13 @@ describe("ExplainerWorkbench", () => {
     expect(screen.getByText(/RoPE rotates Q and K instead of adding a vector/)).toBeTruthy();
   });
 
-  it("labels the guided demo and still calls the real endpoint", async () => {
+  it("labels the guided tour and still calls the real endpoint", async () => {
     render(<ExplainerWorkbench />);
-    fireEvent.click(screen.getByRole("button", { name: "Guided demo" }));
-    await waitFor(() => expect(forwardCalls.length).toBe(1));
-    expect(screen.getByText("Guided demo · real forward pass")).toBeTruthy();
+    const before = forwardCalls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Guided tour" }));
+    await waitFor(() => expect(forwardCalls.length).toBeGreaterThanOrEqual(before + 1));
+    expect(screen.getByText("Guided tour · GPT-2 Small")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Pause tour" })).toBeTruthy();
-  });
-
-  it("shows architecture facts without activations in architecture mode", async () => {
-    render(<ExplainerWorkbench />);
-    fireEvent.click(screen.getByRole("button", { name: "Architecture" }));
-    await waitFor(() => expect(screen.getByText("48,500,000")).toBeTruthy());
-    expect(screen.getByText("Architecture only")).toBeTruthy();
-    expect(forwardCalls.length).toBe(0);
-    expect(screen.getByText(/Real logits require a forward pass/)).toBeTruthy();
-  });
-
-  it("drops the previous run's activations when architecture mode is opened", async () => {
-    await runPrompt();
-    expect(screen.getByText("4 tokens")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Architecture" }));
-    await waitFor(() => expect(screen.getByText("Architecture only")).toBeTruthy());
-    expect(screen.queryByText("4 tokens")).toBeNull();
-    expect(screen.getByText("Prompt tokens")).toBeTruthy();
   });
 
   it("reports a backend error instead of inventing data", async () => {
@@ -202,7 +209,6 @@ describe("ExplainerWorkbench", () => {
       return jsonResponse({ error: "network 'ghost' is not registered" }, false);
     }));
     render(<ExplainerWorkbench />);
-    fireEvent.click(screen.getByRole("button", { name: "Run forward pass" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("not registered"));
   });
 
@@ -217,12 +223,19 @@ describe("ExplainerWorkbench", () => {
     await waitFor(() => expect(screen.getByText("reduced motion")).toBeTruthy());
   });
 
+  it("renders the Token Probability Inspector in Advanced mode", async () => {
+    await runPrompt("Advanced");
+    expect(screen.getByRole("region", { name: "Token Probability Inspector" })).toBeTruthy();
+    expect(screen.getByText("Raw Probability")).toBeTruthy();
+    expect(screen.getByText("Post-sampling Probability")).toBeTruthy();
+  });
+
   it("renders probability bars that sum to the sampled distribution", async () => {
     await runPrompt();
     const sampled = screen.getByText("Sampled");
     expect(sampled).toBeTruthy();
     const bars = document.querySelectorAll("[data-bar]");
     expect(bars.length).toBeGreaterThan(0);
-    expect(bars.length).toBeLessThanOrEqual(5);
+    expect(bars.length).toBeLessThanOrEqual(50);
   });
 });

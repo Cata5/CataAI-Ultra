@@ -18,7 +18,7 @@ export interface Candidate {
   token: string;
 }
 
-export const DEFAULT_SAMPLING: SamplingOptions = { temperature: 1, topK: 5, topP: null };
+export const DEFAULT_SAMPLING: SamplingOptions = { temperature: 1, topK: null, topP: null };
 
 const MAX_CANDIDATES = 50;
 
@@ -92,4 +92,72 @@ export function mulberry32(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+export interface DiagnosticCandidate {
+  id: number;
+  token: string;
+  logit: number;
+  rawProbability: number;
+  postProbability: number;
+  isEos: boolean;
+}
+
+export interface DiagnosticReport {
+  rows: DiagnosticCandidate[];
+  eosRow: DiagnosticCandidate | null;
+  fullRawSum: number;
+  postSum: number;
+}
+
+/**
+ * Full-vocabulary raw softmax vs post-sampling distribution for Advanced Inspection.
+ * Never fabricates values: operates directly on the model's returned logits.
+ */
+export function computeDiagnosticProbabilities(
+  logits: number[],
+  options: SamplingOptions,
+  eosTokenId: number | null | undefined,
+  decode?: (id: number) => string,
+  limit = 10,
+): DiagnosticReport {
+  if (!logits.length) return { rows: [], eosRow: null, fullRawSum: 0, postSum: 0 };
+
+  let maxLogit = -Infinity;
+  for (let i = 0; i < logits.length; i += 1) {
+    if (logits[i] > maxLogit) maxLogit = logits[i];
+  }
+  const rawExps = new Array<number>(logits.length);
+  let rawTotal = 0;
+  for (let i = 0; i < logits.length; i += 1) {
+    const val = Math.exp(logits[i] - maxLogit);
+    rawExps[i] = val;
+    rawTotal += val;
+  }
+  const fullRawSum = rawTotal > 0 ? rawTotal / rawTotal : 0;
+
+  const postCandidates = computeProbabilities(logits, options, decode);
+  const postMap = new Map<number, number>();
+  let postSum = 0;
+  for (const c of postCandidates) {
+    postMap.set(c.id, c.probability);
+    postSum += c.probability;
+  }
+
+  const makeRow = (id: number): DiagnosticCandidate => ({
+    id,
+    token: decode ? decode(id) : "#" + id,
+    logit: logits[id],
+    rawProbability: rawTotal > 0 ? rawExps[id] / rawTotal : 0,
+    postProbability: postMap.get(id) ?? 0,
+    isEos: eosTokenId !== null && eosTokenId !== undefined && id === eosTokenId,
+  });
+
+  const rows = postCandidates.slice(0, limit).map((c) => makeRow(c.id));
+  const eosRow =
+    eosTokenId !== null && eosTokenId !== undefined && eosTokenId >= 0 && eosTokenId < logits.length
+      ? makeRow(eosTokenId)
+      : null;
+
+  return { rows, eosRow, fullRawSum, postSum };
 }

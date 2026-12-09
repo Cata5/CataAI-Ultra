@@ -247,6 +247,56 @@ def install_requirements(
     )
 
 
+def _academy_gpt2_install_script(model_id: str) -> str:
+    return f"""
+import json
+from transformers import AutoTokenizer, GPT2LMHeadModel
+
+model_id = {model_id!r}
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+model = GPT2LMHeadModel.from_pretrained(
+    model_id,
+    use_safetensors=True,
+    low_cpu_mem_usage=True,
+)
+cfg = model.config
+payload = {{
+    "model_id": model_id,
+    "cached": True,
+    "vocab_size": int(tokenizer.vocab_size),
+    "n_layers": int(cfg.n_layer),
+    "hidden_size": int(cfg.n_embd),
+    "n_heads": int(cfg.n_head),
+    "eos_token_id": int(tokenizer.eos_token_id),
+}}
+print("LLMMAKER_GPT2=" + json.dumps(payload))
+"""
+
+
+def install_academy_gpt2(
+    python: Path,
+    *,
+    model_id: str = "openai-community/gpt2",
+    log: Logger = _print,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Download and cache pretrained GPT-2 Small (required for Academy)."""
+
+    log(f"Downloading/verifying pretrained GPT-2 Small for Academy ({model_id})...")
+    if dry_run:
+        return {"model_id": model_id, "cached": False, "dry_run": True}
+
+    run(
+        [str(python), "-c", _academy_gpt2_install_script(model_id)],
+        log=log,
+        dry_run=dry_run,
+        capture=False,
+        timeout=_PIP_TIMEOUT_SECONDS,
+    )
+    log(f"Academy GPT-2 Small cached and verified ({model_id}).")
+    return {"model_id": model_id, "cached": True}
+
+
 def write_manifest(
     path: Path,
     *,
@@ -254,6 +304,7 @@ def write_manifest(
     plan: TorchPlan,
     hardware: HardwareProfile,
     verification: dict[str, Any],
+    academy_gpt2: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "schema": 1,
@@ -264,6 +315,8 @@ def write_manifest(
         "hardware": hardware.to_dict(),
         "torch": verification,
     }
+    if academy_gpt2 is not None:
+        payload["academy_gpt2"] = academy_gpt2
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -300,23 +353,30 @@ def install_all(
     manifest: Path,
     plan: TorchPlan,
     hardware: HardwareProfile,
+    skip_gpt2: bool = False,
     log: Logger = _print,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Full first-run install: venv, torch, requirements, manifest."""
+    """Full first-run install: venv, torch, requirements, Academy GPT-2 Small, manifest."""
 
     check_disk(hardware, plan, log=log)
     python = ensure_venv(base_python, venv_dir, log=log, dry_run=dry_run)
     verification = install_torch(python, plan, log=log, dry_run=dry_run)
     install_requirements(python, requirements, log=log, dry_run=dry_run)
+    academy_gpt2 = (
+        {"model_id": "openai-community/gpt2", "cached": False, "skipped": True}
+        if skip_gpt2
+        else install_academy_gpt2(python, log=log, dry_run=dry_run)
+    )
     if dry_run:
-        return {"dry_run": True, "plan": plan.to_dict()}
+        return {"dry_run": True, "plan": plan.to_dict(), "academy_gpt2": academy_gpt2}
     payload = write_manifest(
         manifest,
         venv_dir=venv_dir,
         plan=plan,
         hardware=hardware,
         verification=verification,
+        academy_gpt2=academy_gpt2,
     )
     log(f"Runtime manifest: {manifest}")
     return payload

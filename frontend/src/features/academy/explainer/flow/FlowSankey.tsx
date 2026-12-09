@@ -22,6 +22,7 @@ export interface Ribbon {
 
 export const RIBBONS: Ribbon[] = [
   { id: "tokens-embedding", from: "tokens", to: "embedding", colorFrom: "#7dd3fc", colorTo: "#7dd3fc", share: 0.7, stages: ["tokens", "embedding"] },
+  { id: "embedding-attention-guided", from: "embedding", to: "attention", colorFrom: "#8a8a8a", colorTo: "#a78bfa", share: 0.55, stages: ["embedding", "scores", "mask", "softmax", "heads"] },
   { id: "embedding-norm", from: "embedding", to: "norm", colorFrom: "#8a8a8a", colorTo: "#4cc38a", share: 0.6, stages: ["norm"] },
   { id: "norm-qkv", from: "norm", to: "qkv", colorFrom: "#4cc38a", colorTo: "#5aa9f7", share: 0.55, stages: ["qkv"] },
   { id: "embedding-qkv", from: "embedding", to: "qkv", colorFrom: "#8a8a8a", colorTo: "#5aa9f7", share: 0.32, offset: 0.82, stages: ["qkv"] },

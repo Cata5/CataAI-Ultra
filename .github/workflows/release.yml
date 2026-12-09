@@ -144,4 +144,4 @@ jobs:
             src-tauri/target/release/bundle/nsis/latest.json
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ github.ref_name == 'desktop-v0.1.5' || contains(github.ref_name, 'experimental') }}
