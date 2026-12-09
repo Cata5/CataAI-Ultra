@@ -33,34 +33,42 @@ export function MlpColumn({ mlp, active, stagePart, highlight, onHighlight, onIn
           </div>
 
           {isGated ? (
-            <div className={styles.mlpGateRow}>
-              <div className={[styles.vectorCard, stagePart === "gate" ? styles.vectorCardFocus : ""].join(" ")}>
-                <span className={styles.vectorLabel}>
-                  Gate {mlp.activation_name ? "· " + mlp.activation_name : ""}
-                </span>
-                {mlp.gate ? <VectorCanvas grid={mlp.gate} colorKey="mlp" label="Activated gate branch" height={44} /> : null}
+            <>
+              <div className={styles.mlpGateRow}>
+                <div className={[styles.vectorCard, stagePart === "gate" ? styles.vectorCardFocus : ""].join(" ")}>
+                  <span className={styles.vectorLabel}>
+                    Gate {mlp.activation_name ? "· " + mlp.activation_name : ""}
+                  </span>
+                  {mlp.gate ? <VectorCanvas grid={mlp.gate} colorKey="mlp" label="Activated gate branch" height={44} /> : null}
+                </div>
+                <div className={[styles.vectorCard, stagePart === "up" ? styles.vectorCardFocus : ""].join(" ")}>
+                  <span className={styles.vectorLabel}>Up</span>
+                  {mlp.up ? <VectorCanvas grid={mlp.up} colorKey="mlp" label="Up branch" height={44} /> : null}
+                </div>
               </div>
-              <div className={[styles.vectorCard, stagePart === "up" ? styles.vectorCardFocus : ""].join(" ")}>
-                <span className={styles.vectorLabel}>Up</span>
-                {mlp.up ? <VectorCanvas grid={mlp.up} colorKey="mlp" label="Up branch" height={44} /> : null}
+              <div className={[styles.vectorCard, stagePart === "expanded" ? styles.vectorCardFocus : ""].join(" ")}>
+                <span className={styles.vectorLabel}>Gate × Up</span>
+                {mlp.formula ? (
+                  <em className={styles.formulaLine} title={mlp.formula}>
+                    {mlp.formula}
+                  </em>
+                ) : null}
+                {mlp.expanded ? <VectorCanvas grid={mlp.expanded} colorKey="mlp" label="Expanded hidden representation" height={44} /> : null}
               </div>
-            </div>
+            </>
           ) : (
             <div className={[styles.vectorCard, stagePart === "expanded" ? styles.vectorCardFocus : ""].join(" ")}>
-              <span className={styles.vectorLabel}>Hidden layer · {mlp.activation_name}</span>
+              <span className={styles.vectorLabel}>
+                Hidden layer {mlp.activation_name ? "· " + mlp.activation_name : ""}
+              </span>
+              {mlp.formula ? (
+                <em className={styles.formulaLine} title={mlp.formula}>
+                  {mlp.formula}
+                </em>
+              ) : null}
               {mlp.expanded ? <VectorCanvas grid={mlp.expanded} colorKey="mlp" label="Activated hidden layer" height={44} /> : null}
             </div>
           )}
-
-          <div className={[styles.vectorCard, stagePart === "expanded" ? styles.vectorCardFocus : ""].join(" ")}>
-            <span className={styles.vectorLabel}>{isGated ? "Gate × Up" : "After activation"}</span>
-            {mlp.formula ? (
-              <em className={styles.formulaLine} title={mlp.formula}>
-                {mlp.formula}
-              </em>
-            ) : null}
-            {mlp.expanded ? <VectorCanvas grid={mlp.expanded} colorKey="mlp" label="Expanded hidden representation" height={44} /> : null}
-          </div>
 
           <div className={[styles.vectorCard, stagePart === "output" ? styles.vectorCardFocus : ""].join(" ")}>
             <span className={styles.vectorLabel}>Down projection</span>

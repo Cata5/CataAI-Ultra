@@ -27,9 +27,9 @@ Design, inspect, and benchmark custom transformer and hybrid architectures on a 
 
 ---
 
-### 2. Training Controller & Dynamic WSD Engine
+### 2. Training Controller, FIFO Multi-Stage Queue & Dynamic WSD Engine
 
-Real-time loss telemetry, percentage-based Warmup-Stable-Decay scheduling curve visualization, on-the-fly learning rate steering, and zero-paging VRAM protection.
+Configure any training stage in **Training** (Pretrain, Midtrain, Instruction SFT, Persona, SimPO, DPO, ORPO, GRPO) with full optimizer, percentage-based Warmup-Stable-Decay scheduling, FP16 `GradScaler` / BF16 precision, and activation checkpointing, then click **Add to Queue** to append stages in strict **FIFO** order. Start, monitor, and stop the sequential queue directly from **Overview** with automatic checkpoint handoff between stages and zero-paging WDDM VRAM protection.
 
 ![Training Controller](screenshots/training.png)
 
@@ -56,6 +56,16 @@ Inspect, clean, and tokenize datasets into high-speed binary memmaps (`.bin` + `
 A working playbook that turns runs into reusable knowledge. `Before Training` reviews the selected dataset, network and hardware for known failure modes; `During Training` watches live telemetry; `Troubleshooting` maps symptoms to ranked causes; and `Field Notes` is a searchable lesson library that captures the real experiment behind each finding.
 
 Every completed, failed or stopped run has a **Lesson** action that snapshots its configuration, dataset metadata, metric summaries, alerts and log excerpt into a new lesson draft, leaving the auto-captured values separate from what you write. Lessons distinguish a one-off personal observation from a repeated pattern, an experimentally validated recommendation and a general best practice, so a single failed run never silently becomes a universal rule. Before/after attempt tables show exactly which variables changed and refuse to imply causality when more than one did. Bundled example lessons are marked as educational, are read-only, and are excluded from your statistics.
+
+---
+
+### 6. NeuralFoundry Academy (Interactive GPT-2 Small Explainer)
+
+An interactive, PoloClub-inspired Transformer walkthrough powered by a dedicated **GPT-2 Small (`openai-community/gpt2`, 124M)** runtime (`src/academy/gpt2/`), available in both Web Studio and the native Tauri desktop app:
+
+- **Progressive 3-Level Learning:** Switch between **Guided** (5 chapters), **Explore** (12 stages with Q/K/V, multi-head attention heatmaps, layer navigation, and sampling), and **Advanced** (tensor replay verification and raw vs. post-sampling token probability inspector).
+- **Optimized Local Inference:** Runs FP16 + PyTorch SDPA + KV-cached generation on CUDA (or FP32 on CPU), and automatically releases all Academy GPU memory whenever a NeuralFoundry training run or FIFO queue starts.
+- **Installer Bundling:** `setup.bat`, `setup.sh`, `python -m installer install`, and the Windows `setup.exe` runtime setup automatically download and verify `openai-community/gpt2` into the shared cache.
 
 ---
 
@@ -182,10 +192,9 @@ SHA-256 published next to the artifact before running it. Update packages carry 
 separate Tauri minisign signature that the app verifies before launching the
 installer.
 
-The current build is published at
-[Releases: desktop-v0.1.4](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.4)
-(`NeuralFoundry_0.1.4_x64-setup.exe`, 39,984,968 bytes, SHA-256
-`c3bae172a0d25675b7c4ce094aecd8b89929aa7081f6d1c5e03d05b8eb29424c`).
+The latest experimental desktop release is tagged at
+[Releases: desktop-v0.1.52](https://github.com/Cata5/CataAI-Ultra/releases/tag/desktop-v0.1.52)
+(`NeuralFoundry_0.1.52_x64-setup.exe`; see the release page for its published `.sha256` and updater manifest). First-run setup inside the installer also downloads and verifies `openai-community/gpt2` for NeuralFoundry Academy.
 
 ### In-app updates
 

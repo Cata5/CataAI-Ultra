@@ -1,6 +1,7 @@
 //! src-tauri/src/lib.rs
 //! NeuralFoundry Tauri 2 Application Entrypoint
 
+pub mod academy;
 pub mod commands;
 pub mod database;
 pub mod hardware;
@@ -8,6 +9,7 @@ pub mod secrets;
 pub mod sweeps;
 pub mod worker;
 
+use academy::AcademyBridge;
 use commands::*;
 use database::DatabaseManager;
 use hardware::HardwareMonitor;
@@ -258,11 +260,15 @@ pub fn run() {
         sup.clone(),
     ));
 
+    log_trace("Initializing AcademyBridge...");
+    let academy = Arc::new(AcademyBridge::new(run_data_dir.clone()));
+
     let state = AppState {
         db,
         hardware: hw,
         supervisor: sup,
         sweeps,
+        academy,
     };
 
     log_trace("Building Tauri application...");
@@ -358,13 +364,25 @@ pub fn run() {
             list_pipelines,
             get_pipeline,
             create_pipeline,
+            update_pipeline,
+            start_pipeline,
+            stop_pipeline,
+            advance_pipeline,
+            delete_pipeline,
             get_custom_modules,
             recommend_budget,
             import_foundation_model,
             export_ollama,
             test_notification,
             get_system_logs,
-            clear_system_logs
+            clear_system_logs,
+            academy_explainer_catalog,
+            academy_explainer_vocabulary,
+            academy_explainer_forward,
+            academy_explainer_architecture,
+            academy_gpt2_status,
+            academy_gpt2_load,
+            academy_gpt2_unload
         ]);
 
     log_trace("Running Tauri context...");
@@ -384,6 +402,7 @@ pub fn run() {
         ) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.supervisor.shutdown();
+                state.academy.shutdown();
             }
         }
     });

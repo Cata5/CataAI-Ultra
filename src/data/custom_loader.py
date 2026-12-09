@@ -317,28 +317,9 @@ class CustomDatasetEngine:
                 if data is not None:
                     return data["input_ids"], None
 
-        # Read text file
         if progress_callback:
             progress_callback(f"Reading {file_path.name} from disk...", 5.0)
 
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                text = f.read()
-        except UnicodeDecodeError:
-            with open(file_path, "r", encoding="latin-1") as f:
-                text = f.read()
-
-        text = normalize_training_text(text)
-
-        if max_samples and max_samples > 0:
-            text = text[: max_samples * 500]
-
-        total_chars = len(text)
-        print(f"[DatasetEngine] Tokenizing {total_chars:,} characters of text...")
-        if progress_callback:
-            progress_callback(f"Tokenizing {total_chars:,} characters of text...", 10.0)
-
-        # Break into paragraphs for batch tokenization (supports raw text, JSONL, Parquet, and Arrow)
         paragraphs = []
         suffix = file_path.suffix.lower()
 
@@ -351,6 +332,10 @@ class CustomDatasetEngine:
                 paragraphs = [str(x).strip() for x in df[col] if x and str(x).strip()]
             except Exception as pe:
                 logger.warning("Error reading Parquet: %s", pe)
+            total_chars = sum(len(p) for p in paragraphs)
+            print(f"[DatasetEngine] Tokenizing {total_chars:,} characters of Parquet text...")
+            if progress_callback:
+                progress_callback(f"Tokenizing {total_chars:,} characters of text...", 10.0)
         elif suffix == ".arrow":
             try:
                 import pyarrow as pa
@@ -365,20 +350,42 @@ class CustomDatasetEngine:
                     paragraphs = [str(x).strip() for x in df[col] if x and str(x).strip()]
             except Exception as ae:
                 logger.warning("Error reading Arrow: %s", ae)
-        elif suffix == ".jsonl":
-            for line in text.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                    if "text" in obj and obj["text"]:
-                        paragraphs.append(str(obj["text"]).strip())
-                except Exception:
-                    pass
+            total_chars = sum(len(p) for p in paragraphs)
+            print(f"[DatasetEngine] Tokenizing {total_chars:,} characters of Arrow text...")
+            if progress_callback:
+                progress_callback(f"Tokenizing {total_chars:,} characters of text...", 10.0)
+        else:
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    text = f.read()
+            except UnicodeDecodeError:
+                with open(file_path, "r", encoding="latin-1") as f:
+                    text = f.read()
 
-        if not paragraphs:
-            paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+            text = normalize_training_text(text)
+
+            if max_samples and max_samples > 0:
+                text = text[: max_samples * 500]
+
+            total_chars = len(text)
+            print(f"[DatasetEngine] Tokenizing {total_chars:,} characters of text...")
+            if progress_callback:
+                progress_callback(f"Tokenizing {total_chars:,} characters of text...", 10.0)
+
+            if suffix == ".jsonl":
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                        if "text" in obj and obj["text"]:
+                            paragraphs.append(str(obj["text"]).strip())
+                    except Exception:
+                        pass
+
+            if not paragraphs:
+                paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
         total_p = len(paragraphs)
 
         all_ids: List[int] = []

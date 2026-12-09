@@ -616,6 +616,27 @@ async def handle_get_pipeline_by_id(request: web.Request) -> web.Response:
     return web.json_response(pipe)
 
 
+async def handle_update_pipeline(request: web.Request) -> web.Response:
+    pid = request.match_info["id"]
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    phases = data.get("phases")
+    if not isinstance(phases, list):
+        return web.json_response({"error": "phases list is required"}, status=400)
+    updated = PIPELINE_MGR.update_pipeline(
+        pipeline_id=pid,
+        phases=phases,
+        name=data.get("name"),
+        status=data.get("status"),
+        current_phase_idx=data.get("current_phase_index"),
+    )
+    if not updated:
+        return web.json_response({"error": "Pipeline not found"}, status=404)
+    return web.json_response(updated)
+
+
 async def handle_start_pipeline(request: web.Request) -> web.Response:
     pid = request.match_info["id"]
     try:
@@ -638,6 +659,21 @@ async def handle_advance_pipeline(request: web.Request) -> web.Response:
     chk = data.get("checkpoint_path", "")
     res = PIPELINE_MGR.advance_phase(pipeline_id=pid, completed_step=step, checkpoint_path=chk)
     return web.json_response(res)
+
+
+async def handle_stop_pipeline(request: web.Request) -> web.Response:
+    pid = request.match_info["id"]
+    res = PIPELINE_RUNNER.stop_pipeline_execution(pid)
+    status_code = 200 if res.get("success") else 400
+    return web.json_response(res, status=status_code)
+
+
+async def handle_delete_pipeline(request: web.Request) -> web.Response:
+    pid = request.match_info["id"]
+    deleted = PIPELINE_MGR.delete_pipeline(pid)
+    if not deleted:
+        return web.json_response({"error": "Pipeline not found"}, status=404)
+    return web.json_response({"success": True, "id": pid})
 
 
 
@@ -1647,21 +1683,24 @@ async def handle_eval_generate(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "Invalid JSON"}, status=400)
 
-    prompt = data.get("prompt", "")
-    chat_mode = bool(data.get("chat_mode", False))
-    max_tokens = int(data.get("max_new_tokens", 128))
-    temp = float(data.get("temperature", 0.7))
-    top_p = float(data.get("top_p", 0.9))
-    top_k = int(data.get("top_k", 50))
-    rep_pen = float(data.get("repetition_penalty", 1.15))
-    raw_ngram = data.get("no_repeat_ngram_size")
-    no_repeat_ngram = int(raw_ngram) if raw_ngram is not None else 3
-    checkpoint_req = data.get("checkpoint") or data.get("checkpoint_path")
-    min_p = float(data.get("min_p", 0.0))
-    pres_pen = float(data.get("presence_penalty", 0.0))
-    freq_pen = float(data.get("frequency_penalty", 0.0))
-    seed = int(data.get("seed")) if data.get("seed") is not None and int(data.get("seed")) >= 0 else None
-    stop_seqs = data.get("stop_sequences")
+    try:
+        prompt = data.get("prompt", "")
+        chat_mode = bool(data.get("chat_mode", False))
+        max_tokens = int(data.get("max_new_tokens", 128))
+        temp = float(data.get("temperature", 0.7))
+        top_p = float(data.get("top_p", 0.9))
+        top_k = int(data.get("top_k", 50))
+        rep_pen = float(data.get("repetition_penalty", 1.15))
+        raw_ngram = data.get("no_repeat_ngram_size")
+        no_repeat_ngram = int(raw_ngram) if raw_ngram is not None else 3
+        checkpoint_req = data.get("checkpoint") or data.get("checkpoint_path")
+        min_p = float(data.get("min_p", 0.0))
+        pres_pen = float(data.get("presence_penalty", 0.0))
+        freq_pen = float(data.get("frequency_penalty", 0.0))
+        seed = int(data.get("seed")) if data.get("seed") is not None and int(data.get("seed")) >= 0 else None
+        stop_seqs = data.get("stop_sequences")
+    except (ValueError, TypeError) as e:
+        return web.json_response({"error": f"Invalid generation parameter: {e}"}, status=400)
 
     is_training_active = getattr(WORKER_MGR, "current_state", RunState.IDLE) in (RunState.RUNNING, RunState.STARTING)
     # GPU single-owner arbitration: if training is active on GPU, route inference to CPU
@@ -1968,7 +2007,10 @@ async def handle_delete_dataset(request: web.Request) -> web.Response:
     cache_dir = app_cache_dir().resolve()
     deleted_files = []
 
-    for p in uploads_dir.glob(f"*{dataset_id}*"):
+    import glob as _glob
+    safe_dataset_id = _glob.escape(dataset_id)
+
+    for p in uploads_dir.glob(f"*{safe_dataset_id}*"):
         try:
             if p.is_file() and p.resolve().is_relative_to(uploads_dir):
                 p.unlink(missing_ok=True)
@@ -1976,7 +2018,7 @@ async def handle_delete_dataset(request: web.Request) -> web.Response:
         except Exception as e:
             logger.warning("Could not delete uploaded file %s: %s", p, e)
 
-    for p in cache_dir.glob(f"*{dataset_id}*"):
+    for p in cache_dir.glob(f"*{safe_dataset_id}*"):
         try:
             if p.is_file() and p.resolve().is_relative_to(cache_dir):
                 p.unlink(missing_ok=True)
@@ -2854,7 +2896,10 @@ async def handle_websocket(request: web.Request) -> web.WebSocketResponse:
 
 
 async def handle_get_logs(request: web.Request) -> web.Response:
-    limit = int(request.query.get("limit", 2000))
+    try:
+        limit = max(1, min(20000, int(request.query.get("limit", 2000))))
+    except (ValueError, TypeError):
+        return web.json_response({"error": "Invalid limit parameter"}, status=400)
     raw_lines = []
     for log_path in ["tauri_debug.prev.log", "tauri_debug.log"]:
         if os.path.exists(log_path):
@@ -3093,8 +3138,11 @@ def create_app() -> web.Application:
     app.router.add_get("/api/pipelines", handle_get_pipelines)
     app.router.add_post("/api/pipelines", handle_create_pipeline)
     app.router.add_get("/api/pipelines/{id}", handle_get_pipeline_by_id)
+    app.router.add_put("/api/pipelines/{id}", handle_update_pipeline)
     app.router.add_post("/api/pipelines/{id}/start", handle_start_pipeline)
+    app.router.add_post("/api/pipelines/{id}/stop", handle_stop_pipeline)
     app.router.add_post("/api/pipelines/{id}/advance", handle_advance_pipeline)
+    app.router.add_delete("/api/pipelines/{id}", handle_delete_pipeline)
     app.router.add_get("/api/settings", handle_get_settings)
     app.router.add_post("/api/settings", handle_save_settings)
     app.router.add_post("/api/scheduler/curve", handle_scheduler_curve)

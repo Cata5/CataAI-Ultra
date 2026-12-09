@@ -1,6 +1,7 @@
 //! src-tauri/src/commands.rs
 //! Tauri IPC Commands for NeuralFoundry desktop application.
 
+use crate::academy::AcademyBridge;
 use crate::database::{DatabaseManager, RunSummary, WorkspaceItem};
 use crate::hardware::{HardwareMonitor, HardwareTelemetry};
 use crate::sweeps::SweepManager;
@@ -25,6 +26,7 @@ pub struct AppState {
     pub hardware: Mutex<HardwareMonitor>,
     pub supervisor: Arc<WorkerSupervisor>,
     pub sweeps: Arc<SweepManager>,
+    pub academy: Arc<AcademyBridge>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -204,6 +206,8 @@ pub fn start_training(
         .unwrap_or_else(crate::checkpoints_dir);
     let _ = fs::create_dir_all(&checkpoint_dir);
     state.supervisor.set_checkpoints_dir(checkpoint_dir);
+    // Training always has priority over Academy GPU memory.
+    state.academy.suspend_for_training();
 
     state.supervisor.start_training(app, payload.to_string())
 }
@@ -2373,6 +2377,317 @@ pub fn create_pipeline(
 }
 
 #[tauri::command]
+pub fn update_pipeline(
+    state: State<AppState>,
+    id: String,
+    phases: serde_json::Value,
+    name: Option<String>,
+    status: Option<String>,
+    current_phase_index: Option<i64>,
+) -> Result<serde_json::Value, String> {
+    state
+        .db
+        .update_pipeline(
+            &id,
+            &phases,
+            name.as_deref(),
+            status.as_deref(),
+            current_phase_index,
+        )
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Pipeline '{}' not found", id))
+}
+
+fn build_phase_run_payload(
+    pipe: &serde_json::Value,
+    phase: &serde_json::Value,
+    workspace_id: &str,
+) -> serde_json::Value {
+    let pipe_name = pipe["name"].as_str().unwrap_or("Pipeline");
+    let phase_name = phase["name"].as_str().unwrap_or("Phase");
+    let last_chk = pipe["state"]["last_checkpoint"].as_str().map(|s| s.to_string());
+
+    if let Some(raw_payload) = phase.get("run_payload").and_then(|v| v.as_object()) {
+        let mut payload_obj = raw_payload.clone();
+        payload_obj.insert(
+            "name".to_string(),
+            serde_json::json!(format!("{} - {}", pipe_name, phase_name)),
+        );
+        if payload_obj.get("workspace_id").is_none() {
+            payload_obj.insert("workspace_id".to_string(), serde_json::json!(workspace_id));
+        }
+        if let Some(chk) = last_chk.filter(|s| !s.trim().is_empty()) {
+            payload_obj.insert("checkpoint_path".to_string(), serde_json::json!(chk));
+            payload_obj.insert("resume_checkpoint".to_string(), serde_json::json!(chk));
+            payload_obj.insert("start_fresh".to_string(), serde_json::json!(false));
+        }
+        return serde_json::Value::Object(payload_obj);
+    }
+
+    let phase_type = phase["phase_type"].as_str().unwrap_or("pretrain");
+    let task_family = phase["task_family"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(match phase_type {
+            "chat_sft" | "persona" => "instruction_sft",
+            "simpo" => "simpo",
+            "dpo" => "dpo",
+            "orpo" => "orpo",
+            "grpo" => "grpo",
+            _ => "causal_lm",
+        });
+    let lr = phase["learning_rate"].as_f64().unwrap_or(3e-3);
+
+    let mut payload = serde_json::json!({
+        "name": format!("{} - {}", pipe_name, phase_name),
+        "phase": phase_type,
+        "task_family": task_family,
+        "dataset_source": phase["dataset_source"].as_str().unwrap_or("tech_wiki_ro"),
+        "target_steps": phase["target_steps"].as_i64().unwrap_or(1000),
+        "target_tokens": phase["target_tokens"].as_i64().unwrap_or(100_000_000),
+        "workspace_id": workspace_id,
+        "training": {
+            "micro_batch_size": phase["micro_batch_size"].as_i64().unwrap_or(4),
+            "grad_accum_steps": phase["grad_accum_steps"].as_i64().unwrap_or(2),
+            "seq_len": phase["seq_len"].as_i64().unwrap_or(256),
+        },
+        "optimizer": {
+            "muon_lr": lr,
+            "adamw_lr": lr * 0.2,
+            "warmup_steps": phase["warmup_steps"].as_i64().unwrap_or(100),
+        },
+        "eval_frequency": phase["eval_frequency"].as_i64().unwrap_or(10),
+        "save_frequency": phase["checkpoint_frequency"].as_i64().unwrap_or(250),
+    });
+    if let Some(chk) = last_chk.filter(|s| !s.trim().is_empty()) {
+        payload["checkpoint_path"] = serde_json::json!(chk);
+    }
+    if let Some(net_id) = phase["network_id"].as_str().filter(|s| !s.trim().is_empty()) {
+        payload["network_id"] = serde_json::json!(net_id);
+    }
+    payload
+}
+
+#[tauri::command]
+pub fn start_pipeline(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    phase_index: Option<i64>,
+) -> Result<serde_json::Value, String> {
+    if state.supervisor.is_running() {
+        return Err("Cannot start pipeline while another training run is active.".to_string());
+    }
+    let pipe = state
+        .db
+        .get_pipeline(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Pipeline '{}' not found", id))?;
+
+    let phases = pipe["phases"].as_array().cloned().unwrap_or_default();
+    let mut idx = phase_index
+        .unwrap_or_else(|| pipe["current_phase_index"].as_i64().unwrap_or(0))
+        .max(0) as usize;
+    while idx < phases.len() && !phases[idx]["enabled"].as_bool().unwrap_or(true) {
+        idx += 1;
+    }
+    if idx >= phases.len() {
+        return Err(format!("Pipeline already completed all {} phases.", phases.len()));
+    }
+
+    let workspace_id = state
+        .db
+        .get_active_workspace()
+        .map(|w| w.id)
+        .unwrap_or_else(|_| "default".to_string());
+    let phase = &phases[idx];
+    let run_payload = build_phase_run_payload(&pipe, phase, &workspace_id);
+
+    let mut pipe_state = pipe["state"].clone();
+    if !pipe_state.is_object() {
+        pipe_state = serde_json::json!({});
+    }
+    state
+        .db
+        .update_pipeline_state(&id, "RUNNING", idx as i64, &pipe_state)
+        .map_err(|e| e.to_string())?;
+
+    state.academy.suspend_for_training();
+    let run_id = state.supervisor.start_training(app.clone(), run_payload.to_string())?;
+
+    let db = state.db.clone();
+    let supervisor = state.supervisor.clone();
+    let academy = state.academy.clone();
+    let pipe_id = id.clone();
+    std::thread::spawn(move || {
+        let mut active_run_id = run_id;
+        let mut current_idx = idx;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if supervisor.is_running() {
+                continue;
+            }
+            let Ok(Some((run_status, last_step))) = db.get_run_status_and_step(&active_run_id) else {
+                break;
+            };
+            let Ok(Some(cur_pipe)) = db.get_pipeline(&pipe_id) else {
+                break;
+            };
+            if cur_pipe["status"].as_str() != Some("RUNNING") {
+                break;
+            }
+            let cur_phases = cur_pipe["phases"].as_array().cloned().unwrap_or_default();
+            let mut next_state = cur_pipe["state"].clone();
+            if !next_state.is_object() {
+                next_state = serde_json::json!({});
+            }
+            if run_status == "COMPLETED" {
+                let latest_chk = db
+                    .latest_checkpoint_for_run(&active_run_id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let mut history = next_state["history"].as_array().cloned().unwrap_or_default();
+                history.push(serde_json::json!({
+                    "phase_index": current_idx,
+                    "phase_name": cur_phases.get(current_idx).and_then(|p| p["name"].as_str()).unwrap_or("Phase"),
+                    "completed_step": last_step,
+                    "checkpoint": latest_chk,
+                }));
+                next_state["history"] = serde_json::json!(history);
+                if !latest_chk.is_empty() {
+                    next_state["last_checkpoint"] = serde_json::json!(latest_chk);
+                }
+                let pause_after = cur_phases
+                    .get(current_idx)
+                    .and_then(|p| p["pause_after_completion"].as_bool())
+                    .unwrap_or(false);
+                let mut next_idx = current_idx + 1;
+                while next_idx < cur_phases.len()
+                    && !cur_phases[next_idx]["enabled"].as_bool().unwrap_or(true)
+                {
+                    next_idx += 1;
+                }
+                if next_idx >= cur_phases.len() {
+                    let _ = db.update_pipeline_state(&pipe_id, "COMPLETED", current_idx as i64, &next_state);
+                    break;
+                }
+                if pause_after {
+                    let _ = db.update_pipeline_state(&pipe_id, "PAUSED", next_idx as i64, &next_state);
+                    break;
+                }
+                let _ = db.update_pipeline_state(&pipe_id, "RUNNING", next_idx as i64, &next_state);
+                let refreshed = db.get_pipeline(&pipe_id).ok().flatten().unwrap_or(cur_pipe);
+                let next_payload = build_phase_run_payload(&refreshed, &cur_phases[next_idx], &workspace_id);
+                academy.suspend_for_training();
+                match supervisor.start_training(app.clone(), next_payload.to_string()) {
+                    Ok(next_run_id) => {
+                        active_run_id = next_run_id;
+                        current_idx = next_idx;
+                        continue;
+                    }
+                    Err(_) => {
+                        let _ = db.update_pipeline_state(&pipe_id, "FAILED", next_idx as i64, &next_state);
+                        break;
+                    }
+                }
+            } else if run_status == "STOPPED" {
+                let _ = db.update_pipeline_state(&pipe_id, "PAUSED", current_idx as i64, &next_state);
+                break;
+            } else {
+                let _ = db.update_pipeline_state(&pipe_id, "FAILED", current_idx as i64, &next_state);
+                break;
+            }
+        }
+    });
+
+    Ok(serde_json::json!({
+        "success": true,
+        "pipeline_id": id,
+        "phase_index": idx,
+        "phase_name": phase["name"],
+    }))
+}
+
+#[tauri::command]
+pub fn stop_pipeline(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
+    if state.supervisor.is_running() {
+        let _ = state.supervisor.stop_training();
+    }
+    let pipe = state
+        .db
+        .get_pipeline(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Pipeline '{}' not found", id))?;
+    let idx = pipe["current_phase_index"].as_i64().unwrap_or(0);
+    state
+        .db
+        .update_pipeline_state(&id, "PAUSED", idx, &pipe["state"])
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "success": true, "pipeline_id": id, "status": "PAUSED" }))
+}
+
+#[tauri::command]
+pub fn advance_pipeline(
+    state: State<AppState>,
+    id: String,
+    completed_step: i64,
+    checkpoint_path: String,
+) -> Result<serde_json::Value, String> {
+    let pipe = state
+        .db
+        .get_pipeline(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Pipeline '{}' not found", id))?;
+    let cur_idx = pipe["current_phase_index"].as_i64().unwrap_or(0) as usize;
+    let phases = pipe["phases"].as_array().cloned().unwrap_or_default();
+    let mut next_state = pipe["state"].clone();
+    if !next_state.is_object() {
+        next_state = serde_json::json!({});
+    }
+    let mut history = next_state["history"].as_array().cloned().unwrap_or_default();
+    history.push(serde_json::json!({
+        "phase_index": cur_idx,
+        "phase_name": phases.get(cur_idx).and_then(|p| p["name"].as_str()).unwrap_or("Phase"),
+        "completed_step": completed_step,
+        "checkpoint": checkpoint_path,
+    }));
+    next_state["history"] = serde_json::json!(history);
+    if !checkpoint_path.trim().is_empty() {
+        next_state["last_checkpoint"] = serde_json::json!(checkpoint_path);
+    }
+    let mut next_idx = cur_idx + 1;
+    while next_idx < phases.len() && !phases[next_idx]["enabled"].as_bool().unwrap_or(true) {
+        next_idx += 1;
+    }
+    let is_complete = next_idx >= phases.len();
+    let status = if is_complete { "COMPLETED" } else { "IDLE" };
+    state
+        .db
+        .update_pipeline_state(
+            &id,
+            status,
+            if is_complete { cur_idx as i64 } else { next_idx as i64 },
+            &next_state,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "success": true,
+        "is_complete": is_complete,
+        "next_phase_idx": if is_complete { serde_json::Value::Null } else { serde_json::json!(next_idx) },
+    }))
+}
+
+#[tauri::command]
+pub fn delete_pipeline(state: State<AppState>, id: String) -> Result<serde_json::Value, String> {
+    let deleted = state.db.delete_pipeline(&id).map_err(|e| e.to_string())?;
+    if !deleted {
+        return Err(format!("Pipeline '{}' not found", id));
+    }
+    Ok(serde_json::json!({ "success": true, "id": id }))
+}
+
+#[tauri::command]
 pub fn get_custom_modules() -> serde_json::Value {
     let mut modules = Vec::new();
     let custom_dir = Path::new("networks/custom");
@@ -3079,6 +3394,7 @@ pub fn run_setup(app: AppHandle, cpu_only: bool, cuda: Option<String>) -> Result
     }
 
     let mut command = crate::new_command(&base_python);
+    crate::worker::apply_ml_cache_env(&mut command, &crate::data_dir());
     command
         .current_dir(&root)
         .arg("-m")
@@ -3172,8 +3488,8 @@ pub fn run_setup(app: AppHandle, cpu_only: bool, cuda: Option<String>) -> Result
 
 #[tauri::command]
 pub fn cancel_setup() -> Result<(), String> {
-    if let Some(child) = setup_slot().lock().unwrap().as_mut() {
-        child.kill().map_err(|err| err.to_string())?;
+    if let Some(mut child) = setup_slot().lock().unwrap().take() {
+        crate::worker::kill_process_tree(&mut child);
     }
     Ok(())
 }
@@ -3519,6 +3835,66 @@ pub async fn analyze_playbook(
     })
     .await
     .map_err(|err| format!("Playbook analysis task failed: {err}"))?
+}
+
+fn academy_training_active(state: &AppState) -> bool {
+    state.supervisor.is_running()
+}
+
+#[tauri::command]
+pub fn academy_explainer_catalog(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state
+        .academy
+        .request("catalog", serde_json::json!({}), academy_training_active(&state))
+}
+
+#[tauri::command]
+pub fn academy_explainer_vocabulary(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state.academy.request(
+        "vocabulary",
+        serde_json::json!({}),
+        academy_training_active(&state),
+    )
+}
+
+#[tauri::command]
+pub fn academy_explainer_forward(
+    state: State<AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state
+        .academy
+        .request("forward", payload, academy_training_active(&state))
+}
+
+#[tauri::command]
+pub fn academy_explainer_architecture(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state.academy.request(
+        "architecture",
+        serde_json::json!({}),
+        academy_training_active(&state),
+    )
+}
+
+#[tauri::command]
+pub fn academy_gpt2_status(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state
+        .academy
+        .request("status", serde_json::json!({}), academy_training_active(&state))
+}
+
+#[tauri::command]
+pub fn academy_gpt2_load(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state
+        .academy
+        .request("load", serde_json::json!({}), academy_training_active(&state))
+}
+
+#[tauri::command]
+pub fn academy_gpt2_unload(state: State<AppState>) -> Result<serde_json::Value, String> {
+    state
+        .academy
+        .request("unload", serde_json::json!({}), academy_training_active(&state))
 }
 
 #[cfg(test)]

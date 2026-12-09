@@ -387,17 +387,25 @@ impl DatabaseManager {
     ///
     /// Without this, a killed desktop session leaves runs permanently displayed as
     /// RUNNING/STOPPING, which also makes the UI believe a worker is active.
-    pub fn mark_run_stopped(&self, run_id: &str, reason: &str) -> Result<usize> {
+    fn mark_run_terminal(&self, run_id: &str, status: &str, reason: &str) -> Result<usize> {
         let conn = self.open()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
         let changed = conn.execute(
-            "UPDATE runs SET status = 'STOPPED', error_message = COALESCE(NULLIF(error_message, ''), ?2), updated_at = ?3 WHERE id = ?1 AND status IN ('STARTING','RUNNING','PAUSING','PAUSED','STOPPING')",
-            params![run_id, reason, now],
+            "UPDATE runs SET status = ?2, error_message = COALESCE(NULLIF(error_message, ''), ?3), updated_at = ?4 WHERE id = ?1 AND status IN ('STARTING','RUNNING','PAUSING','PAUSED','STOPPING')",
+            params![run_id, status, reason, now],
         )?;
         Ok(changed)
+    }
+
+    pub fn mark_run_stopped(&self, run_id: &str, reason: &str) -> Result<usize> {
+        self.mark_run_terminal(run_id, "STOPPED", reason)
+    }
+
+    pub fn mark_run_failed_if_active(&self, run_id: &str, reason: &str) -> Result<usize> {
+        self.mark_run_terminal(run_id, "FAILED", reason)
     }
 
     pub fn recover_stale_runs(&self) -> Result<usize> {
@@ -1291,7 +1299,99 @@ impl DatabaseManager {
             "status": "IDLE",
             "current_phase_index": 0,
             "phases": phases,
+            "state": {},
         }))
+    }
+
+    pub fn update_pipeline(
+        &self,
+        id: &str,
+        phases: &serde_json::Value,
+        name: Option<&str>,
+        status: Option<&str>,
+        current_phase_idx: Option<i64>,
+    ) -> Result<Option<serde_json::Value>> {
+        let Some(existing) = self.get_pipeline(id)? else {
+            return Ok(None);
+        };
+        let conn = self.open()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let next_name = name.unwrap_or_else(|| existing["name"].as_str().unwrap_or("Training Queue"));
+        let next_status = status.unwrap_or_else(|| existing["status"].as_str().unwrap_or("IDLE"));
+        let phase_len = phases.as_array().map(|a| a.len() as i64).unwrap_or(0);
+        let mut next_idx = current_phase_idx
+            .unwrap_or_else(|| existing["current_phase_index"].as_i64().unwrap_or(0));
+        if phase_len > 0 {
+            next_idx = next_idx.clamp(0, phase_len - 1);
+        } else {
+            next_idx = 0;
+        }
+        let phases_str = serde_json::to_string(phases).unwrap_or_else(|_| "[]".to_string());
+        conn.execute(
+            "UPDATE pipelines SET name = ?2, status = ?3, current_phase_idx = ?4, phases_json = ?5, updated_at = ?6 WHERE id = ?1",
+            params![id, next_name, next_status, next_idx, phases_str, now],
+        )?;
+        drop(conn);
+        self.get_pipeline(id)
+    }
+
+    pub fn update_pipeline_state(
+        &self,
+        id: &str,
+        status: &str,
+        current_phase_idx: i64,
+        state: &serde_json::Value,
+    ) -> Result<()> {
+        let conn = self.open()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let state_str = serde_json::to_string(state).unwrap_or_else(|_| "{}".to_string());
+        conn.execute(
+            "UPDATE pipelines SET status = ?2, current_phase_idx = ?3, state_json = ?4, updated_at = ?5 WHERE id = ?1",
+            params![id, status, current_phase_idx, state_str, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_pipeline(&self, id: &str) -> Result<bool> {
+        let conn = self.open()?;
+        let changed = conn.execute("DELETE FROM pipelines WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn get_run_status_and_step(&self, run_id: &str) -> Result<Option<(String, i64)>> {
+        let conn = self.open()?;
+        let mut stmt = conn.prepare(
+            "SELECT r.status, COALESCE((SELECT MAX(m.step) FROM metrics m WHERE m.run_id = r.id), 0) FROM runs r WHERE r.id = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![run_id], |row| {
+            let status: String = row.get(0)?;
+            let step: i64 = row.get(1)?;
+            Ok((status, step))
+        })?;
+        if let Some(res) = rows.next() {
+            Ok(Some(res?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn latest_checkpoint_for_run(&self, run_id: &str) -> Result<Option<String>> {
+        let conn = self.open()?;
+        let mut stmt = conn.prepare(
+            "SELECT file_path FROM checkpoints WHERE run_id = ?1 ORDER BY step DESC, created_at DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(params![run_id], |row| row.get::<_, String>(0))?;
+        if let Some(res) = rows.next() {
+            Ok(Some(res?))
+        } else {
+            Ok(None)
+        }
     }
 }
 

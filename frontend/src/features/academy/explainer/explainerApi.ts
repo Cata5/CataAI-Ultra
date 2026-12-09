@@ -12,18 +12,15 @@ function isTauriEnv(): boolean {
   return typeof window !== "undefined" && Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__);
 }
 
+async function invokeTauri<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = { "Content-Type": "application/json", ...(init?.headers || {}) };
-  const targetUrl = BASE_URL ? BASE_URL + path : isTauriEnv() ? "http://127.0.0.1:8000" + path : path;
-  let response: Response;
-  try {
-    response = await fetch(targetUrl, { ...init, headers });
-  } catch (err) {
-    if (isTauriEnv()) {
-      throw new Error("Live forward passes require the NeuralFoundry Python backend (start with run_studio.bat, or switch to Architecture mode).");
-    }
-    throw err;
-  }
+  const targetUrl = BASE_URL ? BASE_URL + path : path;
+  const response = await fetch(targetUrl, { ...init, headers });
   const text = await response.text();
   let body: unknown = null;
   try {
@@ -41,13 +38,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const explainerApi = {
-  catalog: () => request<ExplainerCatalog>("/api/explainer/catalog"),
-  vocabulary: () => request<{ tokens: string[]; totals: number }>("/api/explainer/vocabulary"),
+  catalog: () =>
+    isTauriEnv()
+      ? invokeTauri<ExplainerCatalog>("academy_explainer_catalog")
+      : request<ExplainerCatalog>("/api/explainer/catalog"),
+  vocabulary: () =>
+    isTauriEnv()
+      ? invokeTauri<{ tokens: string[]; totals: number }>("academy_explainer_vocabulary")
+      : request<{ tokens: string[]; totals: number }>("/api/explainer/vocabulary"),
   forward: (body: ForwardRequest) =>
-    request<ExplainerPayload>("/api/explainer/forward", { method: "POST", body: JSON.stringify(body) }),
+    isTauriEnv()
+      ? invokeTauri<ExplainerPayload>("academy_explainer_forward", { payload: body })
+      : request<ExplainerPayload>("/api/explainer/forward", { method: "POST", body: JSON.stringify(body) }),
   architecture: (body: { network_id?: string | null; checkpoint?: string | null }) =>
-    request<ExplainerArchitecture>("/api/explainer/architecture", { method: "POST", body: JSON.stringify(body) }),
-  runtimeStatus: () => request<Gpt2RuntimeStatus>("/api/academy/gpt2/status"),
-  loadModel: () => request<Gpt2RuntimeStatus>("/api/academy/gpt2/load", { method: "POST", body: "{}" }),
-  unloadModel: () => request<{ status: Gpt2RuntimeStatus }>("/api/academy/gpt2/unload", { method: "POST", body: "{}" }),
+    isTauriEnv()
+      ? invokeTauri<ExplainerArchitecture>("academy_explainer_architecture")
+      : request<ExplainerArchitecture>("/api/explainer/architecture", { method: "POST", body: JSON.stringify(body) }),
+  runtimeStatus: () =>
+    isTauriEnv()
+      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_status")
+      : request<Gpt2RuntimeStatus>("/api/academy/gpt2/status"),
+  loadModel: () =>
+    isTauriEnv()
+      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_load")
+      : request<Gpt2RuntimeStatus>("/api/academy/gpt2/load", { method: "POST", body: "{}" }),
+  unloadModel: () =>
+    isTauriEnv()
+      ? invokeTauri<{ status: Gpt2RuntimeStatus }>("academy_gpt2_unload")
+      : request<{ status: Gpt2RuntimeStatus }>("/api/academy/gpt2/unload", { method: "POST", body: "{}" }),
 };

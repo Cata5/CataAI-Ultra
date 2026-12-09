@@ -11,11 +11,12 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from ..worker.worker_manager import WorkerManager
-from ..worker.state_machine import RunState
 from .manager import PipelineManager
+
+if TYPE_CHECKING:
+    from ..worker.worker_manager import WorkerManager
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ class PipelineRunner:
         start_from_phase: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Initiates execution of the specified pipeline starting from the current or selected phase."""
+        from ..worker.state_machine import RunState
+
         with self._lock:
             pipe = self.pipeline_mgr.get_pipeline(pipeline_id)
             if not pipe:
@@ -49,6 +52,8 @@ class PipelineRunner:
             if self.worker_mgr is None:
                 from ..dashboard.server import WORKER_MGR
                 self.worker_mgr = WORKER_MGR
+
+            from ..worker.state_machine import RunState
 
             current_worker_state = self.worker_mgr.state_machine.current_state
             if current_worker_state in (RunState.RUNNING, RunState.STARTING):
@@ -59,6 +64,8 @@ class PipelineRunner:
 
             phase_idx = start_from_phase if start_from_phase is not None else pipe.get("current_phase_idx", 0)
             phases = pipe.get("phases", [])
+            while phase_idx < len(phases) and not phases[phase_idx].get("enabled", True):
+                phase_idx += 1
             if phase_idx >= len(phases):
                 return {"success": False, "error": f"Pipeline already completed all {len(phases)} phases."}
 
@@ -69,7 +76,12 @@ class PipelineRunner:
 
             # Prepare training configuration from phase config
             phase_spec = phases[phase_idx]
-            run_config = self._build_run_config_for_phase(pipe, phase_spec, readiness.get("checkpoint_to_resume"))
+            run_config = self._build_run_config_for_phase(
+                pipe,
+                phase_spec,
+                readiness.get("checkpoint_to_resume"),
+                resolved_dataset=readiness.get("dataset_source"),
+            )
 
             # Update pipeline status to RUNNING
             self.pipeline_mgr.db.save_pipeline(
@@ -109,13 +121,37 @@ class PipelineRunner:
         pipe: Dict[str, Any],
         phase_spec: Dict[str, Any],
         checkpoint_path: Optional[str] = None,
+        resolved_dataset: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Constructs a training configuration dictionary tailored for this phase."""
         chk = checkpoint_path or pipe.get("state", {}).get("last_checkpoint")
-        return {
+        raw_payload = phase_spec.get("run_payload")
+        if isinstance(raw_payload, dict) and raw_payload:
+            cfg: Dict[str, Any] = dict(raw_payload)
+            cfg["name"] = f"{pipe.get('name', 'Queue')} - {phase_spec.get('name', 'Stage')}"
+            if resolved_dataset:
+                cfg["dataset_source"] = resolved_dataset
+            if chk:
+                cfg["checkpoint_path"] = chk
+                cfg["resume_checkpoint"] = chk
+                cfg["start_fresh"] = False
+            return cfg
+
+        phase_type = str(phase_spec.get("phase_type", "pretrain")).lower()
+        task_map = {
+            "chat_sft": "instruction_sft",
+            "persona": "instruction_sft",
+            "simpo": "simpo",
+            "dpo": "dpo",
+            "orpo": "orpo",
+            "grpo": "grpo",
+        }
+        task_family = str(phase_spec.get("task_family") or task_map.get(phase_type, "causal_lm"))
+        cfg: Dict[str, Any] = {
             "name": f"{pipe.get('name', 'Pipeline')} - {phase_spec.get('name')}",
-            "phase": phase_spec.get("phase_type", "pretrain"),
-            "dataset_source": phase_spec.get("dataset_source", "tech_wiki_ro"),
+            "phase": phase_type,
+            "task_family": task_family,
+            "dataset_source": resolved_dataset or phase_spec.get("dataset_source", "tech_wiki_ro"),
             "target_steps": int(phase_spec.get("target_steps", 1000)),
             "target_tokens": int(phase_spec.get("target_tokens", 100_000_000)),
             "checkpoint_path": chk,
@@ -132,9 +168,16 @@ class PipelineRunner:
             "eval_frequency": int(phase_spec.get("eval_frequency", 10)),
             "save_frequency": int(phase_spec.get("checkpoint_frequency", 250)),
         }
+        if phase_spec.get("network_id"):
+            cfg["network_id"] = phase_spec["network_id"]
+        if phase_spec.get("workspace_id"):
+            cfg["workspace_id"] = phase_spec["workspace_id"]
+        return cfg
 
     def _monitor_loop(self) -> None:
         """Polls active worker and advances pipeline phases upon run completion."""
+        from ..worker.state_machine import RunState
+
         logger.info("Pipeline monitor loop started.")
         while not self._stop_requested:
             time.sleep(2.0)
@@ -196,6 +239,34 @@ class PipelineRunner:
                             )
                         self._active_pipeline_id = None
                         break
+
+    def stop_pipeline_execution(self, pipeline_id: str) -> Dict[str, Any]:
+        """Stops monitoring and pauses the active pipeline run if executing."""
+        from ..worker.state_machine import RunState
+
+        with self._lock:
+            self._stop_requested = True
+            if self._active_pipeline_id == pipeline_id:
+                self._active_pipeline_id = None
+            if self.worker_mgr is not None and self.worker_mgr.state_machine.current_state in (
+                RunState.RUNNING,
+                RunState.STARTING,
+                RunState.PAUSING,
+                RunState.PAUSED,
+            ):
+                self.worker_mgr.stop_run()
+            pipe = self.pipeline_mgr.get_pipeline(pipeline_id)
+            if not pipe:
+                return {"success": False, "error": f"Pipeline {pipeline_id} not found."}
+            self.pipeline_mgr.db.save_pipeline(
+                pipeline_id=pipeline_id,
+                name=pipe["name"],
+                status="PAUSED",
+                phases=pipe.get("phases", []),
+                current_phase_idx=pipe.get("current_phase_idx", 0),
+                state=pipe.get("state", {}),
+            )
+            return {"success": True, "pipeline_id": pipeline_id, "status": "PAUSED"}
 
     def stop_monitoring(self) -> None:
         self._stop_requested = True

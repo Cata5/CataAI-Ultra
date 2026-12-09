@@ -133,8 +133,32 @@ print("LLMMAKER_PREFLIGHT=" + json.dumps(result))
 "#
 }
 
+/// Directs Python/ML caches under `data_dir/cache` so setup and runtime share one cache location.
+pub(crate) fn apply_ml_cache_env(cmd: &mut std::process::Command, data_dir: &Path) {
+    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.env("PYTHONNOUSERSITE", "1");
+    let cache_root = data_dir.join("cache");
+    let tmp_root = cache_root.join("tmp");
+    let _ = std::fs::create_dir_all(&tmp_root);
+    for (key, value) in [
+        ("TMP", tmp_root.clone()),
+        ("TEMP", tmp_root.clone()),
+        ("TMPDIR", tmp_root),
+        ("HF_HOME", cache_root.join("huggingface")),
+        ("TORCH_HOME", cache_root.join("torch")),
+        ("PIP_CACHE_DIR", cache_root.join("pip")),
+        ("TORCHINDUCTOR_CACHE_DIR", cache_root.join("torchinductor")),
+        ("TRITON_CACHE_DIR", cache_root.join("triton")),
+        ("XDG_CACHE_HOME", cache_root),
+        ("MPLCONFIGDIR", data_dir.join("cache").join("matplotlib")),
+    ] {
+        let _ = std::fs::create_dir_all(&value);
+        cmd.env(key, value);
+    }
+}
+
 /// Kills a worker and any grandchildren it may have spawned.
-fn kill_process_tree(child: &mut Child) {
+pub(crate) fn kill_process_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(target_os = "windows")]
     {
@@ -531,31 +555,12 @@ impl WorkerSupervisor {
         ]);
         // Keep the worker importable from the resolved project root regardless of CWD.
         cmd.env("PYTHONPATH", &project_dir);
-        cmd.env("PYTHONUNBUFFERED", "1");
-        cmd.env("PYTHONNOUSERSITE", "1");
         cmd.env("LLMMAKER_DATA_DIR", &self.data_dir);
         cmd.env("LLMMAKER_DB_PATH", &self.db_path);
         cmd.env("LLMMAKER_INSTALL_DIR", crate::install_root());
         cmd.env("LLMMAKER_CHECKPOINTS_DIR", self.checkpoints_dir());
         // Keep every Python/ML cache off the system drive and beside the app.
-        let cache_root = self.data_dir.join("cache");
-        let tmp_root = cache_root.join("tmp");
-        let _ = std::fs::create_dir_all(&tmp_root);
-        for (key, value) in [
-            ("TMP", tmp_root.clone()),
-            ("TEMP", tmp_root.clone()),
-            ("TMPDIR", tmp_root.clone()),
-            ("HF_HOME", cache_root.join("huggingface")),
-            ("TORCH_HOME", cache_root.join("torch")),
-            ("PIP_CACHE_DIR", cache_root.join("pip")),
-            ("TORCHINDUCTOR_CACHE_DIR", cache_root.join("torchinductor")),
-            ("TRITON_CACHE_DIR", cache_root.join("triton")),
-            ("XDG_CACHE_HOME", cache_root.clone()),
-            ("MPLCONFIGDIR", cache_root.join("matplotlib")),
-        ] {
-            let _ = std::fs::create_dir_all(&value);
-            cmd.env(key, value);
-        }
+        apply_ml_cache_env(&mut cmd, &self.data_dir);
         if let Some(ref manifest) = self.runtime_manifest {
             cmd.env("LLMMAKER_RUNTIME_MANIFEST", manifest);
         }
@@ -649,6 +654,7 @@ impl WorkerSupervisor {
         let child_arc = Arc::clone(&self.child);
         let stdin_arc = Arc::clone(&self.stdin);
         let payload_file_cleanup = payload_file.clone();
+        let db_path_cleanup = self.db_path.clone();
         let reader_run_id = run_id.clone();
 
         thread::spawn(move || {
@@ -737,9 +743,10 @@ impl WorkerSupervisor {
 
             // When stdout closes, worker has exited. Lock order (child, then stdin) must
             // match every other site to avoid deadlocking with start/stop commands.
+            let mut exit_status: Option<std::process::ExitStatus> = None;
             if let Ok(mut guard) = child_arc.lock() {
                 if let Some(mut c) = guard.take() {
-                    let _ = c.wait();
+                    exit_status = c.wait().ok();
                 }
                 // Hold the child lock while clearing stdin (child -> stdin order):
                 // otherwise a start_training that wins the child lock in between
@@ -748,11 +755,29 @@ impl WorkerSupervisor {
                     *sg = None;
                 }
             }
-            if let Ok(mut st) = status_arc.lock() {
+            let was_current_active = if let Ok(mut st) = status_arc.lock() {
                 if is_current(&st) {
+                    let active = st.is_running;
                     st.state = "IDLE".to_string();
                     st.is_running = false;
                     st.run_id = None;
+                    active
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if was_current_active {
+                let reason = match exit_status {
+                    Some(s) if !s.success() => format!(
+                        "Training worker exited unexpectedly (exit code {}).",
+                        s.code().map(|c| c.to_string()).unwrap_or_else(|| "unknown".to_string())
+                    ),
+                    _ => "Training worker exited before flushing a terminal run status.".to_string(),
+                };
+                if let Ok(db) = crate::database::DatabaseManager::new(&db_path_cleanup.to_string_lossy()) {
+                    let _ = db.mark_run_failed_if_active(&reader_run_id, &reason);
                 }
             }
             let _ = app.emit("tauri://run-stopped", ());
@@ -841,6 +866,13 @@ impl WorkerSupervisor {
         self.send_command(&serde_json::json!({
             "command_type": "RUN_VALIDATION"
         }))
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.status
+            .lock()
+            .map(|st| st.is_running)
+            .unwrap_or(false)
     }
 
     /// Best-effort cleanup invoked when the desktop application exits so the GPU is

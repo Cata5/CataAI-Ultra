@@ -376,7 +376,7 @@ class ParameterCalculator:
                 try:
                     from .custom_loader import CustomModuleRegistry
                     c_name = layer_spec["custom_module"]
-                    c_cls = CustomModuleRegistry.get_module(c_name)
+                    c_cls = CustomModuleRegistry().get_module(c_name)
                     if c_cls and hasattr(c_cls, "parameter_count"):
                         custom_p = c_cls.parameter_count(b_dim, **layer_spec.get("custom_params", {}))
                 except Exception:

@@ -653,9 +653,12 @@ class TrainingWorkerProcess:
                 # Resuming continues the originating run (same metrics, charts,
                 # progress and epoch counters). Never silently replace its row.
                 if not checkpoint_to_load:
-                    raise ValueError(
-                        f"Run id '{run_id}' already exists but no resume checkpoint was supplied."
+                    self._fail_run(
+                        run_id,
+                        f"Run id '{run_id}' already exists but no resume checkpoint was supplied.",
+                        category="INVALID_STATE",
                     )
+                    return
                 self.db.update_run_status(run_id, RunState.STARTING.value)
                 logger.info(
                     "Continuing existing run %s from checkpoint %s", run_id, checkpoint_to_load
@@ -1145,7 +1148,7 @@ class TrainingWorkerProcess:
                 target_steps=target_steps,
                 target_epochs=target_epochs if duration_mode == "epochs" else None,
                 duration_mode=duration_mode,
-                batch_size=effective_batch,
+                batch_size=training_cfg.micro_batch_size * max(1, training_cfg.grad_accum_steps),
                 muon_lr=base_muon,
                 adamw_lr=base_adamw,
                 device_name=str(device),
@@ -1746,8 +1749,8 @@ class TrainingWorkerProcess:
                             tok_per_sec=float(tok_per_sec),
                             tokens_seen=total_tokens,
                             vram_used_gb=float(vram_gb),
-                            muon_lr=float(muon_lr) if muon_lr else None,
-                            adamw_lr=float(adamw_lr) if adamw_lr else None,
+                            muon_lr=float(eff_muon_lr) if eff_muon_lr else None,
+                            adamw_lr=float(eff_adamw_lr) if eff_adamw_lr else None,
                             grad_norm=float(grad_norm),
                             eta_s=float(eta_s) if eta_s else None,
                             elapsed_s=float(self.cumulative_active_time),

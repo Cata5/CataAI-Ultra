@@ -10,6 +10,8 @@ import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SaveModelModal } from "@/components/ui/SaveModelModal";
 import { SweepsPanel } from "@/features/training/SweepsPanel";
+import { PipelinePanel } from "@/features/training/PipelinePanel";
+import { appendStageToFifoQueue } from "@/features/training/fifoQueue";
 import { NumberField } from "@/components/ui/NumberField";
 import { DatasetItem, NetworkConfig, CheckpointItem } from "@/types/api";
 import {
@@ -20,6 +22,8 @@ import {
   CheckCircle2,
   Sliders,
   Layers,
+  GitBranch,
+  ListPlus,
   Sparkles,
   RefreshCw,
   Clock,
@@ -606,6 +610,119 @@ export const TrainingView: React.FC = () => {
     }
   };
 
+  const [queueRefreshTick, setQueueRefreshTick] = useState(0);
+
+  const handleAddToQueue = async () => {
+    const selectedDataset = datasets.find((d) => d.id === form.selectedDataset);
+    if (!form.selectedDataset || !selectedDataset) {
+      setFeedbackError(true);
+      setFeedback("Select a dataset before adding a stage to the queue.");
+      setTimeout(() => setFeedback(null), 5000);
+      return;
+    }
+    if (selectedDataset.available === false) {
+      setFeedbackError(true);
+      setFeedback(
+        selectedDataset.missing_reason ||
+          "The selected dataset is missing from disk. Upload it again or choose another dataset."
+      );
+      setTimeout(() => setFeedback(null), 6000);
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      let currentWsId = "default";
+      try {
+        const activeWs = await api.getActiveWorkspace();
+        if (activeWs?.id) currentWsId = activeWs.id;
+      } catch (e) {}
+
+      const plannedTotalSteps = form.durationMode === "epochs" ? plannedSteps : form.totalSteps;
+      const runPayload: any = {
+        workspace_id: currentWsId,
+        network_id: form.selectedNetwork,
+        dataset_id: form.selectedDataset,
+        dataset_source: form.selectedDataset,
+        task: form.selectedTask,
+        optimizer: form.optimizer,
+        scheduler: form.schedulerType,
+        duration_mode: form.durationMode,
+        target_epochs: form.targetEpochs,
+        micro_batch_size: form.microBatchSize,
+        grad_accum_steps: form.gradAccumSteps,
+        seq_len: form.seqLen,
+        learning_rate: form.peakLr,
+        peak_lr: form.peakLr,
+        muon_lr: form.muonLr,
+        min_lr: form.minLr,
+        warmup_steps: calcWarmupSteps,
+        stable_steps: calcStableSteps,
+        warmup_steps_pct: form.warmupPct,
+        stable_steps_pct: form.stablePct,
+        precision: effectivePrecision,
+        grad_clip: form.gradClip,
+        checkpoint_interval: form.chkInterval,
+        val_interval: form.valInterval,
+        early_stopping: form.earlyStoppingEnabled,
+        patience: form.patience,
+        min_steps: form.minSteps,
+        device: form.deviceMode,
+        use_multi_gpu: form.deviceMode === "multi_gpu" || form.useMultiGpu,
+        device_ids: form.selectedGpuIds,
+        is_cluster: form.deviceMode === "cluster",
+        master_addr: form.clusterMasterAddr,
+        master_port: form.clusterMasterPort,
+        world_size: form.deviceMode === "cluster" ? form.clusterWorldSize : 1,
+        rank: form.deviceMode === "cluster" ? form.clusterRank : 0,
+        total_steps: plannedTotalSteps,
+        start_fresh: !form.resumeCheckpoint,
+        resume_checkpoint: form.resumeCheckpoint || null,
+      };
+      if (form.useLora) {
+        runPayload.use_lora = true;
+        runPayload.lora_r = form.loraR;
+        runPayload.lora_alpha = form.loraAlpha;
+      }
+      if (form.useMultiGpu) {
+        runPayload.use_multi_gpu = true;
+        runPayload.device_ids = form.selectedGpuIds;
+      }
+
+      const netObj = networks.find((n) => n.id === form.selectedNetwork);
+      const taskLabel = TASK_PRESETS[form.selectedTask]?.label || form.selectedTask;
+      const updatedQueue = await appendStageToFifoQueue({
+        phase_type: form.selectedTask,
+        enabled: true,
+        dataset_source: form.selectedDataset,
+        dataset_name: selectedDataset.name || form.selectedDataset,
+        network_id: form.selectedNetwork,
+        network_name: netObj?.name || form.selectedNetwork,
+        task_family: form.selectedTask,
+        target_steps: plannedTotalSteps,
+        learning_rate: form.peakLr,
+        micro_batch_size: form.microBatchSize,
+        grad_accum_steps: form.gradAccumSteps,
+        seq_len: form.seqLen,
+        warmup_steps: calcWarmupSteps,
+        eval_frequency: form.valInterval,
+        checkpoint_frequency: form.chkInterval,
+        run_payload: runPayload,
+      });
+      setQueueRefreshTick((t) => t + 1);
+      setFeedbackError(false);
+      setFeedback(
+        `Added "${taskLabel}" as Stage #${updatedQueue.phases.length} in FIFO queue. Start it from Overview or the Queue panel below.`
+      );
+      setTimeout(() => setFeedback(null), 6000);
+    } catch (e: any) {
+      setFeedbackError(true);
+      setFeedback(`Queue add failed: ${e.message}`);
+      setTimeout(() => setFeedback(null), 7000);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   // Keep a stable reference so the auto-resume effect always calls the latest
   // handler with the current form values without re-triggering every render.
   useEffect(() => {
@@ -805,7 +922,7 @@ export const TrainingView: React.FC = () => {
                 <HardDrive className="w-3 h-3 text-[#A3A3A3]" /> Save Model
               </button>
               <button
-                onClick={handleStartTraining}
+                onClick={handleAddToQueue}
                 disabled={
                   isSubmitting ||
                   datasets.length === 0 ||
@@ -819,11 +936,11 @@ export const TrainingView: React.FC = () => {
                     : currentDataset?.available === false
                     ? currentDataset.missing_reason || "The selected dataset is missing from disk"
                     : !form.selectedDataset
-                    ? "Select a dataset before starting"
-                    : undefined
+                    ? "Select a dataset before adding to queue"
+                    : "Append this configured stage to the FIFO training queue"
                 }
               >
-                <Play className="w-3 h-3 fill-current" /> Start Training
+                <ListPlus className="w-3.5 h-3.5" /> Add to Queue
               </button>
             </div>
           ) : (
@@ -2067,6 +2184,9 @@ export const TrainingView: React.FC = () => {
           <SweepsPanel />
         </div>
       </details>
+
+      {/* Multi-stage FIFO training queue (populated from the main configuration above). */}
+      <PipelinePanel showOverviewLink refreshTrigger={queueRefreshTick} />
 
       {/* Confirm Stop Dialog */}
       <ConfirmDialog

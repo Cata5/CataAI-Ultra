@@ -495,6 +495,14 @@ class RegressionTaskAdapter(BaseTaskAdapter):
         }
 
 
+def _masked_token_logps(logits: torch.Tensor, targets: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Gather per-token log-probabilities safely when targets contain -100 (ignore_index)."""
+    mask = targets != -100
+    safe_targets = targets.clamp(min=0)
+    per_token = torch.gather(logits.log_softmax(-1), dim=2, index=safe_targets.unsqueeze(2)).squeeze(2)
+    return per_token * mask, mask
+
+
 class SimPOTaskAdapter(BaseTaskAdapter):
     """SimPO (Simple Preference Optimization) Reference-Free Task Adapter."""
     task_name = "simpo"
@@ -540,17 +548,14 @@ class SimPOTaskAdapter(BaseTaskAdapter):
         r_logits = model(rejected_in)
         if isinstance(r_logits, tuple): r_logits = r_logits[0]
 
-        # Log probabilities
-        c_per_token = torch.gather(c_logits.log_softmax(-1), dim=2, index=chosen_tgt.unsqueeze(2)).squeeze(2)
-        r_per_token = torch.gather(r_logits.log_softmax(-1), dim=2, index=rejected_tgt.unsqueeze(2)).squeeze(2)
-
-        c_mask = chosen_tgt != -100
-        r_mask = rejected_tgt != -100
+        # Log probabilities (safely masking -100 ignore_index before gather)
+        c_masked, c_mask = _masked_token_logps(c_logits, chosen_tgt)
+        r_masked, r_mask = _masked_token_logps(r_logits, rejected_tgt)
         c_lens = c_mask.sum(dim=-1).clamp(min=1)
         r_lens = r_mask.sum(dim=-1).clamp(min=1)
 
-        c_logp = (c_per_token * c_mask).sum(dim=-1) / c_lens.float()
-        r_logp = (r_per_token * r_mask).sum(dim=-1) / r_lens.float()
+        c_logp = c_masked.sum(dim=-1) / c_lens.float()
+        r_logp = r_masked.sum(dim=-1) / r_lens.float()
 
         margin = self.beta * (c_logp - r_logp)
         loss = -F.logsigmoid(margin - self.gamma).mean()
@@ -625,13 +630,10 @@ class ORPOTaskAdapter(BaseTaskAdapter):
 
         sft_loss = F.cross_entropy(c_logits.view(-1, c_logits.size(-1)), chosen_tgt.view(-1), ignore_index=-100)
 
-        c_per_token = torch.gather(c_logits.log_softmax(-1), dim=2, index=chosen_tgt.unsqueeze(2)).squeeze(2)
-        r_per_token = torch.gather(r_logits.log_softmax(-1), dim=2, index=rejected_tgt.unsqueeze(2)).squeeze(2)
-
-        c_mask = chosen_tgt != -100
-        r_mask = rejected_tgt != -100
-        c_logp = (c_per_token * c_mask).sum(dim=-1) / c_mask.sum(dim=-1).clamp(min=1).float()
-        r_logp = (r_per_token * r_mask).sum(dim=-1) / r_mask.sum(dim=-1).clamp(min=1).float()
+        c_masked, c_mask = _masked_token_logps(c_logits, chosen_tgt)
+        r_masked, r_mask = _masked_token_logps(r_logits, rejected_tgt)
+        c_logp = c_masked.sum(dim=-1) / c_mask.sum(dim=-1).clamp(min=1).float()
+        r_logp = r_masked.sum(dim=-1) / r_mask.sum(dim=-1).clamp(min=1).float()
 
         log_odds_c = c_logp - torch.log1p(-torch.exp(c_logp).clamp(max=0.9999))
         log_odds_r = r_logp - torch.log1p(-torch.exp(r_logp).clamp(max=0.9999))
@@ -705,10 +707,9 @@ class GRPOTaskAdapter(BaseTaskAdapter):
         logits = model(flat_in)
         if isinstance(logits, tuple): logits = logits[0]
 
-        per_token = torch.gather(logits.log_softmax(-1), dim=2, index=flat_tgt.unsqueeze(2)).squeeze(2)
-        mask = flat_tgt != -100
+        masked_logps, mask = _masked_token_logps(logits, flat_tgt)
         lens = mask.sum(dim=-1).clamp(min=1)
-        seq_logps = (per_token * mask).sum(dim=-1) / lens.float()
+        seq_logps = masked_logps.sum(dim=-1) / lens.float()
         group_logps = seq_logps.view(b, g)
 
         # Baseline proxy rewards
@@ -783,13 +784,10 @@ class DPOTaskAdapter(BaseTaskAdapter):
         r_logits = model(rejected_in)
         if isinstance(r_logits, tuple): r_logits = r_logits[0]
 
-        c_per_token = torch.gather(c_logits.log_softmax(-1), dim=2, index=chosen_tgt.unsqueeze(2)).squeeze(2)
-        r_per_token = torch.gather(r_logits.log_softmax(-1), dim=2, index=rejected_tgt.unsqueeze(2)).squeeze(2)
-
-        c_mask = chosen_tgt != -100
-        r_mask = rejected_tgt != -100
-        c_logp = (c_per_token * c_mask).sum(dim=-1)
-        r_logp = (r_per_token * r_mask).sum(dim=-1)
+        c_masked, c_mask = _masked_token_logps(c_logits, chosen_tgt)
+        r_masked, r_mask = _masked_token_logps(r_logits, rejected_tgt)
+        c_logp = c_masked.sum(dim=-1)
+        r_logp = r_masked.sum(dim=-1)
 
         diff = self.beta * (c_logp - r_logp)
         loss = -F.logsigmoid(diff).mean()

@@ -279,16 +279,24 @@ class InferenceEngine:
 
         max_seq_len = getattr(self.model.config, "max_seq_len", 2048)
         token_counts: Dict[int, int] = {}
+        supports_kv_cache = (
+            hasattr(self.model, "layers")
+            and hasattr(self.model, "rotary")
+            and not getattr(getattr(self.model, "config", None), "use_local_conv", True)
+        )
+        past_key_values = None
 
-        for _ in range(max_new_tokens):
-            if curr_ids.shape[1] > max_seq_len:
-                context_ids = curr_ids[:, -max_seq_len:]
+        for step_idx in range(max_new_tokens):
+            if supports_kv_cache and curr_ids.shape[1] <= max_seq_len:
+                step_in = curr_ids if past_key_values is None else curr_ids[:, -1:]
+                out = self.model(step_in, past_key_values=past_key_values, use_cache=True)
+                logits, past_key_values = out
             else:
-                context_ids = curr_ids
-
-            logits = self.model(context_ids)
-            if isinstance(logits, tuple):
-                logits = logits[0]
+                past_key_values = None
+                context_ids = curr_ids[:, -max_seq_len:] if curr_ids.shape[1] > max_seq_len else curr_ids
+                logits = self.model(context_ids)
+                if isinstance(logits, tuple):
+                    logits = logits[0]
             next_token_logits = logits[0, -1, :].clone()
 
             # Presence and Frequency penalties
@@ -393,6 +401,7 @@ class InferenceEngine:
         self,
         prompt: str,
         max_new_tokens: int = 128,
+        min_new_tokens: int = 0,
         temperature: float = 0.7,
         top_p: float = 0.9,
         top_k: int = 50,
@@ -422,15 +431,22 @@ class InferenceEngine:
         max_seq_len = getattr(self.model.config, "max_seq_len", 2048)
 
         prev_decoded = ""
+        supports_kv_cache = (
+            hasattr(self.model, "layers")
+            and hasattr(self.model, "rotary")
+            and not getattr(getattr(self.model, "config", None), "use_local_conv", True)
+        )
+        past_key_values = None
         for _ in range(max_new_tokens):
-            if curr_ids.shape[1] > max_seq_len:
-                context_ids = curr_ids[:, -max_seq_len:]
+            if supports_kv_cache and curr_ids.shape[1] <= max_seq_len:
+                step_in = curr_ids if past_key_values is None else curr_ids[:, -1:]
+                logits, past_key_values = self.model(step_in, past_key_values=past_key_values, use_cache=True)
             else:
-                context_ids = curr_ids
-
-            logits = self.model(context_ids)
-            if isinstance(logits, tuple):
-                logits = logits[0]
+                past_key_values = None
+                context_ids = curr_ids[:, -max_seq_len:] if curr_ids.shape[1] > max_seq_len else curr_ids
+                logits = self.model(context_ids)
+                if isinstance(logits, tuple):
+                    logits = logits[0]
             next_token_logits = logits[0, -1, :].clone()
 
             # Repetition penalty

@@ -30,6 +30,7 @@ const TITLES: Record<string, { section: string; title: string }> = {
   "/": { section: "Workspace", title: "Overview" },
   "/models": { section: "Workspace", title: "Models" },
   "/academy": { section: "Learn", title: "Academy" },
+  "/playbook": { section: "Learn", title: "Training Playbook" },
   "/studio": { section: "Development", title: "Network Studio" },
   "/datasets": { section: "Development", title: "Datasets" },
   "/training": { section: "Development", title: "Training" },

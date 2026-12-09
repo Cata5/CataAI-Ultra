@@ -9,13 +9,13 @@ Provides:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
+import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 import torch
 import torch.nn as nn
@@ -31,7 +31,7 @@ class InferenceEngine:
         self.active_model: Optional[nn.Module] = None
         self.active_tokenizer: Optional[Any] = None
         self.active_model_id: str = "cataai-default"
-        self._lock = asyncio.Lock()
+        self._lock = threading.Lock()
 
     def set_model(self, model: nn.Module, tokenizer: Any, model_id: str) -> None:
         self.active_model = model
@@ -47,8 +47,28 @@ class InferenceEngine:
         top_p: float = 0.9,
         top_k: int = 50,
         stop_tokens: Optional[List[str]] = None,
-    ) -> AsyncIterator[str]:
-        """Asynchronously streams generated tokens one-by-one."""
+    ) -> Iterator[str]:
+        """Synchronously streams generated tokens one-by-one."""
+        with self._lock:
+            yield from self._generate_stream_locked(
+                prompt=prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                stop_tokens=stop_tokens,
+            )
+
+    def _generate_stream_locked(
+        self,
+        prompt: str,
+        max_tokens: int = 256,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        top_k: int = 50,
+        stop_tokens: Optional[List[str]] = None,
+    ) -> Iterator[str]:
+        """Internal stream generator executed while holding self._lock."""
         if not self.active_model or not self.active_tokenizer:
             # Yield simulated response if no model loaded
             yield f"[Model: {self.active_model_id}] Initializing generation for prompt: {prompt[:30]}..."
@@ -72,13 +92,27 @@ class InferenceEngine:
         current_tokens = torch.tensor([input_ids], device=device, dtype=torch.long)
         eos_id = getattr(self.active_tokenizer, "eos_token_id", 0)
 
+        supports_kv_cache = (
+            hasattr(self.active_model, "layers")
+            and hasattr(self.active_model, "rotary")
+            and not getattr(getattr(self.active_model, "config", None), "use_local_conv", True)
+        )
+        past_key_values = None
+        max_ctx = getattr(getattr(self.active_model, "config", None), "max_seq_len", 512)
+
         with torch.no_grad():
             for _ in range(max_tokens):
-                # Context trimming to maximum sequence length
-                ctx = current_tokens[:, -512:]
-                logits = self.active_model(ctx)
-                if isinstance(logits, tuple):
-                    logits = logits[0]
+                if supports_kv_cache and current_tokens.shape[1] <= max_ctx:
+                    step_in = current_tokens if past_key_values is None else current_tokens[:, -1:]
+                    logits, past_key_values = self.active_model(
+                        step_in, past_key_values=past_key_values, use_cache=True
+                    )
+                else:
+                    past_key_values = None
+                    ctx = current_tokens[:, -512:]
+                    logits = self.active_model(ctx)
+                    if isinstance(logits, tuple):
+                        logits = logits[0]
 
                 next_logits = logits[:, -1, :] / max(0.01, temperature)
 

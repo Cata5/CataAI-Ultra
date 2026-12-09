@@ -132,6 +132,10 @@ class Trainer:
         self.global_step: int = 0
         self.cumulative_tokens: int = 0
         self.loss_accumulator = TokenLossAccumulator()
+        self.scaler = torch.amp.GradScaler(
+            "cuda",
+            enabled=(self.device.type == "cuda" and self.config.dtype == torch.float16),
+        )
 
     def zero_grad(self) -> None:
         """Clears gradients for all optimizers."""
@@ -164,8 +168,11 @@ class Trainer:
             autocast_dtype=self.config.dtype,
         )
 
-        # Backward pass (FP32 accumulation)
-        loss.backward()
+        # Backward pass (scaled for FP16 on CUDA; FP32/BF16 direct)
+        if self.scaler.is_enabled():
+            self.scaler.scale(loss).backward()
+        else:
+            loss.backward()
 
         loss_val = float(loss.item())
         if valid_normalizer is not None and valid_normalizer > 0:
@@ -191,12 +198,20 @@ class Trainer:
         Returns:
             Gradient norm prior to clipping.
         """
-        # 1. Global gradient norm clipping threshold at 1.0
+        # 1. Unscale (if FP16 GradScaler active) + global gradient norm clipping
+        if self.scaler.is_enabled():
+            self.scaler.unscale_(self.muon_optimizer)
+            self.scaler.unscale_(self.adamw_optimizer)
         grad_norm = clip_gradient_norm(self.model, max_norm=self.config.max_grad_norm)
 
         # 2. Step dual optimizers
-        self.muon_optimizer.step()
-        self.adamw_optimizer.step()
+        if self.scaler.is_enabled():
+            self.scaler.step(self.muon_optimizer)
+            self.scaler.step(self.adamw_optimizer)
+            self.scaler.update()
+        else:
+            self.muon_optimizer.step()
+            self.adamw_optimizer.step()
 
         # 3. Clear gradients
         self.zero_grad()

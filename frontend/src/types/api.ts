@@ -398,10 +398,24 @@ export interface NetworkComponentPreview {
 
 export interface PipelinePhase {
   name: string;
-  steps: number;
-  lr: number;
-  dataset: string;
-  task: string;
+  phase_type: string;
+  enabled?: boolean;
+  dataset_source: string;
+  dataset_name?: string;
+  network_id?: string;
+  network_name?: string;
+  task_family?: string;
+  target_tokens?: number;
+  target_steps: number;
+  micro_batch_size?: number;
+  grad_accum_steps?: number;
+  seq_len?: number;
+  learning_rate: number;
+  warmup_steps?: number;
+  eval_frequency?: number;
+  checkpoint_frequency?: number;
+  pause_after_completion?: boolean;
+  run_payload?: Record<string, any>;
 }
 
 export interface PipelineItem {
@@ -409,7 +423,17 @@ export interface PipelineItem {
   name: string;
   status: string;
   current_phase_index: number;
+  current_phase_idx?: number;
   phases: PipelinePhase[];
+  state?: {
+    last_checkpoint?: string | null;
+    history?: Array<{
+      phase_index: number;
+      phase_name: string;
+      completed_step: number;
+      checkpoint?: string;
+    }>;
+  };
 }
 
 export interface BenchmarkResult {

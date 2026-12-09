@@ -389,8 +389,12 @@ class GenericModularNetwork(nn.Module):
             h = x
 
         # Backbone pass
+        use_ckpt = bool(self.training and self.config.get("gradient_checkpointing", False))
         for block in self.blocks:
-            h = block(h)
+            if use_ckpt:
+                h = torch.utils.checkpoint.checkpoint(block, h, use_reentrant=False)
+            else:
+                h = block(h)
 
         h = self.final_norm(h)
 

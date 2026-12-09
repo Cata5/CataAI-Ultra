@@ -11,6 +11,7 @@ import { ChartPanel } from "@/components/ui/ChartPanel";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SaveModelModal } from "@/components/ui/SaveModelModal";
+import { PipelinePanel } from "@/features/training/PipelinePanel";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { InlineAlert, AlertTone } from "@/components/ui/InlineAlert";
 import { downsampleSeries, formatCompactNumber, formatNumber, formatDuration, formatStepLatency, formatTime } from "@/lib/utils";
@@ -330,13 +331,16 @@ export const OverviewView: React.FC = () => {
                 Save Model
               </Button>
               <Link href="/training" className={buttonClasses("primary", "sm")}>
-                <Play className="w-3 h-3 fill-current" aria-hidden="true" />
-                Start Training
+                <Sliders className="w-3 h-3" aria-hidden="true" />
+                Configure Queue
               </Link>
             </div>
           )}
         </div>
       </section>
+
+      {/* FIFO Multi-Stage Training Queue */}
+      <PipelinePanel onQueueStarted={refreshStatus} />
 
       {/* Action feedback */}
       {!isRunning &&

@@ -349,6 +349,29 @@ export const api = {
       body: JSON.stringify({ name, phases }),
     });
   },
+  updatePipeline: async (
+    id: string,
+    body: { phases: any[]; name?: string; status?: string; current_phase_index?: number },
+  ): Promise<PipelineItem> => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("update_pipeline", {
+          id,
+          phases: body.phases,
+          name: body.name ?? null,
+          status: body.status ?? null,
+          currentPhaseIndex: body.current_phase_index ?? null,
+        });
+      } catch (e) {
+        console.warn("Tauri update_pipeline fallback:", e);
+      }
+    }
+    return request<PipelineItem>(`/api/pipelines/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
+  },
   getPipeline: async (id: string): Promise<PipelineItem> => {
     const inv = await getTauriInvoke();
     if (inv) {
@@ -360,16 +383,61 @@ export const api = {
     }
     return request<PipelineItem>(`/api/pipelines/${id}`);
   },
-  startPipeline: (id: string, phaseIndex?: number) =>
-    request<any>(`/api/pipelines/${id}/start`, {
+  startPipeline: async (id: string, phaseIndex?: number) => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("start_pipeline", { id, phaseIndex: phaseIndex ?? null });
+      } catch (e) {
+        console.warn("Tauri start_pipeline fallback:", e);
+      }
+    }
+    return request<any>(`/api/pipelines/${id}/start`, {
       method: "POST",
       body: JSON.stringify({ phase_index: phaseIndex }),
-    }),
-  advancePipeline: (id: string, completedStep: number, checkpointPath: string) =>
-    request<any>(`/api/pipelines/${id}/advance`, {
+    });
+  },
+  stopPipeline: async (id: string) => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("stop_pipeline", { id });
+      } catch (e) {
+        console.warn("Tauri stop_pipeline fallback:", e);
+      }
+    }
+    return request<any>(`/api/pipelines/${id}/stop`, {
+      method: "POST",
+      body: "{}",
+    });
+  },
+  advancePipeline: async (id: string, completedStep: number, checkpointPath: string) => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("advance_pipeline", { id, completedStep, checkpointPath });
+      } catch (e) {
+        console.warn("Tauri advance_pipeline fallback:", e);
+      }
+    }
+    return request<any>(`/api/pipelines/${id}/advance`, {
       method: "POST",
       body: JSON.stringify({ completed_step: completedStep, checkpoint_path: checkpointPath }),
-    }),
+    });
+  },
+  deletePipeline: async (id: string) => {
+    const inv = await getTauriInvoke();
+    if (inv) {
+      try {
+        return await inv("delete_pipeline", { id });
+      } catch (e) {
+        console.warn("Tauri delete_pipeline fallback:", e);
+      }
+    }
+    return request<{ success: boolean; id: string }>(`/api/pipelines/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
 
   // Schedulers
   getSchedulerCurve: async (params: {

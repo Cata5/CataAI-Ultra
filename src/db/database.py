@@ -576,6 +576,7 @@ class StudioDatabase:
             d = dict(row)
             d["phases"] = json.loads(d["phases_json"])
             d["state"] = json.loads(d["state_json"]) if d.get("state_json") else {}
+            d["current_phase_index"] = d.get("current_phase_idx", 0)
             return d
 
     def list_pipelines(self) -> List[Dict[str, Any]]:
@@ -586,8 +587,14 @@ class StudioDatabase:
                 d = dict(r)
                 d["phases"] = json.loads(d["phases_json"])
                 d["state"] = json.loads(d["state_json"]) if d.get("state_json") else {}
+                d["current_phase_index"] = d.get("current_phase_idx", 0)
                 results.append(d)
             return results
+
+    def delete_pipeline(self, pipeline_id: str) -> bool:
+        with self._lock, self._get_connection() as conn:
+            cur = conn.execute("DELETE FROM pipelines WHERE id = ?", (pipeline_id,))
+            return cur.rowcount > 0
 
     # ------------------- Datasets -------------------
     def save_dataset(

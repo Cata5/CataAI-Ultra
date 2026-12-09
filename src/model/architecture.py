@@ -14,7 +14,7 @@ Implements the decoder-only General Causal LM 48.5M Transformer architecture as 
 
 from dataclasses import dataclass
 import math
-from typing import Optional, Tuple, Union
+from typing import Any, List, Optional, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -71,6 +71,7 @@ class ModelConfig:
     qk_norm: bool = True
     residual_scale: bool = True
     architecture: str = "transformer"
+    gradient_checkpointing: bool = False
 
 
 class RMSNorm(nn.Module):
@@ -225,7 +226,9 @@ class CausalSelfAttention(nn.Module):
         cos: torch.Tensor,
         sin: torch.Tensor,
         cu_seqlens: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+        past_kv: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+        use_cache: bool = False,
+    ) -> Union[torch.Tensor, Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]]:
         b_sz, seq_len, _ = x.shape
 
         # Linear projections
@@ -256,6 +259,11 @@ class CausalSelfAttention(nn.Module):
         q = apply_rope(q, cos, sin)
         k = apply_rope(k, cos, sin)
 
+        if past_kv is not None:
+            k = torch.cat([past_kv[0], k], dim=2)
+            v = torch.cat([past_kv[1], v], dim=2)
+        present_kv = (k, v) if use_cache else None
+
         # Expand KV heads for GQA (4:1 repeat)
         k = k.repeat_interleave(self.num_key_value_groups, dim=1)
         v = v.repeat_interleave(self.num_key_value_groups, dim=1)
@@ -263,24 +271,26 @@ class CausalSelfAttention(nn.Module):
         # Optional diagnostic attention map. Off by default: training never pays
         # for materialising the [B, H, S, S] scores.
         if getattr(self, "capture_attention", False):
+            kv_len = k.shape[2]
             scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_h)
-            causal = torch.triu(
-                torch.full((seq_len, seq_len), float("-inf"), device=x.device, dtype=x.dtype),
-                diagonal=1,
-            )
-            if cu_seqlens is not None:
-                block_mask = torch.full((seq_len, seq_len), float("-inf"), device=x.device, dtype=x.dtype)
-                for i in range(len(cu_seqlens) - 1):
-                    start = cu_seqlens[i].item()
-                    end = cu_seqlens[i + 1].item()
-                    block_mask[start:end, start:end] = causal[start:end, start:end]
-                scores = scores + block_mask
-            else:
-                scores = scores + causal
+            if past_kv is None or seq_len > 1:
+                causal = torch.triu(
+                    torch.full((seq_len, kv_len), float("-inf"), device=x.device, dtype=x.dtype),
+                    diagonal=kv_len - seq_len + 1,
+                )
+                if cu_seqlens is not None and past_kv is None:
+                    block_mask = torch.full((seq_len, seq_len), float("-inf"), device=x.device, dtype=x.dtype)
+                    for i in range(len(cu_seqlens) - 1):
+                        start = cu_seqlens[i].item()
+                        end = cu_seqlens[i + 1].item()
+                        block_mask[start:end, start:end] = causal[start:end, start:end]
+                    scores = scores + block_mask
+                else:
+                    scores = scores + causal
             self.last_attention = torch.softmax(scores, dim=-1).detach()
 
         # Compute scaled dot-product attention
-        if cu_seqlens is not None:
+        if cu_seqlens is not None and past_kv is None:
             mask = torch.full((seq_len, seq_len), float("-inf"), device=x.device, dtype=x.dtype)
             for i in range(len(cu_seqlens) - 1):
                 start = cu_seqlens[i].item()
@@ -295,12 +305,16 @@ class CausalSelfAttention(nn.Module):
                     diagonal=1,
                 )
             attn_out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        elif past_kv is not None and seq_len == 1:
+            attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=False)
         else:
             attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
 
         attn_out = attn_out.transpose(1, 2).contiguous().view(b_sz, seq_len, self.d_model)
-        out = self.o_proj(attn_out)
-        return out * self.scale
+        out = self.o_proj(attn_out) * self.scale
+        if use_cache:
+            return out, present_kv  # type: ignore[return-value]
+        return out
 
 
 class SwiGLUFeedForward(nn.Module):
@@ -382,11 +396,19 @@ class TransformerBlock(nn.Module):
         cos: torch.Tensor,
         sin: torch.Tensor,
         cu_seqlens: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+        past_kv: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+        use_cache: bool = False,
+    ) -> Union[torch.Tensor, Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]]:
         # Attention sublayer
         norm_attn = self.attn_norm(x)
         in_attn = self.attn_conv(norm_attn) if self.config.use_local_conv else norm_attn
-        attn_out = self.attn(in_attn, cos, sin, cu_seqlens=cu_seqlens)
+        if use_cache:
+            attn_out, present_kv = self.attn(
+                in_attn, cos, sin, cu_seqlens=cu_seqlens, past_kv=past_kv, use_cache=True
+            )
+        else:
+            attn_out = self.attn(in_attn, cos, sin, cu_seqlens=cu_seqlens)
+            present_kv = None
         x = x + attn_out
 
         # MLP sublayer
@@ -395,6 +417,8 @@ class TransformerBlock(nn.Module):
         mlp_out = self.mlp(in_mlp)
         x = x + mlp_out
 
+        if use_cache:
+            return x, present_kv  # type: ignore[return-value]
         return x
 
 
@@ -489,48 +513,71 @@ class CausalLM(nn.Module):
         input_ids: torch.Tensor,
         cu_seqlens: Optional[torch.Tensor] = None,
         labels: Optional[torch.Tensor] = None,
-    ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+        past_key_values: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = None,
+        use_cache: bool = False,
+    ) -> Union[torch.Tensor, Tuple[torch.Tensor, Any]]:
         """
         Forward pass of CausalLM.
-
-        Args:
-            input_ids: Input token tensor of shape [batch_size, seq_len] or [seq_len].
-            cu_seqlens: Optional 1D int32 cumulative lengths tensor [0, l1, l1+l2, ...] for packed sequences.
-            labels: Optional labels tensor of shape [batch_size, seq_len]. If provided, returns (loss, logits).
-
-        Returns:
-            If labels is None: logits [batch_size, seq_len, vocab_size]
-            If labels is provided: (loss, logits)
         """
         if input_ids.ndim == 1:
             input_ids = input_ids.unsqueeze(0)
 
         b_sz, seq_len = input_ids.shape
+        cache_enabled = bool(use_cache and not self.config.use_local_conv and labels is None)
+        past_len = past_key_values[0][0].shape[2] if (cache_enabled and past_key_values) else 0
 
-        # Retrieve rotary embeddings
-        cos, sin = self.rotary.get_cos_sin(
-            seq_len,
+        # Retrieve rotary embeddings for [past_len : past_len + seq_len]
+        cos_all, sin_all = self.rotary.get_cos_sin(
+            past_len + seq_len,
             device=input_ids.device,
             dtype=torch.float32,
         )
+        cos = cos_all[past_len : past_len + seq_len]
+        sin = sin_all[past_len : past_len + seq_len]
 
         # Word embeddings
         hidden_states = self.embed_tokens(input_ids)
 
         # Transformer backbone layers
-        for layer in self.layers:
-            hidden_states = layer(
-                hidden_states,
-                cos=cos,
-                sin=sin,
-                cu_seqlens=cu_seqlens,
-            )
+        use_ckpt = bool(self.training and getattr(self.config, "gradient_checkpointing", False) and not cache_enabled)
+        present_key_values: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = [] if cache_enabled else None
+        for idx, layer in enumerate(self.layers):
+            if use_ckpt:
+                hidden_states = torch.utils.checkpoint.checkpoint(
+                    layer,
+                    hidden_states,
+                    cos,
+                    sin,
+                    cu_seqlens,
+                    use_reentrant=False,
+                )
+            elif cache_enabled:
+                layer_past = past_key_values[idx] if past_key_values is not None else None
+                hidden_states, present_kv = layer(
+                    hidden_states,
+                    cos=cos,
+                    sin=sin,
+                    cu_seqlens=cu_seqlens,
+                    past_kv=layer_past,
+                    use_cache=True,
+                )
+                present_key_values.append(present_kv)  # type: ignore[union-attr]
+            else:
+                hidden_states = layer(
+                    hidden_states,
+                    cos=cos,
+                    sin=sin,
+                    cu_seqlens=cu_seqlens,
+                )
 
         # Final RMSNorm
         hidden_states = self.norm(hidden_states)
 
         # LM Head logits
         logits = self.lm_head(hidden_states)
+
+        if cache_enabled:
+            return logits, present_key_values
 
         if labels is not None:
             if labels.ndim == 1:

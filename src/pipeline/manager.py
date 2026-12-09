@@ -153,6 +153,50 @@ class PipelineManager:
     def get_pipeline(self, pipeline_id: str) -> Optional[Dict[str, Any]]:
         return self.db.get_pipeline(pipeline_id)
 
+    def update_pipeline(
+        self,
+        pipeline_id: str,
+        phases: List[Dict[str, Any]],
+        name: Optional[str] = None,
+        status: Optional[str] = None,
+        current_phase_idx: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        pipe = self.get_pipeline(pipeline_id)
+        if not pipe:
+            return None
+        next_idx = pipe.get("current_phase_idx", 0) if current_phase_idx is None else int(current_phase_idx)
+        if phases:
+            next_idx = max(0, min(next_idx, len(phases) - 1))
+        else:
+            next_idx = 0
+        self.db.save_pipeline(
+            pipeline_id=pipeline_id,
+            name=name or pipe["name"],
+            status=status or pipe.get("status", "IDLE"),
+            phases=phases,
+            current_phase_idx=next_idx,
+            state=pipe.get("state", {}),
+        )
+        return self.get_pipeline(pipeline_id)
+
+    def delete_pipeline(self, pipeline_id: str) -> bool:
+        return self.db.delete_pipeline(pipeline_id)
+
+    def _resolve_dataset_source(self, ds_source: str) -> Optional[str]:
+        known = {"tech_wiki_ro", "chat_persona_ro", "alpaca_ro"}
+        if ds_source in known or (ds_source and Path(ds_source).exists()):
+            return ds_source
+        try:
+            for item in self.db.list_datasets():
+                if ds_source in (item.get("id"), item.get("name"), item.get("file_path")):
+                    fp = item.get("file_path") or ds_source
+                    if fp in known or Path(fp).exists():
+                        return str(fp)
+                    return str(item.get("id") or ds_source)
+        except Exception:
+            pass
+        return None
+
     def list_pipelines(self) -> List[Dict[str, Any]]:
         pipes = self.db.list_pipelines()
         if not pipes:
@@ -203,10 +247,9 @@ class PipelineManager:
                 }
 
         # 2. Verify dataset source
-        ds_source = phase.get("dataset_source", "")
-        # Either preset key or file path
-        known = {"tech_wiki_ro", "chat_persona_ro", "alpaca_ro"}
-        if ds_source not in known and not Path(ds_source).exists():
+        ds_source = str(phase.get("dataset_source") or "").strip()
+        resolved_ds = self._resolve_dataset_source(ds_source)
+        if not resolved_ds:
             return {
                 "ready": False,
                 "error": f"Dataset source '{ds_source}' for phase '{phase['name']}' not found on disk.",
@@ -216,7 +259,7 @@ class PipelineManager:
             "ready": True,
             "phase_index": target_phase_idx,
             "phase_name": phase["name"],
-            "dataset_source": ds_source,
+            "dataset_source": resolved_ds,
             "checkpoint_to_resume": previous_checkpoint_path,
         }
 
@@ -245,6 +288,8 @@ class PipelineManager:
         })
 
         next_idx = current_idx + 1
+        while next_idx < len(phases) and not phases[next_idx].get("enabled", True):
+            next_idx += 1
         is_complete = next_idx >= len(phases)
         new_status = "COMPLETED" if is_complete else "TRANSITIONING"
 

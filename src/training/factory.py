@@ -143,6 +143,7 @@ def create_model_from_dict(cfg: Dict[str, Any]) -> nn.Module:
         qk_norm=bool(cfg.get("qk_norm", False)),
         residual_scale=bool(cfg.get("residual_scale", cfg.get("scale_residual_with_layers", False))),
         architecture=str(cfg.get("architecture", "transformer")),
+        gradient_checkpointing=bool(cfg.get("gradient_checkpointing", False)),
     )
     return CausalLM(model_cfg)
 
