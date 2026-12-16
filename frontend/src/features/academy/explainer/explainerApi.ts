@@ -37,33 +37,51 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export type AcademyModuleId = "classic-transformer" | "modern-decoder" | "encoder-decoder";
+
+function withModuleQuery(path: string, moduleId?: AcademyModuleId): string {
+  if (!moduleId || moduleId === "classic-transformer") return path;
+  return `${path}?module=${encodeURIComponent(moduleId)}`;
+}
+
+function moduleArg(moduleId?: AcademyModuleId): Record<string, unknown> | undefined {
+  if (!moduleId || moduleId === "classic-transformer") return undefined;
+  return { module: moduleId };
+}
+
 export const explainerApi = {
-  catalog: () =>
+  catalog: (moduleId?: AcademyModuleId) =>
     isTauriEnv()
-      ? invokeTauri<ExplainerCatalog>("academy_explainer_catalog")
-      : request<ExplainerCatalog>("/api/explainer/catalog"),
-  vocabulary: () =>
+      ? invokeTauri<ExplainerCatalog>("academy_explainer_catalog", moduleArg(moduleId))
+      : request<ExplainerCatalog>(withModuleQuery("/api/explainer/catalog", moduleId)),
+  vocabulary: (moduleId?: AcademyModuleId) =>
     isTauriEnv()
-      ? invokeTauri<{ tokens: string[]; totals: number }>("academy_explainer_vocabulary")
-      : request<{ tokens: string[]; totals: number }>("/api/explainer/vocabulary"),
-  forward: (body: ForwardRequest) =>
+      ? invokeTauri<{ tokens: string[]; totals: number }>("academy_explainer_vocabulary", moduleArg(moduleId))
+      : request<{ tokens: string[]; totals: number }>(withModuleQuery("/api/explainer/vocabulary", moduleId)),
+  forward: (body: ForwardRequest & { module?: AcademyModuleId; target_prompt?: string }) =>
     isTauriEnv()
       ? invokeTauri<ExplainerPayload>("academy_explainer_forward", { payload: body })
       : request<ExplainerPayload>("/api/explainer/forward", { method: "POST", body: JSON.stringify(body) }),
-  architecture: (body: { network_id?: string | null; checkpoint?: string | null }) =>
+  architecture: (body: { network_id?: string | null; checkpoint?: string | null; module?: AcademyModuleId }) =>
     isTauriEnv()
-      ? invokeTauri<ExplainerArchitecture>("academy_explainer_architecture")
+      ? invokeTauri<ExplainerArchitecture>("academy_explainer_architecture", moduleArg(body.module))
       : request<ExplainerArchitecture>("/api/explainer/architecture", { method: "POST", body: JSON.stringify(body) }),
-  runtimeStatus: () =>
+  runtimeStatus: (moduleId?: AcademyModuleId) =>
     isTauriEnv()
-      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_status")
-      : request<Gpt2RuntimeStatus>("/api/academy/gpt2/status"),
-  loadModel: () =>
+      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_status", moduleArg(moduleId))
+      : request<Gpt2RuntimeStatus>(withModuleQuery("/api/academy/gpt2/status", moduleId)),
+  loadModel: (moduleId?: AcademyModuleId) =>
     isTauriEnv()
-      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_load")
-      : request<Gpt2RuntimeStatus>("/api/academy/gpt2/load", { method: "POST", body: "{}" }),
-  unloadModel: () =>
+      ? invokeTauri<Gpt2RuntimeStatus>("academy_gpt2_load", moduleArg(moduleId))
+      : request<Gpt2RuntimeStatus>(withModuleQuery("/api/academy/gpt2/load", moduleId), {
+          method: "POST",
+          body: JSON.stringify(moduleArg(moduleId) || {}),
+        }),
+  unloadModel: (moduleId?: AcademyModuleId) =>
     isTauriEnv()
-      ? invokeTauri<{ status: Gpt2RuntimeStatus }>("academy_gpt2_unload")
-      : request<{ status: Gpt2RuntimeStatus }>("/api/academy/gpt2/unload", { method: "POST", body: "{}" }),
+      ? invokeTauri<{ status: Gpt2RuntimeStatus }>("academy_gpt2_unload", moduleArg(moduleId))
+      : request<{ status: Gpt2RuntimeStatus }>(withModuleQuery("/api/academy/gpt2/unload", moduleId), {
+          method: "POST",
+          body: JSON.stringify(moduleArg(moduleId) || {}),
+        }),
 };

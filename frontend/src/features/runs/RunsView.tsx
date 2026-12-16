@@ -512,9 +512,9 @@ export const RunsView: React.FC<RunsViewProps> = ({ initialTab = "experiments" }
   const lrSeries = runMetrics.map((m) => (m.learning_rate !== undefined ? m.learning_rate : (m as any).lr ?? (m as any).muon_lr ?? 0));
 
   return (
-    <div className="space-y-4 font-mono text-xs">
+    <div className="space-y-5 max-w-[1440px] mx-auto text-[13px]">
       {/* Top Header & Tab Switcher */}
-      <div className="panel p-3.5 bg-[#202020] border-[#333333] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div className="panel p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           {activeTab === "experiments" && <Layers className="w-4 h-4 text-[#A3A3A3]" />}
           {activeTab === "checkpoints" && <Bookmark className="w-4 h-4 text-[#A3A3A3]" />}

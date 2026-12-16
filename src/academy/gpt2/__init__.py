@@ -1,13 +1,6 @@
 """Dedicated pretrained GPT-2 Small runtime for NeuralFoundry Academy."""
 
 from .gpt2_config import DEFAULT_MODEL_ID, Gpt2Config
-from .gpt2_loader import Gpt2LoadError, LoadedGpt2Bundle
-from .gpt2_memory_manager import (
-    AcademyBusyError,
-    AcademySuspendedError,
-    Gpt2MemoryManager,
-)
-from .gpt2_runtime import Gpt2Runtime, get_gpt2_runtime
 
 __all__ = [
     "AcademyBusyError",
@@ -20,3 +13,19 @@ __all__ = [
     "LoadedGpt2Bundle",
     "get_gpt2_runtime",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("Gpt2LoadError", "LoadedGpt2Bundle"):
+        from . import gpt2_loader
+
+        return getattr(gpt2_loader, name)
+    if name in ("AcademyBusyError", "AcademySuspendedError", "Gpt2MemoryManager"):
+        from . import gpt2_memory_manager
+
+        return getattr(gpt2_memory_manager, name)
+    if name in ("Gpt2Runtime", "get_gpt2_runtime"):
+        from . import gpt2_runtime
+
+        return getattr(gpt2_runtime, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

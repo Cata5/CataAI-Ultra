@@ -10,17 +10,18 @@ interface TokensColumnProps {
   active: boolean;
   highlight: number | null;
   onHighlight: (index: number | null) => void;
+  onSelectToken?: (index: number) => void;
   onInfo: () => void;
 }
 
-export function TokensColumn({ payload, active, highlight, onHighlight, onInfo }: TokensColumnProps) {
+export function TokensColumn({ payload, active, highlight, onHighlight, onSelectToken, onInfo }: TokensColumnProps) {
   const texts = payload?.tokenizer.token_text ?? [];
   return (
     <Column
       id="input"
       flowAnchor="tokens"
       title="Input"
-      caption={payload ? payload.tokens.count + " tokens · v" + (payload.tokenizer.vocab_size / 1000).toFixed(1) + "k" : "Prompt tokens"}
+      caption={payload ? payload.tokens.count + " tokens · click any token" : "Prompt tokens"}
       active={active}
       dimmed={false}
       onInfo={onInfo}
@@ -36,6 +37,8 @@ export function TokensColumn({ payload, active, highlight, onHighlight, onInfo }
                 onMouseLeave={() => onHighlight(null)}
                 onFocus={() => onHighlight(index)}
                 onBlur={() => onHighlight(null)}
+                onClick={() => onSelectToken?.(index)}
+                title="Click to animate how this token becomes embedding lines"
               >
                 <span className={styles.tokenText}>{displayToken(text)}</span>
                 <span className={styles.tokenId}>{payload.tokens.ids[index]}</span>

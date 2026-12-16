@@ -241,31 +241,31 @@ export const OverviewView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-3 max-w-[1600px] mx-auto animate-in fade-in duration-150">
+    <div className="space-y-5 max-w-[1440px] mx-auto animate-in fade-in duration-150">
       {/* Session Header Panel */}
-      <section className="panel p-3 bg-[#202020] border-[#333333] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <section className="panel p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
           <StatusIndicator state={effectiveState} size="md" />
           <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-xs font-semibold text-[#F2F2F2]">
-                Session: <span className="text-[#A3A3A3] font-normal">{status?.run_id || "No active run"}</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight">
+                {status?.run_id ? `Run ${status.run_id}` : "Workstation Ready"}
               </span>
               <span className="tech-badge">
                 {status?.active_network || "Neural Model"}
               </span>
             </div>
-            <span className="text-[11px] font-mono text-[#737373] mt-0.5 truncate">
+            <span className="text-[13px] text-[var(--text-secondary)] mt-0.5 truncate">
               {isRunning
                 ? "Active PyTorch execution loop · Local telemetry streaming"
                 : isPaused
                 ? "Run paused · Worker state preserved"
-                : "Workstation idle · Ready for architecture design and training"}
+                : "Queue a training pipeline or inspect your latest experiments"}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {isActive ? (
             <>
               <Button
@@ -391,12 +391,12 @@ export const OverviewView: React.FC = () => {
       )}
 
       {/* Live Metric Cards Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 select-none font-mono">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 select-none">
         {/* Train Loss */}
-        <div className="panel p-2.5 bg-[#202020] border-[#333333]">
-          <div className="text-[10px] text-[#D4D4D4] uppercase font-semibold flex items-center justify-between">
+        <div className="panel p-4">
+          <div className="text-[12px] text-[var(--text-secondary)] font-medium flex items-center justify-between">
             <span>Train Loss</span>
-            <TrendingDown className="w-3 h-3 text-[#A3A3A3]" />
+            <TrendingDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
           </div>
           <div className="text-base font-semibold font-mono-num text-[#F2F2F2] mt-1">
             {currentLoss > 0 ? formatNumber(currentLoss, 4) : "—"}

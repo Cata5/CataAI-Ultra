@@ -273,6 +273,105 @@ print("LLMMAKER_GPT2=" + json.dumps(payload))
 """
 
 
+def _academy_modern_install_script(model_id: str) -> str:
+    return f"""
+import json
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model_id = {model_id!r}
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+model = AutoModelForCausalLM.from_pretrained(
+    model_id,
+    use_safetensors=True,
+    low_cpu_mem_usage=True,
+)
+cfg = model.config
+payload = {{
+    "model_id": model_id,
+    "cached": True,
+    "vocab_size": int(getattr(cfg, "vocab_size", 49152)),
+    "n_layers": int(getattr(cfg, "num_hidden_layers", 30)),
+    "hidden_size": int(getattr(cfg, "hidden_size", 576)),
+    "n_heads": int(getattr(cfg, "num_attention_heads", 9)),
+    "n_kv_heads": int(getattr(cfg, "num_key_value_heads", 3)),
+}}
+print("LLMMAKER_MODERN_DECODER=" + json.dumps(payload))
+"""
+
+
+def install_academy_modern_decoder(
+    python: Path,
+    *,
+    model_id: str = "HuggingFaceTB/SmolLM2-135M",
+    log: Logger = _print,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Download and cache pretrained SmolLM2-135M (for Academy Lesson 2: Modern Decoder)."""
+
+    log(f"Downloading/verifying pretrained Modern Decoder for Academy ({model_id})...")
+    if dry_run:
+        return {"model_id": model_id, "cached": False, "dry_run": True}
+
+    run(
+        [str(python), "-c", _academy_modern_install_script(model_id)],
+        log=log,
+        dry_run=dry_run,
+        capture=False,
+        timeout=_PIP_TIMEOUT_SECONDS,
+    )
+    log(f"Academy Modern Decoder cached and verified ({model_id}).")
+    return {"model_id": model_id, "cached": True}
+
+
+def _academy_t5_install_script(model_id: str) -> str:
+    return f"""
+import json
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+model_id = {model_id!r}
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+model = AutoModelForSeq2SeqLM.from_pretrained(
+    model_id,
+    use_safetensors=True,
+    low_cpu_mem_usage=True,
+)
+cfg = model.config
+payload = {{
+    "model_id": model_id,
+    "cached": True,
+    "vocab_size": int(getattr(cfg, "vocab_size", 32128)),
+    "n_layers": int(getattr(cfg, "num_layers", 6)),
+    "d_model": int(getattr(cfg, "d_model", 512)),
+    "n_heads": int(getattr(cfg, "num_heads", 8)),
+}}
+print("LLMMAKER_T5_ENCDEC=" + json.dumps(payload))
+"""
+
+
+def install_academy_t5_encdec(
+    python: Path,
+    *,
+    model_id: str = "google/flan-t5-small",
+    log: Logger = _print,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Download and cache pretrained Flan-T5-Small (for Academy Lesson 3: Encoder-Decoder)."""
+
+    log(f"Downloading/verifying pretrained Encoder-Decoder for Academy ({model_id})...")
+    if dry_run:
+        return {"model_id": model_id, "cached": False, "dry_run": True}
+
+    run(
+        [str(python), "-c", _academy_t5_install_script(model_id)],
+        log=log,
+        dry_run=dry_run,
+        capture=False,
+        timeout=_PIP_TIMEOUT_SECONDS,
+    )
+    log(f"Academy Encoder-Decoder cached and verified ({model_id}).")
+    return {"model_id": model_id, "cached": True}
+
+
 def install_academy_gpt2(
     python: Path,
     *,
@@ -368,8 +467,24 @@ def install_all(
         if skip_gpt2
         else install_academy_gpt2(python, log=log, dry_run=dry_run)
     )
+    academy_modern = (
+        {"model_id": "HuggingFaceTB/SmolLM2-135M", "cached": False, "skipped": True}
+        if skip_gpt2
+        else install_academy_modern_decoder(python, log=log, dry_run=dry_run)
+    )
+    academy_t5 = (
+        {"model_id": "google/flan-t5-small", "cached": False, "skipped": True}
+        if skip_gpt2
+        else install_academy_t5_encdec(python, log=log, dry_run=dry_run)
+    )
     if dry_run:
-        return {"dry_run": True, "plan": plan.to_dict(), "academy_gpt2": academy_gpt2}
+        return {
+            "dry_run": True,
+            "plan": plan.to_dict(),
+            "academy_gpt2": academy_gpt2,
+            "academy_modern_decoder": academy_modern,
+            "academy_t5_encdec": academy_t5,
+        }
     payload = write_manifest(
         manifest,
         venv_dir=venv_dir,

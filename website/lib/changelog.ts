@@ -278,7 +278,40 @@ sha: "b43a213",
   ...previousReleaseChanges,
 ];
 
-export const experimentalChanges: ChangeEntry[] = [];
+export const experimentalChanges: ChangeEntry[] = [
+  {
+    date: "2026-12-09",
+    title: "0.1.52 Experimental: FIFO Training Queue, CausalLM KV cache, and Tauri Academy bridge",
+    summary:
+      "Replaced direct training launch with a FIFO multi-stage Training Queue configured from TrainingView and started/monitored from Overview. Added per-layer KV caching to CausalLM, fixed DPO/SimPO/ORPO/GRPO -100 gather masking, added FP16 GradScaler + gradient checkpointing, and wired the persistent stdio Academy GPT-2 bridge for desktop.",
+    kind: "Feature",
+    sha: "a92aedb",
+  },
+  {
+    date: "2026-12-09",
+    title: "0.1.5 Experimental: Dedicated GPT-2 Small Academy runtime & installer bundling",
+    summary:
+      "Added a dedicated FP16 GPT-2 Small (124M) inference & instrumentation runtime with automatic CUDA unload on training start, and updated the installer to pre-cache GPT-2 Small offline.",
+    kind: "Feature",
+    sha: "9d7433d",
+  },
+  {
+    date: "2026-12-08",
+    title: "Registry-backed blueprint guide and presets",
+    summary:
+      "Built the Network Studio blueprint guide and architecture presets directly from the 103-component registry.",
+    kind: "Feature",
+    sha: "7fc4011",
+  },
+  {
+    date: "2026-12-06",
+    title: "103-component catalog, composed blocks, and NeuralFoundry Academy",
+    summary:
+      "Introduced the 103-component registry, composed architecture blocks, and the interactive Transformer Explainer Academy.",
+    kind: "Feature",
+    sha: "eda49cb",
+  },
+];
 
 export function formatChangeDate(value: string): string {
   const [year, month, day] = value.split("-");

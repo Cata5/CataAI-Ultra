@@ -1,10 +1,23 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { AppShell } from "@/components/layout/AppShell";
 import { RuntimeSetupGate } from "@/components/onboarding/RuntimeSetupGate";
 import { AppErrorBoundary } from "@/components/system/AppErrorBoundary";
 import { BootSplash } from "@/components/system/BootSplash";
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "NeuralFoundry — Neural Research Workstation",
@@ -14,7 +27,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0A0A10",
+  themeColor: "#111214",
   colorScheme: "dark",
 };
 
@@ -24,7 +37,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark h-full antialiased">
+    <html lang="en" className={`dark h-full antialiased ${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="h-full bg-[var(--bg-base)] text-[var(--text-primary)] overflow-hidden">
         {/* Painted by the exported HTML before React runs, so the window never
             shows a white/black rectangle during startup. */}

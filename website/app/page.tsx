@@ -83,10 +83,10 @@ export default function Home() {
               rights
             </p>
             <dl className="hero-facts">
-              <div><b>70</b>desktop commands</div>
-              <div><b>96</b>HTTP routes</div>
-              <div><b>77</b>typed API methods</div>
-              <div><b>447</b>automated tests</div>
+              <div><b>100</b>desktop commands</div>
+              <div><b>123</b>HTTP routes</div>
+              <div><b>102</b>typed API methods</div>
+              <div><b>15</b>workstation pages</div>
             </dl>
           </div>
 
@@ -118,17 +118,17 @@ export default function Home() {
             <li>
               <span className="step">01</span>
               <h3>Interface</h3>
-              <p>Next.js 16 and React 19. 13 pages, 77 typed API methods, Tauri webview or browser.</p>
+              <p>Next.js 16 and React 19. 15 pages, 102 typed API methods, Dark Graphite &amp; Clean White themes.</p>
             </li>
             <li>
               <span className="step">02</span>
               <h3>Shell</h3>
-              <p>Rust and Tauri 2 supervise the worker: 70 commands, JSON-lines IPC, process-tree kill.</p>
+              <p>Rust and Tauri 2 supervise the worker: 100 commands, JSON-lines IPC, process-tree kill.</p>
             </li>
             <li>
               <span className="step">03</span>
               <h3>Engine</h3>
-              <p>Python and PyTorch. 96 HTTP routes, 9 worker commands, 13 events, real Muon and AdamW.</p>
+              <p>Python and PyTorch. 123 HTTP routes, FIFO multi-stage queue, KV cache, Muon &amp; AdamW.</p>
             </li>
             <li>
               <span className="step">04</span>
@@ -241,30 +241,47 @@ export default function Home() {
 
           <div className="shots">
             <ZoomableScreenshot
-              src={`${basePath}/screenshots/training.png`}
-              alt="Training controller with loss, validation, dataset progress, optimizer and schedule panels"
-              width={1919}
-              height={1007}
+              src={`${basePath}/screenshots/overview.png`}
+              alt="Workstation Overview with FIFO Multi-Stage Training Queue, GPU telemetry, and Dark Graphite UI"
+              width={1920}
+              height={1080}
             >
-              Training controller — schedule, optimizer, batch geometry, live telemetry.
+              Overview — FIFO multi-stage training queue, live telemetry, and consolidated workspace header.
             </ZoomableScreenshot>
+            <div className="shots-pair">
+              <ZoomableScreenshot
+                src={`${basePath}/screenshots/overview_light.png`}
+                alt="Clean White theme on NeuralFoundry Overview"
+                width={1920}
+                height={1080}
+              >
+                Clean White theme — warm stone canvas with crisp cards and emerald accents.
+              </ZoomableScreenshot>
+              <ZoomableScreenshot
+                src={`${basePath}/screenshots/academy.png`}
+                alt="NeuralFoundry Academy interactive Transformer walkthrough with GPT-2 Small and SmolLM2-135M lessons"
+                width={1920}
+                height={1080}
+              >
+                Academy — interactive forward-pass walkthrough for Classic GPT-2 Small and Modern Decoder (SmolLM2-135M).
+              </ZoomableScreenshot>
+            </div>
             <div className="shots-pair">
               <ZoomableScreenshot
                 src={`${basePath}/screenshots/network_studio.png`}
                 alt="Network Studio canvas with transformer blocks, parameter counts and a model inspector"
-                width={1919}
-                height={1007}
+                width={1920}
+                height={1080}
               >
-                Network Studio — architecture canvas with parameter accounting.
+                Network Studio — architecture canvas with 103 registry components and parameter accounting.
               </ZoomableScreenshot>
               <ZoomableScreenshot
-                src={`${basePath}/screenshots/datasets.png`}
-                alt="Dataset manager with clean-on-import, live operation progress and tokenized corpora"
-                width={1919}
-                height={1007}
+                src={`${basePath}/screenshots/training.png`}
+                alt="Training controller with FIFO queue builder, optimizer, and schedule panels"
+                width={1920}
+                height={1080}
               >
-                Datasets — clean imports, live upload, cleaning, tokenization and audit
-                progress, token counts and inspection. Progress keeps running when you change tabs.
+                Training — schedule, Muon/AdamW optimizers, batch geometry, and FIFO queue staging.
               </ZoomableScreenshot>
             </div>
           </div>
@@ -293,7 +310,7 @@ export default function Home() {
             </p>
           </div>
           <div className="footer-actions">
-            <a className="button" href={RELEASE_URL}>Download 0.1.4</a>
+            <a className="button" href={RELEASE_URL}>Download {RELEASE_VERSION}</a>
             <a className="text-link" href={REPO}>View repository</a>
           </div>
         </footer>

@@ -1490,13 +1490,44 @@ async def handle_attention_map(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 
 
-async def handle_explainer_catalog(request: web.Request) -> web.Response:
-    """Return the fixed pretrained GPT-2 Small configuration and runtime status."""
+def _resolve_academy_module(value: Optional[str]) -> str:
+    raw = str(value or "classic-transformer").strip().lower()
+    if raw in ("modern-decoder", "modern", "smollm2"):
+        return "modern-decoder"
+    if raw in ("encoder-decoder", "encdec", "t5", "flan-t5"):
+        return "encoder-decoder"
+    return "classic-transformer"
+
+
+def _get_academy_runtime(module: str):
+    if module == "modern-decoder":
+        from ..academy.modern_decoder import get_modern_decoder_runtime
+
+        return get_modern_decoder_runtime()
+    if module == "encoder-decoder":
+        from ..academy.t5_encdec import get_t5_encdec_runtime
+
+        return get_t5_encdec_runtime()
     from ..academy.gpt2 import get_gpt2_runtime
 
-    runtime = get_gpt2_runtime()
+    return get_gpt2_runtime()
+
+
+async def handle_explainer_catalog(request: web.Request) -> web.Response:
+    """Return the fixed pretrained Academy model configuration and runtime status."""
+    module = _resolve_academy_module(request.query.get("module"))
+    runtime = _get_academy_runtime(module)
     status = runtime.get_runtime_status()
     cfg = status["config"]
+    if module == "modern-decoder":
+        tok_name = "SmolLM2 BPE (HuggingFaceTB/SmolLM2-135M)"
+        model_label = "Modern Decoder · SmolLM2-135M (RoPE · RMSNorm · GQA · SwiGLU)"
+    elif module == "encoder-decoder":
+        tok_name = "T5 SentencePiece (google/flan-t5-small)"
+        model_label = "Encoder-Decoder · Flan-T5-Small (Bidirectional Enc + Cross-Attn Dec)"
+    else:
+        tok_name = "GPT-2 BPE (openai-community/gpt2)"
+        model_label = "GPT-2 Small (openai-community/gpt2 · Pretrained 124M)"
     return web.json_response({
         "architectures": [],
         "checkpoints": [],
@@ -1504,10 +1535,10 @@ async def handle_explainer_catalog(request: web.Request) -> web.Response:
             "vocab_size": cfg["vocab_size"],
             "bos_token_id": cfg["bos_token_id"],
             "eos_token_id": cfg["eos_token_id"],
-            "name": "GPT-2 BPE (openai-community/gpt2)",
+            "name": tok_name,
         },
         "default_model": {
-            "label": "GPT-2 Small (openai-community/gpt2 · Pretrained 124M)",
+            "label": model_label,
             "source": "pretrained",
         },
         "runtime": status,
@@ -1515,12 +1546,11 @@ async def handle_explainer_catalog(request: web.Request) -> web.Response:
 
 
 async def handle_explainer_forward(request: web.Request) -> web.Response:
-    """Run one real GPT-2 Small forward pass instrumented for Academy."""
+    """Run one real Academy forward pass instrumented for visualization."""
     from ..academy.gpt2 import (
         AcademyBusyError,
         AcademySuspendedError,
         Gpt2LoadError,
-        get_gpt2_runtime,
     )
 
     try:
@@ -1537,10 +1567,22 @@ async def handle_explainer_forward(request: web.Request) -> web.Response:
     layer_index = int(data.get("layer_index", 0) or 0)
     head_index = int(data.get("head_index", 0) or 0)
     mode = str(data.get("mode") or "visualization")
+    module = _resolve_academy_module(data.get("module") or request.query.get("module"))
+    target_prompt = data.get("target_prompt")
 
-    runtime = get_gpt2_runtime()
+    runtime = _get_academy_runtime(module)
 
     def _run() -> Dict[str, Any]:
+        if module == "encoder-decoder":
+            return runtime.forward_pass(
+                prompt,
+                target_prompt=str(target_prompt) if target_prompt is not None else None,
+                mode=mode,
+                layer_index=layer_index,
+                head_index=head_index,
+                max_tokens=max_tokens,
+                vector_dims=vector_dims,
+            )
         return runtime.forward_pass(
             prompt,
             mode=mode,
@@ -1562,36 +1604,43 @@ async def handle_explainer_forward(request: web.Request) -> web.Response:
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except Exception as exc:
-        logger.exception("Academy GPT-2 forward pass failed")
+        logger.exception("Academy forward pass failed")
         return web.json_response({"error": str(exc)}, status=500)
 
     return web.json_response(payload)
 
 
 async def handle_explainer_vocabulary(request: web.Request) -> web.Response:
-    """Decoded GPT-2 50,257-token vocabulary kept on CPU."""
-    from ..academy.gpt2 import get_gpt2_runtime
+    """Decoded Academy tokenizer vocabulary kept on CPU."""
+    modern = _resolve_academy_module(request.query.get("module"))
+    runtime = _get_academy_runtime(modern)
 
     try:
         loop = asyncio.get_running_loop()
-        tokens = await loop.run_in_executor(None, get_gpt2_runtime().get_vocabulary)
+        tokens = await loop.run_in_executor(None, runtime.get_vocabulary)
         return web.json_response({"tokens": tokens, "totals": len(tokens)})
     except Exception as exc:
-        logger.error("Academy GPT-2 vocabulary failed: %s", exc)
+        logger.error("Academy vocabulary failed: %s", exc)
         return web.json_response({"error": str(exc)}, status=500)
 
 
 async def handle_explainer_architecture(request: web.Request) -> web.Response:
-    """Return the verified GPT-2 Small architecture summary."""
-    from ..academy.gpt2 import get_gpt2_runtime
-
-    return web.json_response(get_gpt2_runtime().get_architecture_summary())
+    """Return the verified Academy architecture summary."""
+    module_param = request.query.get("module")
+    if not module_param:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                module_param = body.get("module")
+        except Exception:
+            pass
+    modern = _resolve_academy_module(module_param)
+    return web.json_response(_get_academy_runtime(modern).get_architecture_summary())
 
 
 async def handle_academy_gpt2_status(request: web.Request) -> web.Response:
-    from ..academy.gpt2 import get_gpt2_runtime
-
-    return web.json_response(get_gpt2_runtime().get_runtime_status())
+    modern = _resolve_academy_module(request.query.get("module"))
+    return web.json_response(_get_academy_runtime(modern).get_runtime_status())
 
 
 async def handle_academy_gpt2_load(request: web.Request) -> web.Response:
@@ -1599,12 +1648,22 @@ async def handle_academy_gpt2_load(request: web.Request) -> web.Response:
         AcademyBusyError,
         AcademySuspendedError,
         Gpt2LoadError,
-        get_gpt2_runtime,
     )
+
+    module_param = request.query.get("module")
+    if not module_param:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                module_param = body.get("module")
+        except Exception:
+            pass
+    modern = _resolve_academy_module(module_param)
+    runtime = _get_academy_runtime(modern)
 
     try:
         loop = asyncio.get_running_loop()
-        status = await loop.run_in_executor(None, get_gpt2_runtime().load_model)
+        status = await loop.run_in_executor(None, runtime.load_model)
         return web.json_response(status)
     except AcademySuspendedError as exc:
         return web.json_response({"error": str(exc), "suspended": True}, status=409)
@@ -1613,21 +1672,32 @@ async def handle_academy_gpt2_load(request: web.Request) -> web.Response:
     except Gpt2LoadError as exc:
         return web.json_response({"error": str(exc)}, status=503)
     except Exception as exc:
-        logger.exception("Academy GPT-2 load failed")
+        logger.exception("Academy model load failed")
         return web.json_response({"error": str(exc)}, status=500)
 
 
 async def handle_academy_gpt2_unload(request: web.Request) -> web.Response:
-    from ..academy.gpt2 import AcademyBusyError, get_gpt2_runtime
+    from ..academy.gpt2 import AcademyBusyError
+
+    module_param = request.query.get("module")
+    if not module_param:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                module_param = body.get("module")
+        except Exception:
+            pass
+    modern = _resolve_academy_module(module_param)
+    runtime = _get_academy_runtime(modern)
 
     try:
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(None, get_gpt2_runtime().unload_model)
+        result = await loop.run_in_executor(None, runtime.unload_model)
         return web.json_response(result)
     except AcademyBusyError as exc:
         return web.json_response({"error": str(exc), "busy": True}, status=409)
     except Exception as exc:
-        logger.exception("Academy GPT-2 unload failed")
+        logger.exception("Academy model unload failed")
         return web.json_response({"error": str(exc)}, status=500)
 
 

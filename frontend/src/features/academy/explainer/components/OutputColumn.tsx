@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import type { Candidate, SamplingOptions } from "../sampling";
 import { Column } from "./Column";
+import { OutputLogitsModal } from "./OutputLogitsModal";
 import styles from "../explainer.module.css";
 
 interface OutputColumnProps {
@@ -30,6 +31,7 @@ export function OutputColumn({
   hasLogits,
 }: OutputColumnProps) {
   const listRef = useRef<HTMLOListElement | null>(null);
+  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
 
   useEffect(() => {
     const list = listRef.current;
@@ -66,7 +68,10 @@ export function OutputColumn({
               <li
                 key={candidate.id}
                 className={[styles.probRow, highlight !== null && sampled?.id === candidate.id ? styles.probRowActive : ""].join(" ")}
+                style={{ cursor: "pointer" }}
+                title="Click to animate logit → temperature → softmax"
                 onMouseEnter={() => onHighlight(null)}
+                onClick={() => setSelectedCandidate(candidate)}
               >
                 <span className={styles.probToken}>{candidate.token.replace(/ /g, "·") || "∅"}</span>
                 <span className={styles.probTrack}>
@@ -81,8 +86,7 @@ export function OutputColumn({
             ))}
           </ol>
           <p className={styles.vectorExplain}>
-            Bars come from the network's own logits at the last position. Sampling is client-side, so moving the sliders never fakes a
-            new forward pass.
+            Click any candidate bar to animate logits → T scaling → softmax. Sliders update probabilities live without re-running the model.
           </p>
         </div>
       ) : (
@@ -90,6 +94,15 @@ export function OutputColumn({
           {hasLogits ? "No tokens survived the current top-k / top-p settings." : "Real logits require a forward pass: pick Live model and run a prompt."}
         </p>
       )}
+      {selectedCandidate !== null && candidates.length > 0 ? (
+        <OutputLogitsModal
+          candidates={candidates}
+          selectedCandidate={selectedCandidate}
+          sampling={sampling}
+          reducedMotion={reducedMotion}
+          onClose={() => setSelectedCandidate(null)}
+        />
+      ) : null}
     </Column>
   );
 }

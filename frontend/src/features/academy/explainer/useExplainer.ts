@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { explainerApi } from "./explainerApi";
+import { explainerApi, type AcademyModuleId } from "./explainerApi";
 import { DEFAULT_SAMPLING, type SamplingOptions } from "./sampling";
 import type { ExplainerArchitecture, ExplainerCatalog, ExplainerPayload, Gpt2RuntimeStatus } from "./types";
 
@@ -10,6 +10,7 @@ export type ExplainerMode = "live" | "architecture" | "demo";
 
 export interface RunRequest {
   prompt: string;
+  targetPrompt?: string;
   networkId: string | null;
   checkpoint: string | null;
   layerIndex: number;
@@ -41,22 +42,53 @@ export interface ExplainerState {
   unloadModel: () => Promise<void>;
 }
 
-export function useExplainer(): ExplainerState {
+export function useExplainer(moduleId: AcademyModuleId = "classic-transformer"): ExplainerState {
   const [catalog, setCatalog] = useState<ExplainerCatalog | null>(null);
   const [architecture, setArchitecture] = useState<ExplainerArchitecture | null>(null);
   const [payload, setPayload] = useState<ExplainerPayload | null>(null);
   const [vocabulary, setVocabulary] = useState<string[]>([]);
   const [status, setStatus] = useState<ExplainerStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<ExplainerMode>("live");
+  const [mode, setModeState] = useState<ExplainerMode>(() => {
+    if (typeof window === "undefined") return "live";
+    const saved = window.localStorage.getItem("nf_academy_mode");
+    return saved === "demo" || saved === "architecture" || saved === "live" ? saved : "live";
+  });
+  const setMode = useCallback((next: ExplainerMode) => {
+    setModeState(next);
+    try {
+      window.localStorage.setItem("nf_academy_mode", next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [sampling, setSampling] = useState<SamplingOptions>(DEFAULT_SAMPLING);
   const [lastRequest, setLastRequest] = useState<RunRequest | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<Gpt2RuntimeStatus | null>(null);
   const requestId = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestId.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    requestId.current += 1;
+    setPayload(null);
+    setArchitecture(null);
+    setVocabulary([]);
+    setLastRequest(null);
+    setStatus("idle");
+    setError(null);
+  }, [moduleId]);
 
   const reloadCatalog = useCallback(async () => {
     try {
-      const cat = await explainerApi.catalog();
+      const cat = await explainerApi.catalog(moduleId);
       setCatalog(cat);
       if ("runtime" in cat && (cat as unknown as { runtime?: Gpt2RuntimeStatus }).runtime) {
         setRuntimeStatus((cat as unknown as { runtime: Gpt2RuntimeStatus }).runtime);
@@ -64,36 +96,36 @@ export function useExplainer(): ExplainerState {
     } catch (err) {
       setError(err instanceof Error ? err.message : "The explainer endpoints are unreachable.");
     }
-  }, []);
+  }, [moduleId]);
 
   const refreshRuntimeStatus = useCallback(async () => {
     try {
-      const next = await explainerApi.runtimeStatus();
+      const next = await explainerApi.runtimeStatus(moduleId);
       setRuntimeStatus(next);
     } catch {
       // Optional telemetry endpoint; do not fail if unavailable in unit test mocks.
     }
-  }, []);
+  }, [moduleId]);
 
   const loadModel = useCallback(async () => {
     setError(null);
     try {
-      const next = await explainerApi.loadModel();
+      const next = await explainerApi.loadModel(moduleId);
       setRuntimeStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load GPT-2 Small.");
+      setError(err instanceof Error ? err.message : "Could not load Academy model.");
     }
-  }, []);
+  }, [moduleId]);
 
   const unloadModel = useCallback(async () => {
     setError(null);
     try {
-      const res = await explainerApi.unloadModel();
+      const res = await explainerApi.unloadModel(moduleId);
       setRuntimeStatus(res.status);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not unload GPT-2 Small.");
+      setError(err instanceof Error ? err.message : "Could not unload Academy model.");
     }
-  }, []);
+  }, [moduleId]);
 
   useEffect(() => {
     void reloadCatalog();
@@ -101,10 +133,10 @@ export function useExplainer(): ExplainerState {
 
   const ensureVocabulary = useCallback(async () => {
     if (vocabulary.length) return vocabulary;
-    const data = await explainerApi.vocabulary();
+    const data = await explainerApi.vocabulary(moduleId);
     setVocabulary(data.tokens);
     return data.tokens;
-  }, [vocabulary]);
+  }, [vocabulary, moduleId]);
 
   const run = useCallback(async (request: RunRequest) => {
     const id = requestId.current + 1;
@@ -118,10 +150,12 @@ export function useExplainer(): ExplainerState {
         checkpoint: request.checkpoint,
         layer_index: request.layerIndex,
         head_index: request.headIndex,
+        ...(request.targetPrompt !== undefined ? { target_prompt: request.targetPrompt } : {}),
+        ...(moduleId !== "classic-transformer" ? { module: moduleId } : {}),
         max_tokens: request.maxTokens ?? 16,
         vector_dims: request.vectorDims ?? 64,
       });
-      if (requestId.current !== id) return null;
+      if (!mountedRef.current || requestId.current !== id) return null;
       setPayload(next);
       if (next.runtime) setRuntimeStatus(next.runtime);
       setArchitecture(null);
@@ -130,12 +164,12 @@ export function useExplainer(): ExplainerState {
       void ensureVocabulary().catch(() => undefined);
       return next;
     } catch (err) {
-      if (requestId.current !== id) return null;
+      if (!mountedRef.current || requestId.current !== id) return null;
       setStatus("error");
       setError(err instanceof Error ? err.message : "The forward pass failed.");
       return null;
     }
-  }, [ensureVocabulary]);
+  }, [ensureVocabulary, moduleId]);
 
   const rerunLayer = useCallback(async (layerIndex: number) => {
     if (!lastRequest) return;
@@ -155,7 +189,11 @@ export function useExplainer(): ExplainerState {
     // Architecture mode must not keep showing the previous run's activations.
     setPayload(null);
     try {
-      const data = await explainerApi.architecture({ network_id: networkId, checkpoint });
+      const data = await explainerApi.architecture({
+        network_id: networkId,
+        checkpoint,
+        ...(moduleId !== "classic-transformer" ? { module: moduleId } : {}),
+      });
       if (requestId.current !== id) return;
       setArchitecture(data);
       setStatus("ready");

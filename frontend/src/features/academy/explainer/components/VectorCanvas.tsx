@@ -14,6 +14,7 @@ interface VectorCanvasProps {
   gap?: number;
   highlight?: number | null;
   onHoverToken?: (index: number | null) => void;
+  onSelectToken?: (index: number) => void;
   compact?: boolean;
 }
 
@@ -31,6 +32,7 @@ export function VectorCanvas({
   gap = 3,
   highlight = null,
   onHoverToken,
+  onSelectToken,
   compact = false,
 }: VectorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -88,6 +90,7 @@ export function VectorCanvas({
     <canvas
       ref={canvasRef}
       className={compact ? styles.vectorCanvasCompact : styles.vectorCanvas}
+      style={onSelectToken ? { cursor: "pointer" } : undefined}
       role="img"
       aria-label={label}
       onMouseMove={(event) => {
@@ -95,6 +98,13 @@ export function VectorCanvas({
         const bounds = event.currentTarget.getBoundingClientRect();
         const index = Math.floor((event.clientX - bounds.left) / (band + gap));
         onHoverToken(index >= 0 && index < grid.rows.length ? index : null);
+      }}
+      onClick={(event) => {
+        if (!onSelectToken || !grid || grid.rows.length === 0) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const raw = Math.floor((event.clientX - bounds.left) / (band + gap));
+        const index = Math.min(grid.rows.length - 1, Math.max(0, raw));
+        onSelectToken(index);
       }}
       onMouseLeave={() => onHoverToken?.(null)}
     />

@@ -282,9 +282,9 @@ export const EvaluationView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-3 font-mono text-xs max-w-[1600px] mx-auto animate-in fade-in duration-150">
+    <div className="space-y-5 text-[13px] max-w-[1440px] mx-auto animate-in fade-in duration-150">
       {/* Top Header Mode Toggle */}
-      <div className="panel p-3 bg-[#202020] border-[#333333] flex flex-wrap items-center justify-between gap-3">
+      <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <div className="w-7 h-7 rounded bg-[#262626] border border-[#333333] flex items-center justify-center shrink-0 text-[#F2F2F2]">
             <FlaskConical className="w-3.5 h-3.5" />

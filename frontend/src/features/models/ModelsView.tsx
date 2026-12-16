@@ -62,8 +62,8 @@ export const ModelsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 font-mono text-xs">
-      <div className="panel p-3.5 bg-[#202020] border-[#333333] flex items-center justify-between gap-3">
+    <div className="space-y-5 max-w-[1440px] mx-auto text-[13px]">
+      <div className="panel p-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <Boxes className="w-4 h-4 text-[#A3A3A3]" />
           <div>

@@ -880,9 +880,9 @@ export const TrainingView: React.FC = () => {
   const nextValStep = latestMetric?.next_val_step ?? (currentStep > 0 ? currentStep + (scheduledInterval - (currentStep % scheduledInterval)) : scheduledInterval);
 
   return (
-    <div className="space-y-3 font-mono text-xs">
+    <div className="space-y-5 max-w-[1440px] mx-auto text-[13px]">
       {/* Top Header & Actions Controller Bar */}
-      <div className="panel p-3 bg-[#202020] border-[#333333] flex flex-wrap items-center justify-between gap-3">
+      <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <StatusIndicator state={effectiveState} size="md" />
           <div className="flex flex-col">

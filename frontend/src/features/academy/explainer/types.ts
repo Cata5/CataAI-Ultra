@@ -12,6 +12,9 @@ export interface VectorGrid {
 
 export interface AttentionDetail {
   kind: "mha" | "mqa" | "gqa";
+  stream_kind?: "cross" | "encoder_self" | "decoder_self";
+  row_tokens?: string[];
+  col_tokens?: string[];
   n_heads: number;
   n_kv_heads: number;
   group_size: number;
@@ -29,6 +32,8 @@ export interface AttentionDetail {
   v_proj: VectorGrid;
   q: VectorGrid;
   k: VectorGrid;
+  q_pre_rope?: VectorGrid | null;
+  k_pre_rope?: VectorGrid | null;
   v: VectorGrid;
   kv_shared_by_heads: number[];
   scores: Array<Array<number | null>>;
@@ -78,6 +83,11 @@ export interface LayerDetail {
   conv: VectorGrid | null;
   residual_after_attention: VectorGrid | null;
   attention?: AttentionDetail;
+  attention_streams?: {
+    cross: AttentionDetail | null;
+    encoder_self: AttentionDetail | null;
+    decoder_self: AttentionDetail | null;
+  };
   mlp?: MlpDetail;
   reason?: string;
   verification: LayerVerification;

@@ -42,20 +42,20 @@ export const MetricCard: React.FC<MetricCardProps> = ({
   return (
     <div
       className={cn(
-        "panel group p-3 flex flex-col justify-between transition-colors bg-[#202020] border-[#333333] hover:border-[#404040]",
+        "panel group p-4 flex flex-col justify-between transition-colors hover:border-[var(--border-strong)]",
         className
       )}
     >
       <div className="flex items-center justify-between gap-2">
         <span
-          className="font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#737373] truncate"
+          className="text-[12.5px] font-medium text-[var(--text-secondary)] truncate"
           title={hint || title}
         >
           {title}
         </span>
         {icon && (
           <span
-            className="shrink-0 text-[#737373] transition-colors group-hover:text-[#A3A3A3]"
+            className="shrink-0 text-[var(--text-muted)] transition-colors group-hover:text-[var(--text-secondary)]"
             aria-hidden="true"
           >
             {icon}
@@ -63,16 +63,16 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         )}
       </div>
 
-      <div className="mt-1.5 min-h-[26px] flex items-baseline gap-1.5">
+      <div className="mt-2 min-h-[30px] flex items-baseline gap-1.5">
         {loading ? (
-          <span className="skeleton block h-5 w-20" aria-label="Loading value" />
+          <span className="skeleton block h-6 w-24" aria-label="Loading value" />
         ) : (
           <>
-            <span className="font-mono-num text-[20px] leading-none font-medium tracking-tight text-[#F2F2F2] truncate">
+            <span className="font-mono-num text-[24px] leading-none font-semibold tracking-tight text-[var(--text-primary)] truncate">
               {value}
             </span>
             {unit && (
-              <span className="font-mono text-[10px] text-[#737373] shrink-0">
+              <span className="font-mono text-[11.5px] text-[var(--text-muted)] shrink-0">
                 {unit}
               </span>
             )}
@@ -81,20 +81,20 @@ export const MetricCard: React.FC<MetricCardProps> = ({
       </div>
 
       {(subtitle || trendValue) && (
-        <div className="mt-2 pt-1.5 border-t border-[#262626] flex items-center justify-between gap-2 min-h-[18px]">
+        <div className="mt-3 pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 min-h-[20px]">
           {subtitle && (
-            <span className="truncate font-mono text-[10px] text-[#737373]" title={subtitle}>
+            <span className="truncate text-[12px] text-[var(--text-muted)]" title={subtitle}>
               {subtitle}
             </span>
           )}
           {trendValue && (
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.2 font-mono text-[9px] font-medium",
+                "inline-flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-medium",
                 TREND_STYLE[trend]
               )}
             >
-              <TrendIcon className="w-2.5 h-2.5" aria-hidden="true" />
+              <TrendIcon className="w-3 h-3" aria-hidden="true" />
               {trendValue}
             </span>
           )}

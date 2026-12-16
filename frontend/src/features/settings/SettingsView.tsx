@@ -325,14 +325,78 @@ const handleSave = async () => {
     }
   };
 
+  const [uiTheme, setUiTheme] = useState<"dark" | "light">("dark");
+
+  useEffect(() => {
+    const syncTheme = () => {
+      const saved = localStorage.getItem("llm_maker_theme");
+      setUiTheme(saved === "light" ? "light" : "dark");
+    };
+    syncTheme();
+    window.addEventListener("nf-theme-change", syncTheme);
+    return () => window.removeEventListener("nf-theme-change", syncTheme);
+  }, []);
+
+  const applyUiTheme = (next: "dark" | "light") => {
+    setUiTheme(next);
+    localStorage.setItem("llm_maker_theme", next);
+    document.documentElement.setAttribute("data-theme", next);
+    window.dispatchEvent(new Event("nf-theme-change"));
+  };
+
   return (
-    <div className="space-y-4 font-mono text-xs">
+    <div className="space-y-5 max-w-[1440px] mx-auto text-[13px]">
+      {/* Appearance Theme Switcher */}
+      <section className="panel p-5">
+        <div className="panel-header">
+          <h3 className="panel-title">Appearance</h3>
+          <span className="tech-badge">{uiTheme === "light" ? "Clean White" : "Dark Graphite"}</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => applyUiTheme("dark")}
+            className={`p-4 rounded-[12px] border text-left transition-all flex items-center justify-between ${
+              uiTheme === "dark"
+                ? "border-[var(--accent)] bg-[var(--bg-elevated)]"
+                : "border-[var(--border-default)] bg-[var(--bg-secondary)] hover:border-[var(--border-strong)]"
+            }`}
+          >
+            <div>
+              <div className="text-[14px] font-semibold text-[var(--text-primary)]">Dark Graphite</div>
+              <div className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+                Low-glare warm charcoal workstation
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-lg bg-[#141619] border border-white/15 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyUiTheme("light")}
+            className={`p-4 rounded-[12px] border text-left transition-all flex items-center justify-between ${
+              uiTheme === "light"
+                ? "border-[var(--accent)] bg-[var(--bg-elevated)]"
+                : "border-[var(--border-default)] bg-[var(--bg-secondary)] hover:border-[var(--border-strong)]"
+            }`}
+          >
+            <div>
+              <div className="text-[14px] font-semibold text-[var(--text-primary)]">Clean White</div>
+              <div className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+                Warm stone canvas with crisp white cards
+              </div>
+            </div>
+            <span className="w-8 h-8 rounded-lg bg-[#FFFFFF] border border-[#D4D1C7] shrink-0" />
+          </button>
+        </div>
+      </section>
+
       {/* Header */}
-      <div className="panel p-3.5 bg-[#202020] border-[#333333] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Settings className="w-4 h-4 text-[#A3A3A3]" />
+      <div className="panel p-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Settings className="w-4 h-4 text-[var(--text-secondary)]" />
           <div>
-            <h3 className="font-semibold text-[#F2F2F2] uppercase tracking-wider text-xs">
+            <h3 className="font-semibold text-[var(--text-primary)] text-[14px]">
               SYSTEM SETTINGS & HARDWARE MONITORING POLICY
             </h3>
             <p className="text-[11px] text-[#737373]">

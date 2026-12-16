@@ -6,8 +6,6 @@ import {
   Search,
   Bell,
   Cpu,
-  Wifi,
-  WifiOff,
   Briefcase,
   ChevronDown,
   Sun,
@@ -136,11 +134,15 @@ export const Topbar: React.FC = () => {
   }, [recentAlerts, persistedAlerts]);
 
   useEffect(() => {
-    const saved = localStorage.getItem("llm_maker_theme") as "dark" | "light" | null;
-    if (saved) {
-      setTheme(saved);
-      document.documentElement.setAttribute("data-theme", saved);
-    }
+    const applySaved = () => {
+      const saved = localStorage.getItem("llm_maker_theme") as "dark" | "light" | null;
+      const resolved = saved === "light" ? "light" : "dark";
+      setTheme(resolved);
+      document.documentElement.setAttribute("data-theme", resolved);
+    };
+    applySaved();
+    window.addEventListener("nf-theme-change", applySaved);
+    return () => window.removeEventListener("nf-theme-change", applySaved);
   }, []);
 
   const toggleTheme = () => {
@@ -148,6 +150,7 @@ export const Topbar: React.FC = () => {
     setTheme(next);
     localStorage.setItem("llm_maker_theme", next);
     document.documentElement.setAttribute("data-theme", next);
+    window.dispatchEvent(new Event("nf-theme-change"));
   };
 
   // Fetch workspaces
@@ -215,82 +218,77 @@ export const Topbar: React.FC = () => {
 
   const navMeta = TITLES[pathname] || { section: "Workspace", title: "Overview" };
   const effectiveState = status?.state || currentState || "IDLE";
+  const activeStep = status?.latest_metrics?.step ?? 0;
+  const activeLoss = status?.latest_metrics?.loss;
+  const isTrainingLive = effectiveState === "RUNNING" || effectiveState === "PAUSED";
 
   return (
     <>
-      <header className="h-11 min-h-[44px] border-b border-[#333333] bg-[#171717] px-3.5 flex items-center justify-between select-none z-20">
-        {/* Left: Breadcrumbs */}
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-[#737373]">
+      <header className="h-14 min-h-[56px] border-b border-[var(--border-default)] bg-[var(--bg-sidebar)] px-5 flex items-center justify-between gap-4 select-none z-20">
+        {/* Left: Page Title */}
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="hidden lg:inline text-[13px] text-[var(--text-muted)]">
             {navMeta.section}
           </span>
-          <span className="text-[#404040]">/</span>
-          <h1 className="font-medium text-[#F2F2F2] tracking-tight">
+          <span className="hidden lg:inline text-[var(--border-strong)]">/</span>
+          <h1 className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
             {navMeta.title}
           </h1>
         </div>
 
-        {/* Center: Command Palette Trigger */}
+        {/* Center: Search / Command Palette Trigger */}
         <button
           onClick={() => setIsCommandOpen(true)}
-          className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded bg-[#1B1B1B] border border-[#333333] text-[#737373] hover:border-[#404040] hover:text-[#A3A3A3] transition-colors text-xs w-64 justify-between"
+          className="hidden md:flex items-center gap-2.5 px-3.5 h-9 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)] transition-colors text-[13px] w-72 lg:w-80 justify-between"
         >
-          <span className="flex items-center gap-1.5 truncate">
-            <Search className="w-3.5 h-3.5" />
+          <span className="flex items-center gap-2 truncate">
+            <Search className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Search commands, models...</span>
           </span>
-          <kbd className="px-1 py-0.2 rounded bg-[#262626] text-[10px] text-[#A3A3A3] border border-[#333333]">
+          <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[11px] font-mono text-[var(--text-secondary)] border border-[var(--border-subtle)]">
             Ctrl+K
           </kbd>
         </button>
 
-        {/* Right: State, Telemetry & Actions */}
+        {/* Right: Consolidated Live Run + Hardware Telemetry & Actions */}
         <div className="flex items-center gap-2">
-          {/* Worker Run State Pill */}
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1B1B1B] border border-[#333333] text-xs font-mono">
-            <span className="text-[10px] text-[#737373] uppercase">STATE</span>
+          {/* Consolidated Run State + Step/Loss + GPU Pill (replaces bottom StatusBar) */}
+          <div className="flex items-center gap-2.5 px-3 h-9 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] text-[12.5px]">
             <StatusIndicator state={effectiveState} size="sm" />
-          </div>
-
-          {/* Quick GPU Telemetry Pill */}
-          {telemetry && (
-            <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1B1B1B] border border-[#333333] text-xs font-mono">
-              <Cpu className="w-3.5 h-3.5 text-[#A3A3A3]" />
-              <span className="text-[#F2F2F2] font-mono-num font-medium">
-                {telemetry.gpu_utilization_pct != null || telemetry.gpu_util_percent != null
-                  ? `${Math.round(telemetry.gpu_utilization_pct ?? telemetry.gpu_util_percent ?? 0)}%`
-                  : telemetry.cuda_available === false
-                  ? `CPU${telemetry.cpu_threads ? ` · ${telemetry.cpu_threads}T` : ""}`
-                  : "—"}
-              </span>
-              {telemetry.total_vram_mb != null && (
-                <>
-                  <span className="text-[#404040]">|</span>
-                  <span className="text-[#A3A3A3] font-mono-num">
-                    {Math.round(telemetry.used_vram_mb ?? 0)} MB
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* WebSocket Link Status */}
-          <div
-            className="flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-mono border"
-            style={{
-              borderColor: isConnected ? "rgba(74, 222, 128, 0.25)" : "rgba(248, 113, 113, 0.25)",
-              backgroundColor: isConnected ? "rgba(74, 222, 128, 0.06)" : "rgba(248, 113, 113, 0.06)",
-            }}
-            title={isConnected ? "WebSocket Connected" : "WebSocket Disconnected"}
-          >
-            {isConnected ? (
-              <Wifi className="w-3 h-3 text-[#4ade80]" />
-            ) : (
-              <WifiOff className="w-3 h-3 text-[#f87171]" />
+            {isTrainingLive && activeStep > 0 && (
+              <>
+                <span className="text-[var(--border-strong)]">·</span>
+                <span className="font-mono text-[12px] text-[var(--text-primary)] tabular-nums">
+                  Step {activeStep.toLocaleString()}
+                  {activeLoss != null ? ` · ${Number(activeLoss).toFixed(3)}` : ""}
+                </span>
+              </>
             )}
-            <span className="text-[10px] font-medium text-[#F2F2F2]">
-              {isConnected ? "LIVE" : "OFFLINE"}
-            </span>
+            {telemetry && (
+              <>
+                <span className="hidden sm:inline text-[var(--border-strong)]">|</span>
+                <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[12px] text-[var(--text-secondary)] tabular-nums">
+                  <Cpu className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span className="text-[var(--text-primary)] font-medium">
+                    {telemetry.gpu_utilization_pct != null || telemetry.gpu_util_percent != null
+                      ? `${Math.round(telemetry.gpu_utilization_pct ?? telemetry.gpu_util_percent ?? 0)}%`
+                      : telemetry.cuda_available === false
+                      ? `CPU${telemetry.cpu_threads ? ` ${telemetry.cpu_threads}T` : ""}`
+                      : "—"}
+                  </span>
+                  {telemetry.total_vram_mb != null && (
+                    <span className="text-[var(--text-muted)]">
+                      {Math.round(telemetry.used_vram_mb ?? 0)}/{Math.round(telemetry.total_vram_mb)} MB
+                    </span>
+                  )}
+                </span>
+              </>
+            )}
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: isConnected ? "var(--status-success)" : "var(--status-error)" }}
+              title={isConnected ? "Telemetry stream connected" : "Telemetry stream disconnected"}
+            />
           </div>
 
           {/* Alerts Bell */}
@@ -451,14 +449,14 @@ export const Topbar: React.FC = () => {
           <button
             type="button"
             onClick={toggleTheme}
-            className="p-1.5 rounded text-[#737373] hover:text-[#F2F2F2] hover:bg-[#202020] transition-colors"
-            title={theme === "dark" ? "Switch to White Theme" : "Switch to Dark Theme"}
+            className="h-9 w-9 flex items-center justify-center rounded-full bg-[var(--bg-secondary)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+            title={theme === "dark" ? "Switch to Clean White Theme" : "Switch to Dark Graphite Theme"}
             aria-label="Toggle theme"
           >
             {theme === "dark" ? (
-              <Sun className="w-3.5 h-3.5 text-[#A3A3A3]" />
+              <Sun className="w-4 h-4" />
             ) : (
-              <Moon className="w-3.5 h-3.5 text-[#111827]" />
+              <Moon className="w-4 h-4" />
             )}
           </button>
         </div>

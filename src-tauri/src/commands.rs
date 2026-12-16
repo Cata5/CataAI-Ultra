@@ -3841,60 +3841,96 @@ fn academy_training_active(state: &AppState) -> bool {
     state.supervisor.is_running()
 }
 
-#[tauri::command]
-pub fn academy_explainer_catalog(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state
-        .academy
-        .request("catalog", serde_json::json!({}), academy_training_active(&state))
-}
-
-#[tauri::command]
-pub fn academy_explainer_vocabulary(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state.academy.request(
-        "vocabulary",
-        serde_json::json!({}),
-        academy_training_active(&state),
-    )
-}
-
-#[tauri::command]
-pub fn academy_explainer_forward(
-    state: State<AppState>,
+async fn run_academy_request(
+    state: State<'_, AppState>,
+    action: &'static str,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    state
-        .academy
-        .request("forward", payload, academy_training_active(&state))
+    let academy = Arc::clone(&state.academy);
+    let training_active = academy_training_active(&state);
+    tokio::task::spawn_blocking(move || academy.request(action, payload, training_active))
+        .await
+        .map_err(|err| format!("Academy GPT-2 task failed: {err}"))?
 }
 
 #[tauri::command]
-pub fn academy_explainer_architecture(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state.academy.request(
-        "architecture",
-        serde_json::json!({}),
-        academy_training_active(&state),
-    )
+pub async fn academy_explainer_catalog(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "catalog", payload).await
 }
 
 #[tauri::command]
-pub fn academy_gpt2_status(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state
-        .academy
-        .request("status", serde_json::json!({}), academy_training_active(&state))
+pub async fn academy_explainer_vocabulary(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "vocabulary", payload).await
 }
 
 #[tauri::command]
-pub fn academy_gpt2_load(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state
-        .academy
-        .request("load", serde_json::json!({}), academy_training_active(&state))
+pub async fn academy_explainer_forward(
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    run_academy_request(state, "forward", payload).await
 }
 
 #[tauri::command]
-pub fn academy_gpt2_unload(state: State<AppState>) -> Result<serde_json::Value, String> {
-    state
-        .academy
-        .request("unload", serde_json::json!({}), academy_training_active(&state))
+pub async fn academy_explainer_architecture(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "architecture", payload).await
+}
+
+#[tauri::command]
+pub async fn academy_gpt2_status(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "status", payload).await
+}
+
+#[tauri::command]
+pub async fn academy_gpt2_load(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "load", payload).await
+}
+
+#[tauri::command]
+pub async fn academy_gpt2_unload(
+    state: State<'_, AppState>,
+    module: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let payload = match module {
+        Some(m) => serde_json::json!({ "module": m }),
+        None => serde_json::json!({}),
+    };
+    run_academy_request(state, "unload", payload).await
 }
 
 #[cfg(test)]

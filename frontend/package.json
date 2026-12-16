@@ -1,6 +1,6 @@
 {
   "name": "llm-maker-frontend",
-  "version": "0.1.52",
+  "version": "0.2.0-beta.1",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
@@ -15,11 +15,13 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@tanstack/react-query": "^5.107.1",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "@types/katex": "^0.16.8",
     "@xyflow/react": "^12.12.1",
     "chart.js": "^4.6.1",
     "clsx": "^2.1.1",
     "framer-motion": "^14.14.0",
     "gsap": "^3.15.1",
+    "katex": "^0.19.1",
     "lucide-react": "^1.73.0",
     "next": "16.4.6",
     "react": "19.3.0",

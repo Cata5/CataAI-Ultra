@@ -5,10 +5,11 @@ import gsap from "gsap";
 import { STAGES, stageById, type Stage } from "../stages";
 import { computeProbabilities, mulberry32, pickCandidate } from "../sampling";
 import { useExplainer, type ExplainerMode } from "../useExplainer";
+import type { AcademyModuleId } from "../explainerApi";
 import { useReducedMotion } from "../useReducedMotion";
 import { useFlowAnchors } from "../flow/useFlowAnchors";
 import { FlowSankey } from "../flow/FlowSankey";
-import { AttentionColumn } from "./AttentionColumn";
+import { AttentionColumn, type AttentionStreamKey } from "./AttentionColumn";
 import { EmbeddingColumn } from "./EmbeddingColumn";
 import { LayerRail } from "./LayerRail";
 import { MlpColumn } from "./MlpColumn";
@@ -18,6 +19,7 @@ import { ProbabilityInspector } from "./ProbabilityInspector";
 import { QkvColumn } from "./QkvColumn";
 import { StageRail } from "./StageRail";
 import { TextbookPanel } from "./TextbookPanel";
+import { TokenEmbeddingModal } from "./TokenEmbeddingModal";
 import { TokensColumn } from "./TokensColumn";
 import styles from "../explainer.module.css";
 
@@ -57,15 +59,59 @@ function hashString(value: string): number {
   return hash >>> 0;
 }
 
-export function ExplainerWorkbench() {
-  const ex = useExplainer();
+const PREFS_KEY = "nf_academy_prefs";
+
+function loadAcademyPrefs(): { level?: DisclosureLevel; stageId?: string; prompt?: string } {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const ENCDEC_EXAMPLES = [
+  "Translate English to French: The cat sat on the mat.",
+  "Answer: What is the capital of France?",
+  "Summarize: Self-attention lets every token read context in parallel.",
+];
+
+export function ExplainerWorkbench({ moduleId = "classic-transformer" }: { moduleId?: AcademyModuleId } = {}) {
+  const ex = useExplainer(moduleId);
   const reducedMotion = useReducedMotion();
-  const [prompt, setPrompt] = useState(EXAMPLES[0]);
-  const [level, setLevel] = useState<DisclosureLevel>("guided");
-  const [stageId, setStageId] = useState("tokens");
+  const initialPrefs = useMemo(() => loadAcademyPrefs(), []);
+  const [prompt, setPrompt] = useState(() => {
+    if (moduleId === "encoder-decoder") {
+      return initialPrefs.prompt && !EXAMPLES.includes(initialPrefs.prompt)
+        ? initialPrefs.prompt
+        : ENCDEC_EXAMPLES[0];
+    }
+    return initialPrefs.prompt || EXAMPLES[0];
+  });
+  const [targetPrompt, setTargetPrompt] = useState("");
+  const [activeStream, setActiveStream] = useState<AttentionStreamKey>("cross");
+  const [level, setLevel] = useState<DisclosureLevel>(() =>
+    initialPrefs.level === "explore" || initialPrefs.level === "advanced" || initialPrefs.level === "guided"
+      ? initialPrefs.level
+      : "guided",
+  );
+  const [stageId, setStageId] = useState(() => initialPrefs.stageId || "tokens");
   const [playing, setPlaying] = useState(false);
   const [highlight, setHighlight] = useState<number | null>(null);
+  const [inspectToken, setInspectToken] = useState<number | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
+  const prevModeRef = useRef<ExplainerMode>(ex.mode);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify({ level, stageId, prompt }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [level, stageId, prompt]);
 
   const flowRef = useRef<HTMLDivElement | null>(null);
   const columnsRef = useRef<HTMLDivElement | null>(null);
@@ -75,6 +121,8 @@ export function ExplainerWorkbench() {
 
   const payload = ex.payload;
   const layer = payload?.layer ?? null;
+  const activeAttention =
+    layer?.attention_streams?.[activeStream] ?? layer?.attention ?? null;
   const vocabulary = ex.vocabulary;
 
   const candidates = useMemo(() => {
@@ -95,23 +143,26 @@ export function ExplainerWorkbench() {
     async (requestedLayer?: number, requestedHead?: number) => {
       await ex.run({
         prompt,
+        ...(moduleId === "encoder-decoder" ? { targetPrompt } : {}),
         networkId: null,
         checkpoint: null,
         layerIndex: requestedLayer ?? payload?.layer_index ?? 0,
         headIndex: requestedHead ?? layer?.attention?.head_index ?? 0,
       });
     },
-    [ex, prompt, payload?.layer_index, layer?.attention?.head_index],
+    [ex, prompt, targetPrompt, moduleId, payload?.layer_index, layer?.attention?.head_index],
   );
 
-  // Run the classic Transformer forward pass on mount and when switching between Interactive / Guided tour.
+  // Never auto-load the model on mount. Only run when the user explicitly switches to Guided tour.
   useEffect(() => {
-    if (ex.mode === "demo") {
+    const prev = prevModeRef.current;
+    prevModeRef.current = ex.mode;
+    if (prev !== ex.mode && ex.mode === "demo") {
       setStageId("tokens");
       setPlaying(true);
-    }
-    if (prompt.trim()) {
-      void run(0, 0);
+      if (prompt.trim()) {
+        void run(0, 0);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ex.mode]);
@@ -229,21 +280,38 @@ export function ExplainerWorkbench() {
 
       <div className={styles.promptRow}>
           <label className={styles.promptField}>
-            <span className={styles.fieldLabel}>Prompt</span>
+            <span className={styles.fieldLabel}>
+              {moduleId === "encoder-decoder" ? "Encoder source prompt" : "Prompt"}
+            </span>
             <textarea
               value={prompt}
               rows={2}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="Type a prompt to feed the network"
+              placeholder={
+                moduleId === "encoder-decoder"
+                  ? "Type a source prompt for the Encoder (e.g. Translate English to French: ...)"
+                  : "Type a prompt to feed the network"
+              }
               spellCheck={false}
             />
+            {moduleId === "encoder-decoder" ? (
+              <input
+                type="text"
+                className="input mt-2"
+                value={targetPrompt}
+                onChange={(event) => setTargetPrompt(event.target.value)}
+                placeholder="Optional Decoder target prefix (leave empty to auto-decode 3 tokens)"
+                aria-label="Decoder target prefix"
+                spellCheck={false}
+              />
+            ) : null}
           </label>
           <div className={styles.promptActions}>
             <button type="button" className={styles.primaryButton} onClick={() => void run()} disabled={busy || !prompt.trim()}>
               {busy ? "Running…" : "Run forward pass"}
             </button>
             <div className={styles.examples}>
-              {EXAMPLES.map((example) => (
+              {(moduleId === "encoder-decoder" ? ENCDEC_EXAMPLES : EXAMPLES).map((example) => (
                 <button key={example} type="button" className={styles.exampleChip} onClick={() => setPrompt(example)}>
                   {example.length > 28 ? example.slice(0, 26) + "…" : example}
                 </button>
@@ -310,7 +378,17 @@ export function ExplainerWorkbench() {
 
       <div className={styles.statusRow} aria-live="polite">
         <span className={[styles.badge, ex.mode === "demo" ? styles.badgeDemo : styles.badgeLive].join(" ")}>
-          {ex.mode === "demo" ? "Guided tour · GPT-2 Small" : "GPT-2 Small · Pretrained 124M"}
+          {moduleId === "modern-decoder"
+            ? ex.mode === "demo"
+              ? "Guided tour · SmolLM2-135M"
+              : "SmolLM2-135M · Pretrained 135M"
+            : moduleId === "encoder-decoder"
+              ? ex.mode === "demo"
+                ? "Guided tour · Flan-T5-Small"
+                : "Flan-T5-Small · Pretrained 77M"
+              : ex.mode === "demo"
+                ? "Guided tour · GPT-2 Small"
+                : "GPT-2 Small · Pretrained 124M"}
         </span>
         {ex.runtimeStatus ? (
           <span
@@ -328,8 +406,11 @@ export function ExplainerWorkbench() {
         ) : null}
         {payload?.model ? (
           <span className={styles.statusItem}>
-            {payload.model.n_layers}L · {payload.model.d_model}-d · {payload.model.n_heads}H ({payload.model.d_h ?? 64}-d) · MHA ·{" "}
-            {payload.model.ffn_kind ?? "gelu_new"}
+            {payload.model.n_layers}L · {payload.model.d_model}-d ·{" "}
+            {payload.model.n_kv_heads && payload.model.n_kv_heads !== payload.model.n_heads
+              ? `${payload.model.n_heads}Q/${payload.model.n_kv_heads}KV GQA`
+              : `${payload.model.n_heads}H (${payload.model.d_h ?? 64}-d) · ${(payload.model.attention_kind ?? "mha").toUpperCase()}`}{" "}
+            · {payload.model.ffn_kind ?? "gelu_new"}
           </span>
         ) : null}
         {source ? <span className={styles.statusItem}>{source.weights}</span> : null}
@@ -361,7 +442,17 @@ export function ExplainerWorkbench() {
             </button>
           ) : (
             <button type="button" className={styles.ghostButton} onClick={() => void ex.loadModel()} disabled={busy}>
-              {ex.runtimeStatus.reload_available ? "Reload GPT-2" : "Load GPT-2"}
+              {moduleId === "modern-decoder"
+                ? ex.runtimeStatus.reload_available
+                  ? "Reload SmolLM2"
+                  : "Load SmolLM2"
+                : moduleId === "encoder-decoder"
+                  ? ex.runtimeStatus.reload_available
+                    ? "Reload Flan-T5"
+                    : "Load Flan-T5"
+                  : ex.runtimeStatus.reload_available
+                    ? "Reload GPT-2"
+                    : "Load GPT-2"}
             </button>
           )
         ) : null}
@@ -443,12 +534,13 @@ export function ExplainerWorkbench() {
             />
           ) : null}
           <div className={[styles.columns, isGuided ? styles.columnsGuided : ""].join(" ")} ref={columnsRef}>
-            <TokensColumn payload={payload} active={isActive("input")} highlight={highlight} onHighlight={setHighlight} onInfo={() => setPageId("tokenization")} />
+            <TokensColumn payload={payload} active={isActive("input")} highlight={highlight} onHighlight={setHighlight} onSelectToken={setInspectToken} onInfo={() => setPageId("tokenization")} />
             <EmbeddingColumn
               payload={payload}
               active={isActive("embedding")}
               highlight={highlight}
               onHighlight={setHighlight}
+              onSelectToken={setInspectToken}
               onInfo={() => setPageId("embedding")}
               reducedMotion={reducedMotion}
             />
@@ -456,6 +548,8 @@ export function ExplainerWorkbench() {
               <NormColumn
                 layer={layer}
                 model={payload?.model ?? null}
+                tokens={tokens}
+                reducedMotion={reducedMotion}
                 active={isActive("norm")}
                 highlight={highlight}
                 onHighlight={setHighlight}
@@ -463,18 +557,54 @@ export function ExplainerWorkbench() {
               />
             ) : null}
             {!isGuided ? (
-              <QkvColumn attention={layer?.attention ?? null} active={isActive("qkv")} highlight={highlight} onHighlight={setHighlight} onInfo={() => setPageId("qkv")} />
+              <QkvColumn
+                attention={activeAttention}
+                tokens={tokens}
+                reducedMotion={reducedMotion}
+                active={isActive("qkv")}
+                highlight={highlight}
+                onHighlight={setHighlight}
+                onInfo={() =>
+                  setPageId(
+                    layer?.attention_streams
+                      ? activeStream === "encoder_self"
+                        ? "encdec_encoder"
+                        : activeStream === "decoder_self"
+                          ? "encdec_decoder"
+                          : "encdec_cross"
+                      : "qkv",
+                  )
+                }
+              />
             ) : null}
             <AttentionColumn
-              attention={layer?.attention ?? null}
+              attention={activeAttention}
+              attentionStreams={layer?.attention_streams ?? null}
+              activeStream={activeStream}
+              onSelectStream={setActiveStream}
               active={isActive("attention") || isActive("heads")}
               stageMatrix={stage.matrix}
               tokens={tokens}
+              reducedMotion={reducedMotion}
               onSelectHead={(head) => void run(undefined, head)}
-              onInfo={() => setPageId(payload?.model.attention_kind && payload.model.attention_kind !== "mha" ? "grouping" : "scores")}
+              onInfo={() =>
+                setPageId(
+                  layer?.attention_streams
+                    ? activeStream === "encoder_self"
+                      ? "encdec_encoder"
+                      : activeStream === "decoder_self"
+                        ? "encdec_decoder"
+                        : "encdec_cross"
+                    : payload?.model.attention_kind && payload.model.attention_kind !== "mha"
+                      ? "grouping"
+                      : "scores",
+                )
+              }
             />
             <MlpColumn
               mlp={layer?.mlp ?? null}
+              tokens={tokens}
+              reducedMotion={reducedMotion}
               active={isActive("mlp")}
               stagePart={stage.mlpPart}
               highlight={highlight}
@@ -501,6 +631,14 @@ export function ExplainerWorkbench() {
           </div>
         </div>
         <TextbookPanel pageId={pageId} payload={payload} onClose={() => setPageId(null)} />
+        {payload && inspectToken !== null ? (
+          <TokenEmbeddingModal
+            payload={payload}
+            tokenIndex={inspectToken}
+            reducedMotion={reducedMotion}
+            onClose={() => setInspectToken(null)}
+          />
+        ) : null}
       </div>
 
       {!isGuided ? <LayerRail payload={payload} onSelect={(index) => void run(index)} busy={busy} /> : null}

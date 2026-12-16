@@ -64,6 +64,7 @@ function jsonResponse(body: unknown, ok = true) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   payload = makePayload();
   forwardCalls = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,7 +96,7 @@ afterEach(() => {
 async function runPrompt(level: "Guided" | "Explore" | "Advanced" = "Explore") {
   render(<ExplainerWorkbench />);
   await waitFor(() => expect(screen.getByText("GPT-2 Small · Pretrained 124M")).toBeTruthy());
-  await waitFor(() => expect(forwardCalls.length).toBeGreaterThanOrEqual(1));
+  expect(forwardCalls.length).toBe(0);
   const before = forwardCalls.length;
   if (level !== "Guided") {
     fireEvent.click(screen.getByRole("button", { name: level }));
@@ -209,6 +210,7 @@ describe("ExplainerWorkbench", () => {
       return jsonResponse({ error: "network 'ghost' is not registered" }, false);
     }));
     render(<ExplainerWorkbench />);
+    fireEvent.click(screen.getByRole("button", { name: "Run forward pass" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("not registered"));
   });
 
@@ -237,5 +239,17 @@ describe("ExplainerWorkbench", () => {
     const bars = document.querySelectorAll("[data-bar]");
     expect(bars.length).toBeGreaterThan(0);
     expect(bars.length).toBeLessThanOrEqual(50);
+  });
+
+  it("opens the token-to-embedding animation modal when clicking a token or embedding band", async () => {
+    await runPrompt();
+    fireEvent.click(screen.getByText("Data").closest("button")!);
+    expect(screen.getByRole("dialog", { name: /Token to embedding animation/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close embedding animation" }));
+    expect(screen.queryByRole("dialog", { name: /Token to embedding animation/i })).toBeNull();
+
+    const canvas = screen.getByRole("img", { name: /Input embedding vectors/i });
+    fireEvent.click(canvas);
+    expect(screen.getByRole("dialog", { name: /Token to embedding animation/i })).toBeTruthy();
   });
 });

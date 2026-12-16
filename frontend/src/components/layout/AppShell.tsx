@@ -3,7 +3,6 @@
 import React from "react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
-import { StatusBar } from "./StatusBar";
 import { I18nProvider } from "@/i18n";
 import { DatasetOperationsProvider } from "@/features/datasets/DatasetOperations";
 import { AlertsProvider } from "@/components/system/AlertsProvider";
@@ -21,10 +20,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <Sidebar />
             <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
               <Topbar />
-              <main className="flex-1 overflow-y-auto p-4 md:p-5 relative bg-[var(--bg-base)]">
+              <main className="flex-1 overflow-y-auto p-5 md:p-6 lg:p-7 relative bg-[var(--bg-base)]">
                 {children}
               </main>
-              <StatusBar />
             </div>
           </div>
         </AlertsProvider>

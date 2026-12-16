@@ -6,6 +6,7 @@ import { Flip } from "gsap/Flip";
 import type { ExplainerPayload } from "../types";
 import { Column } from "./Column";
 import { VectorCanvas } from "./VectorCanvas";
+import { TokenEmbeddingModal } from "./TokenEmbeddingModal";
 import styles from "../explainer.module.css";
 
 if (typeof window !== "undefined") {
@@ -17,12 +18,18 @@ interface EmbeddingColumnProps {
   active: boolean;
   highlight: number | null;
   onHighlight: (index: number | null) => void;
+  onSelectToken?: (index: number) => void;
   onInfo: () => void;
   reducedMotion: boolean;
 }
 
-export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInfo, reducedMotion }: EmbeddingColumnProps) {
+export function EmbeddingColumn({ payload, active, highlight, onHighlight, onSelectToken, onInfo, reducedMotion }: EmbeddingColumnProps) {
   const [expanded, setExpanded] = useState(false);
+  const [localSelected, setLocalSelected] = useState<number | null>(null);
+  const selectToken = (index: number) => {
+    if (onSelectToken) onSelectToken(index);
+    else setLocalSelected(index);
+  };
   const containerRef = useRef<HTMLDivElement | null>(null);
   const flipState = useRef<ReturnType<typeof Flip.getState> | null>(null);
   const embeddings = payload?.embeddings;
@@ -57,8 +64,16 @@ export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInf
       onToggle={toggle}
     >
       <div ref={containerRef} className={styles.embeddingBody}>
+        {embeddings && !embeddings.position_is_additive ? (
+          <div className={styles.archPillRow}>
+            <span className={styles.archBadge}>No W_P · RoPE in Attention</span>
+          </div>
+        ) : null}
         <div data-flip-card className={styles.vectorCard}>
-          <span className={styles.vectorLabel}>Input vectors</span>
+          <span className={styles.vectorLabel}>
+            Input vectors
+            {embeddings ? <em className={styles.vectorNote}>click a band</em> : null}
+          </span>
           {embeddings ? (
             <VectorCanvas
               grid={embeddings.input}
@@ -66,6 +81,7 @@ export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInf
               label={"Input embedding vectors for " + embeddings.input.rows.length + " tokens"}
               highlight={highlight}
               onHoverToken={onHighlight}
+              onSelectToken={selectToken}
             />
           ) : (
             <p className={styles.columnEmpty}>Embedding activations appear after a forward pass.</p>
@@ -76,7 +92,7 @@ export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInf
             <div data-flip-card className={styles.vectorCard}>
               <span className={styles.vectorLabel}>Token part</span>
               {embeddings ? (
-                <VectorCanvas grid={embeddings.token} colorKey="embedding" label="Token embedding rows" highlight={highlight} height={54} />
+                <VectorCanvas grid={embeddings.token} colorKey="embedding" label="Token embedding rows" highlight={highlight} onHoverToken={onHighlight} onSelectToken={selectToken} height={54} />
               ) : null}
             </div>
             <div data-flip-card className={styles.vectorCard}>
@@ -86,7 +102,7 @@ export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInf
               </span>
               {embeddings ? (
                 embeddings.position_is_additive ? (
-                  <VectorCanvas grid={embeddings.position} colorKey="residual" label="Additive position vectors" highlight={highlight} height={54} />
+                  <VectorCanvas grid={embeddings.position} colorKey="residual" label="Additive position vectors" highlight={highlight} onHoverToken={onHighlight} onSelectToken={selectToken} height={54} />
                 ) : (
                   <p className={styles.vectorExplain}>
                     {embeddings.rope_note ||
@@ -98,6 +114,14 @@ export function EmbeddingColumn({ payload, active, highlight, onHighlight, onInf
           </>
         ) : null}
       </div>
+      {payload && localSelected !== null ? (
+        <TokenEmbeddingModal
+          payload={payload}
+          tokenIndex={localSelected}
+          reducedMotion={reducedMotion}
+          onClose={() => setLocalSelected(null)}
+        />
+      ) : null}
     </Column>
   );
 }

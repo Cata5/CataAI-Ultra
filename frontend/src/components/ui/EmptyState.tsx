@@ -23,25 +23,25 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   return (
     <div
       className={cn(
-        "panel bg-[#202020] border-[#333333] flex flex-col items-center justify-center text-center",
-        compact ? "p-6 gap-2" : "p-10 gap-3",
+        "panel flex flex-col items-center justify-center text-center",
+        compact ? "p-7 gap-2.5" : "p-12 gap-3.5",
         className
       )}
     >
       <div
-        className="flex items-center justify-center rounded-full border border-[#333333] bg-[#1B1B1B] text-[#A3A3A3]"
-        style={{ width: compact ? 36 : 44, height: compact ? 36 : 44 }}
+        className="flex items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]"
+        style={{ width: compact ? 40 : 48, height: compact ? 40 : 48 }}
         aria-hidden="true"
       >
         {icon}
       </div>
-      <h4 className="font-mono text-[12px] font-semibold text-[#F2F2F2] uppercase tracking-wider">
+      <h4 className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight">
         {title}
       </h4>
       {description && (
-        <p className="max-w-sm text-[12px] leading-relaxed text-[#A3A3A3]">{description}</p>
+        <p className="max-w-md text-[13.5px] leading-relaxed text-[var(--text-secondary)]">{description}</p>
       )}
-      {action && <div className="pt-1.5">{action}</div>}
+      {action && <div className="pt-2">{action}</div>}
     </div>
   );
 };

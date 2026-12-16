@@ -476,7 +476,7 @@ export const DatasetsView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-3 font-mono text-xs max-w-[1600px] mx-auto animate-in fade-in duration-150">
+    <div className="space-y-5 text-[13px] max-w-[1440px] mx-auto animate-in fade-in duration-150">
       {/* Upload Drop Zone */}
       <div
         onDragOver={(e) => e.preventDefault()}
