@@ -2,6 +2,7 @@
 //! Tauri IPC Commands for NeuralFoundry desktop application.
 
 use crate::academy::AcademyBridge;
+use crate::agent::AgentBridge;
 use crate::database::{DatabaseManager, RunSummary, WorkspaceItem};
 use crate::hardware::{HardwareMonitor, HardwareTelemetry};
 use crate::sweeps::SweepManager;
@@ -27,6 +28,7 @@ pub struct AppState {
     pub supervisor: Arc<WorkerSupervisor>,
     pub sweeps: Arc<SweepManager>,
     pub academy: Arc<AcademyBridge>,
+    pub agent: Arc<AgentBridge>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -206,8 +208,9 @@ pub fn start_training(
         .unwrap_or_else(crate::checkpoints_dir);
     let _ = fs::create_dir_all(&checkpoint_dir);
     state.supervisor.set_checkpoints_dir(checkpoint_dir);
-    // Training always has priority over Academy GPU memory.
+    // Training always has priority over Academy and AI Agent GPU memory.
     state.academy.suspend_for_training();
+    state.agent.suspend_for_training();
 
     state.supervisor.start_training(app, payload.to_string())
 }
@@ -1465,15 +1468,22 @@ pub fn delete_checkpoint(
     Ok(serde_json::json!({ "success": true, "id": id }))
 }
 
+fn networks_registry_dir() -> PathBuf {
+    // Share the exact same writable directory that Python's NetworkRegistry uses via LLMMAKER_DATA_DIR.
+    let dir = crate::data_dir().join("networks").join("registry");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
 #[tauri::command]
 pub fn list_networks(
     _state: State<AppState>,
     _workspace_id: Option<String>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut networks = Vec::new();
-    let reg_dir = Path::new("networks/registry");
+    let reg_dir = networks_registry_dir();
     if reg_dir.exists() {
-        if let Ok(entries) = fs::read_dir(reg_dir) {
+        if let Ok(entries) = fs::read_dir(&reg_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json") {
@@ -1491,7 +1501,7 @@ pub fn list_networks(
 
 #[tauri::command]
 pub fn get_network(id: String) -> Result<serde_json::Value, String> {
-    let reg_dir = Path::new("networks/registry");
+    let reg_dir = networks_registry_dir();
     let file = reg_dir.join(format!("{}.json", id));
     if file.exists() {
         let content = fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -1544,7 +1554,7 @@ pub fn clone_network(
     new_id: String,
     new_name: String,
 ) -> Result<serde_json::Value, String> {
-    let reg_dir = Path::new("networks/registry");
+    let reg_dir = networks_registry_dir();
     let src = reg_dir.join(format!("{}.json", orig_id));
     if !src.exists() {
         return Err(format!("Network '{}' not found", orig_id));
@@ -1561,7 +1571,7 @@ pub fn clone_network(
 
 #[tauri::command]
 pub fn delete_network(id: String) -> Result<serde_json::Value, String> {
-    let reg_dir = Path::new("networks/registry");
+    let reg_dir = networks_registry_dir();
     let file = reg_dir.join(format!("{}.json", id));
     if file.exists() {
         fs::remove_file(&file).map_err(|e| e.to_string())?;
@@ -1580,8 +1590,7 @@ pub fn save_network(
     config: serde_json::Value,
     _workspace_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let reg_dir = Path::new("networks/registry");
-    let _ = fs::create_dir_all(reg_dir);
+    let reg_dir = networks_registry_dir();
 
     let id = config
         .get("id")
@@ -2513,11 +2522,13 @@ pub fn start_pipeline(
         .map_err(|e| e.to_string())?;
 
     state.academy.suspend_for_training();
+    state.agent.suspend_for_training();
     let run_id = state.supervisor.start_training(app.clone(), run_payload.to_string())?;
 
     let db = state.db.clone();
     let supervisor = state.supervisor.clone();
     let academy = state.academy.clone();
+    let agent = state.agent.clone();
     let pipe_id = id.clone();
     std::thread::spawn(move || {
         let mut active_run_id = run_id;
@@ -2580,6 +2591,7 @@ pub fn start_pipeline(
                 let refreshed = db.get_pipeline(&pipe_id).ok().flatten().unwrap_or(cur_pipe);
                 let next_payload = build_phase_run_payload(&refreshed, &cur_phases[next_idx], &workspace_id);
                 academy.suspend_for_training();
+                agent.suspend_for_training();
                 match supervisor.start_training(app.clone(), next_payload.to_string()) {
                     Ok(next_run_id) => {
                         active_run_id = next_run_id;
@@ -3931,6 +3943,169 @@ pub async fn academy_gpt2_unload(
         None => serde_json::json!({}),
     };
     run_academy_request(state, "unload", payload).await
+}
+
+async fn run_agent_request(
+    state: State<'_, AppState>,
+    action: &'static str,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let agent = state.agent.clone();
+    let training_active = state.supervisor.is_running();
+    tokio::task::spawn_blocking(move || agent.request(action, payload, training_active))
+        .await
+        .map_err(|e| format!("AI Agent task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn agent_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let mut res = run_agent_request(state.clone(), "status", serde_json::json!({})).await?;
+    if state.supervisor.is_running() {
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("training_active".to_string(), serde_json::json!(true));
+            if obj.get("provider").and_then(|v| v.as_str()) == Some("builtin") {
+                obj.insert("state".to_string(), serde_json::json!("suspended_for_training"));
+            }
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn agent_save_settings(
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "settings_save", payload).await
+}
+
+#[tauri::command]
+pub async fn agent_download_start(
+    state: State<'_, AppState>,
+    model_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "download_start", serde_json::json!({ "model_id": model_id })).await
+}
+
+#[tauri::command]
+pub async fn agent_download_cancel(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "download_cancel", serde_json::json!({})).await
+}
+
+#[tauri::command]
+pub async fn agent_load(
+    state: State<'_, AppState>,
+    model_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "load", serde_json::json!({ "model_id": model_id })).await
+}
+
+#[tauri::command]
+pub async fn agent_unload(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "unload", serde_json::json!({})).await
+}
+
+#[tauri::command]
+pub async fn agent_list_threads(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(
+        state,
+        "threads_list",
+        serde_json::json!({ "workspace_id": workspace_id.unwrap_or_else(|| "default".to_string()) }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_create_thread(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+    title: Option<String>,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(
+        state,
+        "thread_create",
+        serde_json::json!({
+            "workspace_id": workspace_id.unwrap_or_else(|| "default".to_string()),
+            "title": title.unwrap_or_else(|| "New conversation".to_string())
+        }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_get_messages(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "thread_messages", serde_json::json!({ "thread_id": thread_id })).await
+}
+
+#[tauri::command]
+pub async fn agent_delete_thread(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(state, "thread_delete", serde_json::json!({ "thread_id": thread_id })).await
+}
+
+#[tauri::command]
+pub async fn agent_chat_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let agent = state.agent.clone();
+    let training_active = state.supervisor.is_running();
+    let stream_id = payload
+        .get("stream_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    tokio::task::spawn_blocking(move || {
+        agent.request_with_stream("chat_stream", payload, training_active, |mut evt| {
+            if !stream_id.is_empty() {
+                if let Some(obj) = evt.as_object_mut() {
+                    obj.insert("stream_id".to_string(), serde_json::json!(stream_id));
+                }
+            }
+            let _ = app.emit("agent:event", evt);
+        })
+    })
+    .await
+    .map_err(|e| format!("AI Agent chat task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn agent_confirm_action(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(
+        state,
+        "action_confirm",
+        serde_json::json!({
+            "proposal_id": proposal_id,
+            "workspace_id": workspace_id.unwrap_or_else(|| "default".to_string())
+        }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_reject_action(
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<serde_json::Value, String> {
+    run_agent_request(
+        state,
+        "action_reject",
+        serde_json::json!({ "proposal_id": proposal_id }),
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -13,7 +13,9 @@ import {
   Plus,
   X,
   Trash2,
+  Bot,
 } from "lucide-react";
+import { useAgentContext } from "@/features/agent/AgentContext";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { CommandPalette } from "@/components/ui/CommandPalette";
@@ -63,6 +65,7 @@ export const Topbar: React.FC = () => {
   const { muted: alertsMuted, setMuted: setAlertsMuted } = useAlertsPreferences();
   const { status } = useSystemStatus(4000);
   const { telemetry } = useHardwareTelemetry(3000);
+  const { isOpen: isAgentOpen, toggleOpen: toggleAgentOpen } = useAgentContext();
 
   // The WebSocket only keeps alerts received while this page is open. Hydrate
   // the bell from SQLite so it agrees with Settings (which reads /api/alerts).
@@ -444,6 +447,22 @@ export const Topbar: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* AI Assistant Drawer Toggle */}
+          <button
+            type="button"
+            onClick={toggleAgentOpen}
+            className={`h-9 px-3 flex items-center gap-1.5 rounded-full border text-[12.5px] font-medium transition-colors ${
+              isAgentOpen
+                ? "bg-[var(--bg-elevated)] border-[var(--accent)] text-[var(--text-primary)]"
+                : "bg-[var(--bg-secondary)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            }`}
+            title="Toggle Local AI Assistant (Ctrl+I)"
+            aria-label="Toggle AI Assistant"
+          >
+            <Bot className="w-4 h-4 text-[var(--accent)]" />
+            <span className="hidden sm:inline">Assistant</span>
+          </button>
 
           {/* White / Dark Theme Switch */}
           <button

@@ -2,6 +2,7 @@
 //! NeuralFoundry Tauri 2 Application Entrypoint
 
 pub mod academy;
+pub mod agent;
 pub mod commands;
 pub mod database;
 pub mod hardware;
@@ -10,6 +11,7 @@ pub mod sweeps;
 pub mod worker;
 
 use academy::AcademyBridge;
+use agent::AgentBridge;
 use commands::*;
 use database::DatabaseManager;
 use hardware::HardwareMonitor;
@@ -263,12 +265,16 @@ pub fn run() {
     log_trace("Initializing AcademyBridge...");
     let academy = Arc::new(AcademyBridge::new(run_data_dir.clone()));
 
+    log_trace("Initializing AgentBridge...");
+    let agent = Arc::new(AgentBridge::new(run_data_dir.clone()));
+
     let state = AppState {
         db,
         hardware: hw,
         supervisor: sup,
         sweeps,
         academy,
+        agent,
     };
 
     log_trace("Building Tauri application...");
@@ -382,7 +388,20 @@ pub fn run() {
             academy_explainer_architecture,
             academy_gpt2_status,
             academy_gpt2_load,
-            academy_gpt2_unload
+            academy_gpt2_unload,
+            agent_status,
+            agent_save_settings,
+            agent_download_start,
+            agent_download_cancel,
+            agent_load,
+            agent_unload,
+            agent_list_threads,
+            agent_create_thread,
+            agent_get_messages,
+            agent_delete_thread,
+            agent_chat_stream,
+            agent_confirm_action,
+            agent_reject_action
         ]);
 
     log_trace("Running Tauri context...");
@@ -403,6 +422,7 @@ pub fn run() {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.supervisor.shutdown();
                 state.academy.shutdown();
+                state.agent.shutdown();
             }
         }
     });

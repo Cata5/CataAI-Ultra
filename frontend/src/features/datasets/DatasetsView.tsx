@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { api } from "@/services/api";
 import { DatasetItem } from "@/types/api";
 import { useDatasetOperations } from "@/features/datasets/DatasetOperations";
+import { useAgentContext } from "@/features/agent/AgentContext";
 import { DataTable, Column } from "@/components/ui/DataTable";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { formatCompactNumber } from "@/lib/utils";
@@ -78,6 +79,7 @@ export const DatasetsView: React.FC = () => {
   const [isTokenizing, setIsTokenizing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { setPageContextSection } = useAgentContext();
 
   const fetchDatasets = async () => {
     try {
@@ -91,6 +93,27 @@ export const DatasetsView: React.FC = () => {
   useEffect(() => {
     fetchDatasets();
   }, []);
+
+  useEffect(() => {
+    const onExternalUpdate = () => {
+      void fetchDatasets();
+    };
+    window.addEventListener("nf:datasets-updated", onExternalUpdate);
+    return () => window.removeEventListener("nf:datasets-updated", onExternalUpdate);
+  }, []);
+
+  useEffect(() => {
+    setPageContextSection("datasets", {
+      count: datasets.length,
+      items: datasets.slice(0, 12).map((d) => ({
+        id: d.id,
+        name: d.name,
+        status: d.status,
+        tokens: d.total_tokens,
+      })),
+    });
+    return () => setPageContextSection("datasets", undefined);
+  }, [datasets, setPageContextSection]);
 
   const completedOperations = useRef<Map<string, number>>(new Map());
   useEffect(() => {

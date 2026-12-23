@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { GraduationCap } from "lucide-react";
+import { useAgentContext } from "@/features/agent/AgentContext";
 import type { AcademyModuleId } from "./explainer/explainerApi";
 import styles from "./academy.module.css";
 
@@ -65,6 +66,28 @@ export function AcademyView() {
     return "classic-transformer";
   });
   const activeModule = ACADEMY_MODULES.find((m) => m.id === activeId) ?? ACADEMY_MODULES[0];
+  const { setPageContextSection } = useAgentContext();
+
+  useEffect(() => {
+    setPageContextSection("academy", {
+      active_lesson_id: activeModule.id,
+      active_lesson_title: activeModule.title,
+      architecture: activeModule.subtitle,
+    });
+    return () => setPageContextSection("academy", undefined);
+  }, [activeModule.id, activeModule.title, activeModule.subtitle, setPageContextSection]);
+
+  useEffect(() => {
+    const onNavigate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ lesson?: string }>).detail;
+      const next = detail?.lesson;
+      if (next === "classic-transformer" || next === "modern-decoder" || next === "encoder-decoder") {
+        setActiveId(next);
+      }
+    };
+    window.addEventListener("nf:academy-navigate", onNavigate);
+    return () => window.removeEventListener("nf:academy-navigate", onNavigate);
+  }, []);
 
   const handleSelectModule = (nextId: AcademyModuleId) => {
     setActiveId(nextId);

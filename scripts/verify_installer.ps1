@@ -4,6 +4,7 @@ $ErrorActionPreference = "Stop"
 $required = @(
     "src-tauri\resources\app\src\worker\standalone_runner.py",
     "src-tauri\resources\app\src\academy\gpt2\gpt2_runtime.py",
+    "src-tauri\resources\app\src\agent\bridge.py",
     "src-tauri\resources\app\installer\__main__.py",
     "src-tauri\resources\app\requirements.txt",
     "src-tauri\resources\python\python.exe",

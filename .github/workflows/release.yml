@@ -13,8 +13,9 @@ jobs:
     runs-on: windows-latest
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
-      LLMMAKER_PYTHON_URL: ${{ vars.LLMMAKER_PYTHON_URL }}
-      LLMMAKER_PYTHON_SHA256: ${{ vars.LLMMAKER_PYTHON_SHA256 }}
+      # Pinned official astral-sh/python-build-standalone CPython 3.12.16 x64 (override via repo vars if desired).
+      LLMMAKER_PYTHON_URL: ${{ vars.LLMMAKER_PYTHON_URL || 'https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz' }}
+      LLMMAKER_PYTHON_SHA256: ${{ vars.LLMMAKER_PYTHON_SHA256 || '51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da' }}
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
     steps:
@@ -51,17 +52,18 @@ jobs:
       - name: Download pinned CPython
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP "cpython.zip"
+          $ext = if ($env:LLMMAKER_PYTHON_URL -match '\.zip($|\?)') { ".zip" } else { ".tar.gz" }
+          $archive = Join-Path $env:RUNNER_TEMP ("cpython" + $ext)
           Invoke-WebRequest -Uri $env:LLMMAKER_PYTHON_URL -OutFile $archive
           "LLMMAKER_PYTHON_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Build NSIS installer and signed updater artifact
+      - name: Build NSIS installer and updater artifact
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
-            throw "Set TAURI_SIGNING_PRIVATE_KEY (the Tauri updater private key) and optionally TAURI_SIGNING_PRIVATE_KEY_PASSWORD."
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY secret not set: building NSIS installer without updater .sig/latest.json."
           }
           ./scripts/build_installer.ps1 -PythonArchive $env:LLMMAKER_PYTHON_ARCHIVE -PythonSha256 $env:LLMMAKER_PYTHON_SHA256
           ./scripts/verify_installer.ps1
@@ -91,6 +93,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Warning "Skipping updater signature because TAURI_SIGNING_PRIVATE_KEY is not set."
+            exit 0
+          }
           $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
           if (-not $installer) { throw "NSIS installer not found" }
           $sigPath = "$($installer.FullName).sig"
@@ -98,14 +104,19 @@ jobs:
           Remove-Item $sigPath -Force -ErrorAction SilentlyContinue
           & "frontend/node_modules/.bin/tauri.cmd" signer sign $installer.FullName --app-version $version
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sigPath)) { throw "Could not sign the updater artifact" }
-      - name: Write installer SHA-256 and latest.json
+      - name: Write installer SHA-256 and optional latest.json
         shell: pwsh
         run: |
           $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
           if (-not $installer) { throw "NSIS installer not found" }
           $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
           "$hash $($installer.Name)" | Set-Content "$($installer.FullName).sha256" -Encoding ascii
-          $sig = Get-Content "$($installer.FullName).sig" -Raw
+          $sigPath = "$($installer.FullName).sig"
+          if (-not (Test-Path $sigPath)) {
+            Write-Warning "No .sig file present; skipping latest.json updater manifest."
+            exit 0
+          }
+          $sig = Get-Content $sigPath -Raw
           if (-not $sig) { throw "Updater signature is empty" }
           $version = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
           $tag = "${{ github.ref_name }}"

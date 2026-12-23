@@ -219,6 +219,11 @@ impl DatabaseManager {
                 "006_lessons.sql",
                 include_str!("../../src/db/migrations/006_lessons.sql"),
             ),
+            (
+                7,
+                "007_agent.sql",
+                include_str!("../../src/db/migrations/007_agent.sql"),
+            ),
         ];
 
         let latest = MIGRATIONS.last().map(|m| m.0).unwrap_or(0);

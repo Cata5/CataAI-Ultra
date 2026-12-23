@@ -232,6 +232,12 @@ class WorkerManager:
                 get_gpt2_runtime().resume_from_training()
             except Exception as exc:
                 logger.debug("Could not notify Academy GPT-2 runtime after run end: %s", exc)
+            try:
+                from ..agent.runtime import get_agent_runtime
+
+                get_agent_runtime().resume_from_training()
+            except Exception as exc:
+                logger.debug("Could not notify Agent runtime after run end: %s", exc)
 
         # Broadcast to UI WebSockets
         self._broadcast(event)
@@ -253,14 +259,21 @@ class WorkerManager:
             logger.warning("Cannot start run: worker is already %s", self.current_state.value)
             return False
 
-        # Training always has GPU priority over Academy GPT-2 inference.
-        # Unload GPT-2 and verify CUDA memory release before spawning/starting training.
+        # Training always has GPU priority over Academy GPT-2 and local AI Agent inference.
+        # Unload both and release VRAM before spawning/starting training.
         try:
             from ..academy.gpt2 import get_gpt2_runtime
 
             get_gpt2_runtime().suspend_for_training()
         except Exception as exc:
             logger.error("Aborting training start because Academy GPT-2 unload failed: %s", exc)
+            return False
+        try:
+            from ..agent.runtime import get_agent_runtime
+
+            get_agent_runtime().suspend_for_training()
+        except Exception as exc:
+            logger.error("Aborting training start because Agent runtime unload failed: %s", exc)
             return False
 
         with self._lock:
@@ -279,6 +292,12 @@ class WorkerManager:
                 from ..academy.gpt2 import get_gpt2_runtime
 
                 get_gpt2_runtime().resume_from_training()
+            except Exception:
+                pass
+            try:
+                from ..agent.runtime import get_agent_runtime
+
+                get_agent_runtime().resume_from_training()
             except Exception:
                 pass
         return sent
@@ -304,6 +323,12 @@ class WorkerManager:
                 from ..academy.gpt2 import get_gpt2_runtime
 
                 get_gpt2_runtime().resume_from_training()
+            except Exception:
+                pass
+            try:
+                from ..agent.runtime import get_agent_runtime
+
+                get_agent_runtime().resume_from_training()
             except Exception:
                 pass
             return True

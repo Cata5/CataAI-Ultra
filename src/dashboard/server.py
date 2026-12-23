@@ -3111,6 +3111,165 @@ async def cors_middleware(request: web.Request, handler):
     return response
 
 
+# ---------------- Local AI Agent ----------------
+
+def _get_agent_orchestrator():
+    from ..agent.orchestrator import AgentOrchestrator
+    from ..agent.runtime import get_agent_runtime
+
+    rt = get_agent_runtime(db=DB)
+    return rt, AgentOrchestrator(db=DB, runtime=rt, worker_mgr=WORKER_MGR)
+
+
+async def handle_agent_status(request: web.Request) -> web.Response:
+    rt, _ = _get_agent_orchestrator()
+    status = await asyncio.to_thread(rt.get_status)
+    return web.json_response(status)
+
+
+async def handle_agent_settings(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json()
+        rt, _ = _get_agent_orchestrator()
+        saved = await asyncio.to_thread(rt.save_settings, payload)
+        return web.json_response({"settings": saved, "status": rt.get_status()})
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
+async def handle_agent_download_start(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json() if request.can_read_body else {}
+    except Exception:
+        payload = {}
+    rt, _ = _get_agent_orchestrator()
+    prog = rt.downloader.start_download(model_id=(payload or {}).get("model_id"))
+    return web.json_response(prog)
+
+
+async def handle_agent_download_cancel(request: web.Request) -> web.Response:
+    rt, _ = _get_agent_orchestrator()
+    rt.downloader.cancel()
+    return web.json_response(rt.downloader.get_progress())
+
+
+async def handle_agent_load(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json() if request.can_read_body else {}
+    except Exception:
+        payload = {}
+    try:
+        rt, _ = _get_agent_orchestrator()
+        status = await asyncio.to_thread(rt.load, (payload or {}).get("model_id"))
+        return web.json_response(status)
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=409)
+
+
+async def handle_agent_unload(request: web.Request) -> web.Response:
+    rt, _ = _get_agent_orchestrator()
+    status = await asyncio.to_thread(rt.unload)
+    return web.json_response(status)
+
+
+async def handle_agent_list_threads(request: web.Request) -> web.Response:
+    ws_id = request.query.get("workspace_id") or WORKSPACE_MGR.get_active_workspace_id()
+    _, orch = _get_agent_orchestrator()
+    return web.json_response({"threads": orch.store.list_threads(ws_id)})
+
+
+async def handle_agent_create_thread(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json() if request.can_read_body else {}
+    except Exception:
+        payload = {}
+    ws_id = str((payload or {}).get("workspace_id") or WORKSPACE_MGR.get_active_workspace_id())
+    title = str((payload or {}).get("title") or "New conversation")
+    _, orch = _get_agent_orchestrator()
+    return web.json_response({"thread": orch.store.create_thread(ws_id, title)})
+
+
+async def handle_agent_get_messages(request: web.Request) -> web.Response:
+    tid = request.match_info["id"]
+    _, orch = _get_agent_orchestrator()
+    return web.json_response({"messages": orch.store.list_messages(tid)})
+
+
+async def handle_agent_delete_thread(request: web.Request) -> web.Response:
+    tid = request.match_info["id"]
+    _, orch = _get_agent_orchestrator()
+    return web.json_response({"deleted": orch.store.delete_thread(tid)})
+
+
+async def handle_agent_chat_stream(request: web.Request) -> web.StreamResponse:
+    payload = await request.json()
+    _, orch = _get_agent_orchestrator()
+    ws_id = str(payload.get("workspace_id") or WORKSPACE_MGR.get_active_workspace_id())
+    resp = web.StreamResponse(
+        status=200,
+        headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+        },
+    )
+    await resp.prepare(request)
+
+    loop = asyncio.get_running_loop()
+    q: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
+
+    def _producer() -> None:
+        try:
+            for evt in orch.stream_turn(
+                user_message=str(payload.get("message") or ""),
+                thread_id=payload.get("thread_id"),
+                workspace_id=ws_id,
+                page_context=payload.get("page_context"),
+            ):
+                loop.call_soon_threadsafe(q.put_nowait, evt)
+        finally:
+            loop.call_soon_threadsafe(q.put_nowait, None)
+
+    worker_task = asyncio.to_thread(_producer)
+    producer_fut = asyncio.ensure_future(worker_task)
+    try:
+        while True:
+            evt = await q.get()
+            if evt is None:
+                break
+            chunk = f"data: {json.dumps(evt, ensure_ascii=False, default=str)}\n\n".encode("utf-8")
+            await resp.write(chunk)
+    finally:
+        await producer_fut
+    await resp.write_eof()
+    return resp
+
+
+async def handle_agent_confirm_action(request: web.Request) -> web.Response:
+    pid = request.match_info["id"]
+    try:
+        payload = await request.json() if request.can_read_body else {}
+    except Exception:
+        payload = {}
+    ws_id = str((payload or {}).get("workspace_id") or WORKSPACE_MGR.get_active_workspace_id())
+    try:
+        _, orch = _get_agent_orchestrator()
+        res = await asyncio.to_thread(orch.executor.confirm_proposal, pid, ws_id)
+        return web.json_response(res)
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
+async def handle_agent_reject_action(request: web.Request) -> web.Response:
+    pid = request.match_info["id"]
+    try:
+        _, orch = _get_agent_orchestrator()
+        res = await asyncio.to_thread(orch.executor.reject_proposal, pid)
+        return web.json_response(res)
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
 def create_app() -> web.Application:
     """Builds and returns the configured aiohttp Application."""
     # Dataset uploads are capped at 500 MB in their handler; workspace archives
@@ -3242,6 +3401,21 @@ def create_app() -> web.Application:
     app.router.add_post("/api/academy/gpt2/load", handle_academy_gpt2_load)
     app.router.add_post("/api/academy/gpt2/unload", handle_academy_gpt2_unload)
     app.router.add_post("/api/academy/gpt2/generate", handle_academy_gpt2_generate)
+
+    # Local AI Agent APIs
+    app.router.add_get("/api/agent/status", handle_agent_status)
+    app.router.add_post("/api/agent/settings", handle_agent_settings)
+    app.router.add_post("/api/agent/download/start", handle_agent_download_start)
+    app.router.add_post("/api/agent/download/cancel", handle_agent_download_cancel)
+    app.router.add_post("/api/agent/load", handle_agent_load)
+    app.router.add_post("/api/agent/unload", handle_agent_unload)
+    app.router.add_get("/api/agent/threads", handle_agent_list_threads)
+    app.router.add_post("/api/agent/threads", handle_agent_create_thread)
+    app.router.add_get("/api/agent/threads/{id}/messages", handle_agent_get_messages)
+    app.router.add_delete("/api/agent/threads/{id}", handle_agent_delete_thread)
+    app.router.add_post("/api/agent/chat/stream", handle_agent_chat_stream)
+    app.router.add_post("/api/agent/actions/{id}/confirm", handle_agent_confirm_action)
+    app.router.add_post("/api/agent/actions/{id}/reject", handle_agent_reject_action)
     app.router.add_post("/api/evaluation/attention", handle_attention_map)
     app.router.add_post("/api/evaluation/generate", handle_eval_generate)
     app.router.add_post("/api/evaluation/stream", handle_eval_stream)

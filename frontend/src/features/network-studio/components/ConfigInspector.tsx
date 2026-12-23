@@ -610,16 +610,18 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
   };
   const defaultTemplateIds = [
     "general_causal_48m",
+    "llama_compat_48m",
     "mini_gpt_15m",
     "bert_encoder_25m",
     "conv1d_network_4m",
     "deep_mlp_5m",
     "hybrid_cnn_transformer_20m",
   ];
-  const isCustom = !defaultTemplateIds.includes(globalConfig.id);
-
-  const customNetworks = registeredNetworks.filter((n) => !defaultTemplateIds.includes(n.id));
-  const baseTemplates = templates.length > 0 ? templates : registeredNetworks.filter((n) => defaultTemplateIds.includes(n.id));
+  const templateIdSet = new Set([
+    ...defaultTemplateIds,
+    ...templates.map((t) => t.id),
+  ]);
+  const isCustom = !templateIdSet.has(globalConfig.id);
 
   if (selectedNode) {
     const { id, data } = selectedNode;
@@ -992,35 +994,6 @@ export const ConfigInspector: React.FC<ConfigInspectorProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
-        {/* Template Selector */}
-        <div>
-          <label className="text-[10px] text-[#737373] uppercase font-medium block mb-1">
-            Active Architecture
-          </label>
-          <select
-            value={globalConfig.id}
-            onChange={(e) => onLoadTemplate(e.target.value)}
-            className="input"
-          >
-            {customNetworks.length > 0 && (
-              <optgroup label="Custom Models">
-                {customNetworks.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            <optgroup label="Built-in Templates">
-              {baseTemplates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-
         {/* Global Architecture Hyperparameters */}
         <div>
           <label className="text-[10px] text-[#737373] uppercase font-medium block mb-1">

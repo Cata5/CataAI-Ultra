@@ -31,6 +31,7 @@ import { readStudioMode, writeStudioMode, type StudioMode } from "./mode";
 import { LayerInfoModal } from "./components/LayerInfoModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { api } from "@/services/api";
+import { useAgentContext } from "@/features/agent/AgentContext";
 import type { NetworkComponentCatalog } from "@/types/api";
 import { useHardwareTelemetry } from "@/hooks/useHardwareTelemetry";
 import { formatParamCount, cn } from "@/lib/utils";
@@ -307,6 +308,17 @@ export const NetworkStudioView: React.FC = () => {
   // Recalculate metrics whenever the global config OR the drawing changes
   useEffect(() => {
     let active = true;
+    if (nodes.length === 0) {
+      setEstimation(null);
+      setValidation({
+        valid: false,
+        issues: ["Canvas is empty — add blocks or ask the Assistant to build an architecture."],
+        warnings: [],
+      });
+      return () => {
+        active = false;
+      };
+    }
     // The backend derives layers_config from these nodes; without them the
     // estimate/validation describe a different (homogeneous) model than the
     // canvas, which is exactly the divergence this studio must not hide.
@@ -459,6 +471,48 @@ export const NetworkStudioView: React.FC = () => {
     refreshNodePreview(newNode.id, item);
   };
 
+  const { setPageContextSection, registerActionHandler, showToast } = useAgentContext();
+  const buildTimersRef = useRef<number[]>([]);
+  const studioStateRef = useRef({
+    nodes,
+    edges,
+    globalConfig,
+    paletteItems,
+    selectedNodeId,
+  });
+  studioStateRef.current = { nodes, edges, globalConfig, paletteItems, selectedNodeId };
+
+  useEffect(() => {
+    return () => {
+      buildTimersRef.current.forEach((id) => window.clearTimeout(id));
+      buildTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    setPageContextSection("studio", {
+      active_network_name: globalConfig.name,
+      node_count: nodes.length,
+      config: {
+        name: globalConfig.name,
+        d_model: globalConfig.d_model,
+        n_layers: globalConfig.n_layers,
+        n_q: globalConfig.n_q,
+        n_kv: globalConfig.n_kv,
+        d_ff: globalConfig.d_ff,
+        vocab_size: globalConfig.vocab_size,
+        tied_embeddings: globalConfig.tied_embeddings,
+      },
+      nodes: nodes.slice(0, 12).map((n) => ({
+        id: n.id,
+        label: (n.data as any)?.label || (n.data as any)?.type,
+        component_id: (n.data as any)?.componentId,
+      })),
+    });
+  }, [globalConfig, nodes, setPageContextSection]);
+
+  useEffect(() => () => setPageContextSection("studio", undefined), [setPageContextSection]);
+
   // Composes the five-stage causal LM chain from registry components. Widths from
   // a preset or saved network are poured into each component's own config keys, so
   // the canvas stays executable instead of falling back to legacy layer types.
@@ -503,11 +557,213 @@ export const NetworkStudioView: React.FC = () => {
     [buildPaletteNode, paletteItems, refreshNodePreview, setEdges, setNodes]
   );
 
+  const applyStudioDraftEdit = useCallback(
+    (action: { operation: string; block_type?: string | null; node_id?: string | null; config?: Record<string, unknown> }) => {
+      const {
+        nodes: curNodes,
+        edges: curEdges,
+        globalConfig: curGlobal,
+        paletteItems: curPalette,
+        selectedNodeId: curSelectedId,
+      } = studioStateRef.current;
+
+      const op = action.operation || "add_block";
+      if (op === "create_architecture" && action.config) {
+        const cfg = action.config as Record<string, any>;
+        const prevNodes = curNodes;
+        const prevEdges = curEdges;
+        const prevGlobal = curGlobal;
+
+        const dModel = Number(cfg.d_model || curGlobal.d_model || 512);
+        const nQ = Number(cfg.n_q || curGlobal.n_q || 8);
+        const nKv = Number(cfg.n_kv || curGlobal.n_kv || Math.max(1, Math.floor(nQ / 4)));
+        const nLayers = Number(cfg.n_layers || curGlobal.n_layers || 12);
+        const dFf = Number(cfg.d_ff || curGlobal.d_ff || Math.round(dModel * 2.5));
+        const vocabSize = Number(cfg.vocab_size || curGlobal.vocab_size || 12288);
+        const name = String(cfg.name || `Custom LLM (${nLayers}L-${dModel}d)`);
+        const slugId = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "custom_llm";
+
+        const nextGlobal = {
+          ...curGlobal,
+          id: slugId,
+          name,
+          d_model: dModel,
+          n_layers: nLayers,
+          n_q: nQ,
+          n_kv: nKv,
+          d_h: nQ > 0 ? Math.floor(dModel / nQ) : 64,
+          d_ff: dFf,
+          vocab_size: vocabSize,
+          tied_embeddings: Boolean(cfg.tied_embeddings ?? cfg.tie_word_embeddings ?? true),
+        };
+
+        // Cancel any previous staggered animation before starting the new live build
+        buildTimersRef.current.forEach((id) => window.clearTimeout(id));
+        buildTimersRef.current = [];
+        seededChainRef.current = true;
+        setGlobalConfig(nextGlobal);
+
+        const overrides = blueprintOverrides(nextGlobal);
+        const stages = LLM_BLUEPRINT_STAGES.map((stage, index) => {
+          const item = curPalette.get(stage.componentId);
+          if (!item) return null;
+          const nodeCfg: Record<string, any> = { ...item.defaultConfig };
+          for (const key of Object.keys(nodeCfg)) {
+            const value = overrides[key];
+            if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+              nodeCfg[key] = value;
+            }
+          }
+          const node = buildPaletteNode(
+            item,
+            { x: 250, y: 30 + index * 155 },
+            `node-blueprint-${stage.componentId}`,
+            nodeCfg
+          );
+          return { node, item, config: nodeCfg };
+        }).filter((entry): entry is { node: Node; item: PaletteItem; config: Record<string, any> } =>
+          Boolean(entry)
+        );
+
+        // Clear first, then place each block & animated wire step-by-step in real time
+        setNodes([]);
+        setEdges([]);
+        setSelectedNodeId(null);
+        setStatusMessage(`AI Assistant building "${name}"…`);
+
+        stages.forEach((entry, idx) => {
+          const timer = window.setTimeout(() => {
+            setNodes((nds) => [...nds, entry.node]);
+            if (idx > 0) {
+              const prevId = stages[idx - 1].node.id;
+              setEdges((eds) => [
+                ...eds,
+                {
+                  id: `e-${prevId}-${entry.node.id}`,
+                  source: prevId,
+                  target: entry.node.id,
+                  animated: true,
+                },
+              ]);
+            }
+            setSelectedNodeId(entry.node.id);
+            refreshNodePreview(entry.node.id, entry.item, entry.config);
+            setStatusMessage(`AI Assistant placing ${idx + 1}/${stages.length}: ${entry.item.name}`);
+
+            if (idx === stages.length - 1) {
+              const finishTimer = window.setTimeout(() => {
+                flowRef.current?.fitView({ padding: 0.25, duration: 350 });
+                setStatusMessage(`Built "${name}" (${stages.length} blocks connected)`);
+                const clearMsg = window.setTimeout(() => setStatusMessage(null), 4000);
+                buildTimersRef.current.push(clearMsg);
+              }, 160);
+              buildTimersRef.current.push(finishTimer);
+            }
+          }, 120 + idx * 240);
+          buildTimersRef.current.push(timer);
+        });
+
+        showToast(`Building "${name}" live on Studio canvas`, () => {
+          buildTimersRef.current.forEach((id) => window.clearTimeout(id));
+          buildTimersRef.current = [];
+          setGlobalConfig(prevGlobal);
+          setNodes(prevNodes);
+          setEdges(prevEdges);
+        });
+        return;
+      }
+
+      if (op === "remove_block") {
+        const targetId = action.node_id || curNodes[curNodes.length - 1]?.id;
+        if (!targetId) return;
+        const snapshot = curNodes;
+        setNodes((nds) => nds.filter((n) => n.id !== targetId));
+        showToast(`Removed block ${targetId} from draft`, () => setNodes(snapshot));
+        return;
+      }
+      if (op === "update_block" && action.config) {
+        const targetId = action.node_id || curSelectedId || curNodes[curNodes.length - 1]?.id;
+        if (!targetId) return;
+        const snapshot = curNodes;
+        setNodes((nds) =>
+          nds.map((n) =>
+            n.id === targetId
+              ? { ...n, data: { ...n.data, config: { ...((n.data as any)?.config || {}), ...action.config } } }
+              : n,
+          ),
+        );
+        showToast(`Updated block ${targetId} in draft`, () => setNodes(snapshot));
+        return;
+      }
+      // add_block: match best palette item by block_type substring
+      const needle = String(action.block_type || "swiglu").toLowerCase();
+      const allItems = Array.from(curPalette.values());
+      const match =
+        allItems.find((it) => it.name.toLowerCase().includes(needle) || it.id.toLowerCase().includes(needle)) ||
+        allItems[0];
+      if (!match) return;
+      const snapshot = curNodes;
+      const newNode = buildPaletteNode(match, { x: 260, y: (curNodes.length + 1) * 115 });
+      if (action.config && Object.keys(action.config).length > 0) {
+        newNode.data = {
+          ...newNode.data,
+          config: { ...((newNode.data as any)?.config || {}), ...action.config },
+        };
+      }
+      setNodes((nds) => [...nds, newNode]);
+      setSelectedNodeId(newNode.id);
+      refreshNodePreview(newNode.id, match);
+      showToast(`Added ${match.name} to unsaved draft`, () => setNodes(snapshot));
+    },
+    [buildPaletteNode, refreshNodePreview, setEdges, setNodes, showToast],
+  );
+
+  // Register once cleanly (no node/edge dependency churn!)
+  useEffect(() => {
+    const onConfirmedSave = () => {
+      api.listNetworks().then((list) => {
+        if (Array.isArray(list)) setRegisteredNetworks(list);
+      }).catch(() => {});
+    };
+    window.addEventListener("nf:studio-confirmed-save", onConfirmedSave);
+    const unreg = registerActionHandler("edit_studio_draft", (act) => {
+      if (act.type === "edit_studio_draft") {
+        applyStudioDraftEdit(act);
+      }
+    });
+    return () => {
+      window.removeEventListener("nf:studio-confirmed-save", onConfirmedSave);
+      unreg();
+    };
+  }, [applyStudioDraftEdit, registerActionHandler]);
+
+  // Apply any pending edit queued while navigating from another page once the catalog loads
+  useEffect(() => {
+    if (paletteItems.size === 0) return;
+    try {
+      const pendingRaw = window.sessionStorage.getItem("nf_pending_studio_edit");
+      if (pendingRaw) {
+        window.sessionStorage.removeItem("nf_pending_studio_edit");
+        applyStudioDraftEdit(JSON.parse(pendingRaw));
+      }
+    } catch {
+      // ignore
+    }
+  }, [paletteItems.size, applyStudioDraftEdit]);
+
   // First visit: seed the canvas with the registry chain once the catalog arrives,
   // so a fresh studio opens on a graph the runtime can actually build. Clearing the
   // canvas or loading another network sets the guard and is never overwritten.
   useEffect(() => {
     if (seededChainRef.current) return;
+    try {
+      if (window.sessionStorage.getItem("nf_pending_studio_edit")) {
+        seededChainRef.current = true;
+        return;
+      }
+    } catch {
+      // ignore
+    }
     if (nodes.length > 0) {
       seededChainRef.current = true;
       return;
@@ -1270,17 +1526,36 @@ export const NetworkStudioView: React.FC = () => {
 
   const defaultTemplateIds = [
     "general_causal_48m",
+    "llama_compat_48m",
     "mini_gpt_15m",
     "bert_encoder_25m",
     "conv1d_network_4m",
     "deep_mlp_5m",
     "hybrid_cnn_transformer_20m",
   ];
-  const isCustomModel = !defaultTemplateIds.includes(globalConfig.id);
 
-  // Grouped list of registered models
-  const userCustomNetworks = registeredNetworks.filter((n) => !defaultTemplateIds.includes(n.id));
-  const baseTemplates = templates.length > 0 ? templates : registeredNetworks.filter((n) => defaultTemplateIds.includes(n.id));
+  // Deduplicate templates & custom models so no architecture ever appears twice.
+  const rawBaseTemplates =
+    templates.length > 0
+      ? templates
+      : registeredNetworks.filter((n) => defaultTemplateIds.includes(n.id));
+  const baseTemplates = Array.from(
+    new Map(rawBaseTemplates.map((t) => [t.id, t])).values(),
+  );
+  const templateIdSet = new Set([
+    ...defaultTemplateIds,
+    ...baseTemplates.map((t) => t.id),
+  ]);
+  const userCustomNetworks = Array.from(
+    new Map(
+      registeredNetworks
+        .filter((n) => !templateIdSet.has(n.id))
+        .map((n) => [n.id, n]),
+    ).values(),
+  );
+  const isCustomModel = !templateIdSet.has(globalConfig.id);
+  const isUnsavedDraft =
+    isCustomModel && !userCustomNetworks.some((m) => m.id === globalConfig.id);
 
   return (
     <div className="h-[calc(100vh-7.5rem)] flex flex-col space-y-3">
@@ -1355,6 +1630,11 @@ export const NetworkStudioView: React.FC = () => {
                     onChange={(e) => handleLoadNetwork(e.target.value)}
                     className="bg-transparent text-[#F2F2F2] font-medium text-xs font-mono pr-4 focus:outline-none cursor-pointer appearance-none"
                   >
+                    {isUnsavedDraft && (
+                      <option value={globalConfig.id} className="bg-[#202020] text-[#F2F2F2]">
+                        {globalConfig.name} (Unsaved)
+                      </option>
+                    )}
                     {userCustomNetworks.length > 0 && (
                       <optgroup label="Custom Models">
                         {userCustomNetworks.map((m) => (
@@ -1678,15 +1958,31 @@ export const NetworkStudioView: React.FC = () => {
             <span className="text-[10px] text-[#737373] uppercase font-medium">
               Parameters
             </span>
-            <div className="text-base font-semibold font-mono-num text-[#F2F2F2]">
-              {formatParamCount(estimation?.parameters?.total_params || 48531968)}{" "}
-              <span className="text-[10px] text-[#737373] font-normal">
-                ({(estimation?.parameters?.total_params || 48531968).toLocaleString()})
-              </span>
-            </div>
-            <span className="text-[10px] text-[#525252]">
-              Trainable: {formatParamCount(estimation?.parameters?.trainable_params || 48531968)}
-            </span>
+            {nodes.length === 0 ? (
+              <>
+                <div className="text-base font-semibold font-mono-num text-[#737373]">0</div>
+                <span className="text-[10px] text-[#525252]">Empty canvas</span>
+              </>
+            ) : (
+              <>
+                <div className="text-base font-semibold font-mono-num text-[#F2F2F2]">
+                  {estimation?.parameters?.total_params
+                    ? formatParamCount(estimation.parameters.total_params)
+                    : "…"}{" "}
+                  {estimation?.parameters?.total_params ? (
+                    <span className="text-[10px] text-[#737373] font-normal">
+                      ({estimation.parameters.total_params.toLocaleString()})
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-[10px] text-[#525252]">
+                  Trainable:{" "}
+                  {estimation?.parameters?.trainable_params
+                    ? formatParamCount(estimation.parameters.trainable_params)
+                    : "…"}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="h-8 w-px bg-[#262626]" />
@@ -1697,12 +1993,16 @@ export const NetworkStudioView: React.FC = () => {
               <HardDrive className="w-3 h-3 text-[#737373]" /> Training VRAM
             </span>
             <div className="text-base font-semibold font-mono-num text-[#F2F2F2]">
-              {estimation?.memory?.total_training_vram_mb
+              {nodes.length === 0
+                ? "—"
+                : estimation?.memory?.total_training_vram_mb
                 ? `${Math.round(estimation.memory.total_training_vram_mb)} MB`
-                : "2,630 MB"}
+                : "…"}
             </div>
             <span className="text-[10px] text-[#525252]">
-              Weights: {estimation?.memory?.model_weights_mb || 97} MB | Opt: {estimation?.memory?.optimizer_states_mb || 388} MB
+              {nodes.length === 0
+                ? "Add blocks to estimate"
+                : `Weights: ${estimation?.memory?.model_weights_mb ?? "—"} MB | Opt: ${estimation?.memory?.optimizer_states_mb ?? "—"} MB`}
             </span>
           </div>
 
@@ -1714,7 +2014,11 @@ export const NetworkStudioView: React.FC = () => {
               Hardware
             </span>
             <div>
-              {estimation?.memory?.safety_status === "SAFE" ? (
+              {nodes.length === 0 ? (
+                <span className="px-1.5 py-0.2 rounded bg-[rgba(163,163,163,0.08)] border border-[rgba(163,163,163,0.25)] text-[#A3A3A3] text-[10px] font-medium">
+                  No blocks placed
+                </span>
+              ) : estimation?.memory?.safety_status === "SAFE" ? (
                 <span className="px-1.5 py-0.2 rounded bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] text-[10px] font-medium">
                   Fits Budget ({estimation?.memory?.hardware_target || "detected GPU"})
                 </span>

@@ -20,6 +20,8 @@ htmlcov/
 # Local databases and runtime checkpoints
 /checkpoints/
 /data/
+/runtime/
+/models/agent/
 *.db
 *.db-wal
 *.db-shm

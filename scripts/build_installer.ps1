@@ -37,16 +37,11 @@ try {
     if ($PythonArchive.EndsWith(".zip")) {
         Expand-Archive -Path $PythonArchive -DestinationPath $extract -Force
     } else {
-        # Git for Windows ships GNU tar, which reads "C:\..." as a remote host.
-        # Extract from the archive's directory so the path has no drive colon.
-        $archivePath = (Resolve-Path $PythonArchive).Path
-        Push-Location (Split-Path -Parent $archivePath)
-        try {
-            tar -xf (Split-Path -Leaf $archivePath) -C $extract
-            if ($LASTEXITCODE -ne 0) { throw "Python archive extraction failed" }
-        } finally {
-            Pop-Location
-        }
+        # Prefer Windows' native bsdtar so drive letters like C:\ are never treated as remote hosts.
+        $sysTar = Join-Path $env:SystemRoot "System32\tar.exe"
+        $tarExe = if (Test-Path $sysTar) { $sysTar } else { "tar" }
+        & $tarExe -xf $PythonArchive -C $extract
+        if ($LASTEXITCODE -ne 0) { throw "Python archive extraction failed" }
     }
     $entries = @(Get-ChildItem -Force $extract)
     $source = if ($entries.Count -eq 1 -and $entries[0].PSIsContainer) { $entries[0].FullName } else { $extract }
@@ -86,10 +81,21 @@ Write-Host "Building NSIS installer..."
 $tauriCli = Join-Path $root "frontend\node_modules\.bin\tauri.cmd"
 if (-not (Test-Path $tauriCli)) { throw "Tauri CLI missing. Run npm ci in frontend first." }
 Push-Location $root
+$noUpdaterCfg = $null
 try {
-    & $tauriCli build --bundles nsis
+    $tauriArgs = @("build", "--bundles", "nsis")
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+        # Write a temp JSON file instead of inline JSON so cmd.exe (tauri.cmd) never strips quotes.
+        $noUpdaterCfg = Join-Path $env:TEMP ("tauri-no-updater-" + [guid]::NewGuid().ToString("N") + ".json")
+        '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path $noUpdaterCfg -Encoding ascii
+        $tauriArgs += @("--config", $noUpdaterCfg)
+    }
+    & $tauriCli @tauriArgs
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed" }
 } finally {
+    if ($noUpdaterCfg -and (Test-Path $noUpdaterCfg)) {
+        Remove-Item -Path $noUpdaterCfg -Force -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }
 $bundleDir = Join-Path $env:CARGO_TARGET_DIR "release\bundle\nsis"

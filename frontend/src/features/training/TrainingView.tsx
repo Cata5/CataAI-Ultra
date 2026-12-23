@@ -13,6 +13,7 @@ import { SweepsPanel } from "@/features/training/SweepsPanel";
 import { PipelinePanel } from "@/features/training/PipelinePanel";
 import { appendStageToFifoQueue } from "@/features/training/fifoQueue";
 import { NumberField } from "@/components/ui/NumberField";
+import { useAgentContext } from "@/features/agent/AgentContext";
 import { DatasetItem, NetworkConfig, CheckpointItem } from "@/types/api";
 import {
   Play,
@@ -282,6 +283,56 @@ export const TrainingView: React.FC = () => {
 
   // Persistent Form State
   const [form, setForm] = useState<TrainingFormConfig>(DEFAULT_TRAINING_CONFIG);
+  const { setPageContextSection } = useAgentContext();
+
+  useEffect(() => {
+    setPageContextSection("training_form", {
+      selectedNetwork: form.selectedNetwork,
+      selectedDataset: form.selectedDataset,
+      selectedTask: form.selectedTask,
+      peakLr: form.peakLr,
+      microBatchSize: form.microBatchSize,
+      gradAccumSteps: form.gradAccumSteps,
+      seqLen: form.seqLen,
+      totalSteps: form.totalSteps,
+      precision: form.precision,
+    });
+    return () => setPageContextSection("training_form", undefined);
+  }, [
+    form.selectedNetwork,
+    form.selectedDataset,
+    form.selectedTask,
+    form.peakLr,
+    form.microBatchSize,
+    form.gradAccumSteps,
+    form.seqLen,
+    form.totalSteps,
+    form.precision,
+    setPageContextSection,
+  ]);
+
+  useEffect(() => {
+    const onDraftUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<TrainingFormConfig>>).detail;
+      if (detail && typeof detail === "object") {
+        if (detail.selectedNetwork) {
+          api.listNetworks().then((nets) => {
+            if (Array.isArray(nets)) setNetworks(nets);
+          }).catch(() => {});
+        }
+        setForm((prev) => ({ ...prev, ...detail }));
+      }
+    };
+    const onConfirmedStart = () => {
+      startTrainingRef.current?.();
+    };
+    window.addEventListener("nf:training-draft-update", onDraftUpdate);
+    window.addEventListener("nf:training-confirmed-start", onConfirmedStart);
+    return () => {
+      window.removeEventListener("nf:training-draft-update", onDraftUpdate);
+      window.removeEventListener("nf:training-confirmed-start", onConfirmedStart);
+    };
+  }, []);
   // BF16/FP16 mixer kernels require an accelerator. The worker already falls
   // back to FP32 on CPU; show the precision it will actually use.
   const effectivePrecision = telemetry && telemetry.cuda_available === false ? "fp32" : form.precision;
