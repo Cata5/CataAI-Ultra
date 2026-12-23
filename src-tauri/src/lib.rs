@@ -153,8 +153,36 @@ fn log_path() -> &'static PathBuf {
     })
 }
 
+fn migrate_legacy_secrets_key(source_db: &Path, target_db: &Path) {
+    let source_key = source_db
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".secrets.key");
+    let target_key = target_db
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".secrets.key");
+    if source_key.exists() && !target_key.exists() {
+        match std::fs::copy(&source_key, &target_key) {
+            Ok(_) => log_trace(&format!(
+                "Migrated legacy encryption key {:?} -> {:?}",
+                source_key, target_key
+            )),
+            Err(err) => log_trace(&format!("Legacy encryption key migration failed: {}", err)),
+        }
+    }
+}
+
 fn migrate_legacy_database(target: &Path) {
     if target.exists() {
+        // Recover from earlier migrations that copied studio.db without its sibling .secrets.key.
+        let marker = target.with_extension("migrated-from.txt");
+        if let Ok(source) = std::fs::read_to_string(marker) {
+            let source_path = PathBuf::from(source.trim());
+            if source_path.exists() {
+                migrate_legacy_secrets_key(&source_path, target);
+            }
+        }
         return;
     }
     let root = worker::project_root();
@@ -180,6 +208,7 @@ fn migrate_legacy_database(target: &Path) {
                         "Migrated legacy database {:?} -> {:?}",
                         candidate, target
                     ));
+                    migrate_legacy_secrets_key(&candidate, target);
                 }
                 Err(err) => log_trace(&format!("Legacy database migration failed: {}", err)),
             }
