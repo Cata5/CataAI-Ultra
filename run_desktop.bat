@@ -41,27 +41,24 @@ if %ERRORLEVEL% neq 0 (
 cd ..
 
 echo [2/4] Compiling Native Tauri Desktop binary...
-powershell -NoProfile -Command "(Get-Item 'src-tauri/src/main.rs').LastWriteTime = Get-Date"
-cd src-tauri
-cargo build
+powershell -NoProfile -Command "(Get-Item 'src-tauri/src/lib.rs').LastWriteTime = Get-Date; (Get-Item 'src-tauri/src/main.rs').LastWriteTime = Get-Date"
+call "frontend\node_modules\.bin\tauri.cmd" build --no-bundle
 if %ERRORLEVEL% neq 0 (
-    echo [ERROR] Cargo desktop build failed!
+    echo [ERROR] Tauri desktop build failed!
     pause
     exit /b 1
 )
-cd ..
 
 echo [3/4] Updating root llm-maker.exe executable...
-set "BUILT=%CARGO_TARGET_DIR%\debug\llm-maker.exe"
-if not exist "%BUILT%" set "BUILT=%CARGO_TARGET_DIR%\x86_64-pc-windows-msvc\debug\llm-maker.exe"
-if not exist "%BUILT%" set "BUILT=%CARGO_TARGET_DIR%\x86_64-pc-windows-gnu\debug\llm-maker.exe"
+set "BUILT=%CARGO_TARGET_DIR%\release\llm-maker.exe"
+if not exist "%BUILT%" set "BUILT=%~dp0src-tauri\target\release\llm-maker.exe"
+if not exist "%BUILT%" set "BUILT=%CARGO_TARGET_DIR%\x86_64-pc-windows-msvc\release\llm-maker.exe"
 if not exist "%BUILT%" (
-    echo [ERROR] Built llm-maker.exe not found under "%CARGO_TARGET_DIR%".
+    echo [ERROR] Built llm-maker.exe not found.
     pause
     exit /b 1
 )
 copy /Y "%BUILT%" "%~dp0llm-maker.exe" >nul
-copy /Y "%BUILT%" "%~dp0src-tauri\target\release\llm-maker.exe" >nul
 
 :launch
 echo [4/4] Launching NeuralFoundry Native Desktop...

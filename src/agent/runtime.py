@@ -80,7 +80,7 @@ class AgentRuntime:
             if k == "provider" and v not in ("builtin", "custom"):
                 raise ValueError("provider must be 'builtin' or 'custom'")
             if k == "ctx_size":
-                v = max(2048, min(32768, int(v)))
+                v = max(2048, min(65536, int(v)))
             if k == "temperature":
                 v = max(0.0, min(1.5, float(v)))
             if k == "max_tokens":
@@ -95,10 +95,12 @@ class AgentRuntime:
         if self.db is not None:
             self.db.save_settings({"agent_config": current})
 
-        # If model or provider changed while sidecar is running, unload so next load uses new config
+        # If model, provider, or ctx_size changed while sidecar is running, unload so next load uses new config
         with self._lock:
             if self._proc is not None and (
-                current["provider"] != "builtin" or current["model_id"] != self._loaded_model_id
+                current["provider"] != "builtin"
+                or current["model_id"] != self._loaded_model_id
+                or "ctx_size" in (patch or {})
             ):
                 self.unload()
         return current
@@ -179,6 +181,7 @@ class AgentRuntime:
             self._last_error = None
             port = _pick_free_port(DEFAULT_PORT)
             ctx_size = int(settings.get("ctx_size") or DEFAULT_CTX_SIZE)
+            kv_type = "q4_0" if ctx_size >= 16384 else "q8_0"
 
             cmd = [
                 str(binary),
@@ -197,9 +200,11 @@ class AgentRuntime:
                 "-fa",
                 "on",
                 "-ctk",
-                "q8_0",
+                kv_type,
                 "-ctv",
-                "q8_0",
+                kv_type,
+                "-fitt",
+                "512",
                 "--jinja",
             ]
             best_dev = self._detect_best_device(binary)

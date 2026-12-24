@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..datasets.manager import DatasetManager
 
@@ -211,12 +211,32 @@ def download_hf_dataset(
     max_rows: int = _DEFAULT_MAX_ROWS,
     name: Optional[str] = None,
     workspace_id: str = "default",
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Download a bounded public Hugging Face dataset into uploads_dir() and register it."""
+    def _emit(phase: str, current: int, total: Optional[int], message: str, pct: Optional[float] = None) -> None:
+        if on_progress is None:
+            return
+        if pct is None and total and total > 0:
+            pct = min(100.0, max(0.0, (current / total) * 100.0))
+        try:
+            on_progress(
+                {
+                    "phase": phase,
+                    "current": int(current),
+                    "total": int(total) if total is not None else None,
+                    "pct": round(float(pct), 1) if pct is not None else 0.0,
+                    "message": message,
+                }
+            )
+        except Exception:
+            pass
+
     repo = _validate_repo_id(repo_id)
     target_rows = max(50, min(_HARD_MAX_ROWS, int(max_rows or _DEFAULT_MAX_ROWS)))
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or repo).strip().lower()).strip("_")[:48] or "hf_dataset"
 
+    _emit("preparing", 0, target_rows, f"Inspecting splits for {repo}…", pct=2.0)
     splits = _fetch_splits(repo)
     chosen_config = str(config or "").strip() or None
     chosen_split = str(split or "").strip() or None
@@ -233,14 +253,17 @@ def download_hf_dataset(
         if chosen_config and chosen_split:
             candidate_path = Path(tmpdir) / f"{slug}.jsonl"
             rows_written = _download_via_datasets_server(
-                repo, chosen_config, chosen_split, target_rows, candidate_path
+                repo, chosen_config, chosen_split, target_rows, candidate_path, on_progress=_emit
             )
             if rows_written > 0:
                 tmp_path = candidate_path
 
         if tmp_path is None:
-            tmp_path, rows_written = _download_direct_repo_file(repo, slug, Path(tmpdir), max_rows=target_rows)
+            tmp_path, rows_written = _download_direct_repo_file(
+                repo, slug, Path(tmpdir), max_rows=target_rows, on_progress=_emit
+            )
 
+        _emit("registering", rows_written or target_rows, rows_written or target_rows, "Validating & registering dataset…", pct=96.0)
         display_name = (name or f"{repo} ({chosen_split or 'raw'})").strip()[:100]
         reg = dataset_mgr.register_uploaded_file(
             tmp_path,
@@ -250,6 +273,7 @@ def download_hf_dataset(
         if not reg.get("success"):
             raise RuntimeError(reg.get("error") or "Downloaded dataset failed validation.")
 
+        _emit("completed", rows_written or target_rows, rows_written or target_rows, f"Downloaded {rows_written or reg.get('sample_count', 0):,} rows", pct=100.0)
         return {
             "downloaded": True,
             "repo_id": repo,
@@ -270,10 +294,14 @@ def _download_via_datasets_server(
     split: str,
     max_rows: int,
     dest_jsonl: Path,
+    *,
+    on_progress: Optional[Callable[[str, int, Optional[int], str, Optional[float]], None]] = None,
 ) -> int:
     rows_written = 0
     offset = 0
     page_size = 100
+    if on_progress:
+        on_progress("downloading", 0, max_rows, f"Downloading {repo_id} (0 / {max_rows:,} rows)…", 4.0)
     with open(dest_jsonl, "w", encoding="utf-8") as fh:
         while rows_written < max_rows:
             length = min(page_size, max_rows - rows_written)
@@ -302,6 +330,15 @@ def _download_via_datasets_server(
                     continue
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                 rows_written += 1
+            if on_progress:
+                pct = min(94.0, 4.0 + (rows_written / max(1, max_rows)) * 90.0)
+                on_progress(
+                    "downloading",
+                    rows_written,
+                    max_rows,
+                    f"Downloading {repo_id}: {rows_written:,} / {max_rows:,} rows",
+                    pct,
+                )
             if len(rows) < length:
                 break
             offset += len(rows)
@@ -309,7 +346,12 @@ def _download_via_datasets_server(
 
 
 def _download_direct_repo_file(
-    repo_id: str, slug: str, tmpdir: Path, *, max_rows: int = _DEFAULT_MAX_ROWS
+    repo_id: str,
+    slug: str,
+    tmpdir: Path,
+    *,
+    max_rows: int = _DEFAULT_MAX_ROWS,
+    on_progress: Optional[Callable[[str, int, Optional[int], str, Optional[float]], None]] = None,
 ) -> Tuple[Path, int]:
     """Fallback for raw text/jsonl/csv/parquet datasets not indexed by datasets-server."""
     tree_url = f"https://huggingface.co/api/datasets/{repo_id}/tree/main?recursive=true"
@@ -343,6 +385,7 @@ def _download_direct_repo_file(
     ext = Path(remote_path).suffix.lower() or ".jsonl"
     raw_dest = tmpdir / f"{slug}_raw{ext}"
 
+    total_size = int(chosen.get("size") or 0)
     dl_url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{urllib.parse.quote(remote_path, safe='/')}"
     req = urllib.request.Request(dl_url, headers={"User-Agent": _USER_AGENT})
     downloaded = 0
@@ -355,6 +398,15 @@ def _download_direct_repo_file(
             if downloaded > _MAX_DIRECT_FILE_BYTES:
                 raise RuntimeError("Dataset file exceeded 50 MB direct-download safety limit.")
             out.write(chunk)
+            if on_progress and total_size > 0:
+                pct = min(94.0, 4.0 + (downloaded / total_size) * 90.0)
+                on_progress(
+                    "downloading",
+                    downloaded,
+                    total_size,
+                    f"Downloading {Path(remote_path).name}: {downloaded / (1024 * 1024):.1f} / {total_size / (1024 * 1024):.1f} MB",
+                    pct,
+                )
 
     if ext == ".parquet":
         import pyarrow.parquet as pq

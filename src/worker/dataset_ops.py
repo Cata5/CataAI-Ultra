@@ -112,12 +112,23 @@ def run_tokenize(
     dataset_id: str,
     workspace_id: str | None = None,
     job_id: str | None = None,
+    progress_cb=None,
 ) -> dict:
     file_path = find_dataset_file(dataset_id, workspace_id)
     if not file_path or not file_path.exists():
         return {"error": f"Dataset file '{dataset_id}' not found"}
 
     progress = DatasetProgress(job_id, "tokenize", dataset_id, file_path.name) if job_id else None
+
+    def _emit_progress(phase: str, current: int, total: int | None, message: str, *, force: bool = False) -> None:
+        if progress:
+            progress.update(phase, current, total, message, force=force)
+        if progress_cb:
+            pct = min(100.0, max(0.0, (current / total) * 100.0)) if total and total > 0 else 0.0
+            try:
+                progress_cb({"phase": phase, "current": current, "total": total, "pct": round(pct, 1), "message": message})
+            except Exception:
+                pass
     try:
         from src.tokenizer.tokenizer import ModelTokenizer
         import numpy as np
@@ -159,14 +170,14 @@ def run_tokenize(
                 "val_tokens": val_tokens,
                 "size_mb": round(file_size / (1024 * 1024), 2),
             }
+            _emit_progress(
+                "finalizing",
+                file_size,
+                file_size,
+                "Using existing token cache",
+                force=True,
+            )
             if progress:
-                progress.update(
-                    "finalizing",
-                    file_size,
-                    file_size,
-                    "Using existing token cache",
-                    force=True,
-                )
                 progress.complete(result)
             return result
 
@@ -175,14 +186,13 @@ def run_tokenize(
         total_tokens = 0
         bytes_read = 0
         batch_size = 2000
-        if progress:
-            progress.update(
-                "tokenizing",
-                0,
-                file_size,
-                "Tokenizing dataset...",
-                force=True,
-            )
+        _emit_progress(
+            "tokenizing",
+            0,
+            file_size,
+            "Tokenizing dataset...",
+            force=True,
+        )
 
         # Stream batches straight into the int64 shard instead of keeping tens
         # of millions of Python integers in memory at once.
@@ -206,13 +216,12 @@ def run_tokenize(
                     arr.tofile(out)
                     total_tokens += int(arr.size)
                     batch.clear()
-                    if progress:
-                        progress.update(
-                            "tokenizing",
-                            min(bytes_read, file_size),
-                            file_size,
-                            f"Tokenized {total_tokens:,} tokens",
-                        )
+                    _emit_progress(
+                        "tokenizing",
+                        min(bytes_read, file_size),
+                        file_size,
+                        f"Tokenized {total_tokens:,} tokens",
+                    )
 
             if batch:
                 encs = tok._tokenizer.encode_batch(batch)
@@ -280,14 +289,14 @@ def run_tokenize(
             "val_tokens": val_tokens,
             "size_mb": round(file_size / (1024 * 1024), 2),
         }
+        _emit_progress(
+            "finalizing",
+            file_size,
+            file_size,
+            f"Saved {total_tokens:,} tokens",
+            force=True,
+        )
         if progress:
-            progress.update(
-                "finalizing",
-                file_size,
-                file_size,
-                "Token shard saved",
-                force=True,
-            )
             progress.complete(result)
         return result
     except Exception as e:
@@ -310,12 +319,25 @@ def run_clean(
     max_samples: int = 0,
     workspace_id: str | None = None,
     job_id: str | None = None,
+    progress_cb=None,
 ) -> dict:
     file_path = find_dataset_file(dataset_id, workspace_id)
     if not file_path or not file_path.exists():
         return {"error": f"Dataset file '{dataset_id}' not found"}
 
     progress = DatasetProgress(job_id, "clean", dataset_id, file_path.name) if job_id else None
+
+    def _combined_progress(phase: str, current: int = 0, total: int | None = None, message: str = "") -> None:
+        if progress:
+            progress.update(phase, current, total, message)
+        if progress_cb:
+            pct = min(100.0, max(0.0, (current / total) * 100.0)) if total and total > 0 else 0.0
+            try:
+                progress_cb({"phase": phase, "current": current, "total": total, "pct": round(pct, 1), "message": message})
+            except Exception:
+                pass
+
+    active_progress = _combined_progress if (progress or progress_cb) else None
     try:
         from src.data.dataset_cleaning import CleanOptions, clean_dataset_file
 
@@ -331,7 +353,9 @@ def run_clean(
             lid_threshold=lid_threshold,
             max_docs=max_samples if max_samples > 0 else None,
         )
-        result = clean_dataset_file(file_path, output_path, options, progress=progress)
+        if progress_cb:
+            _combined_progress("cleaning", 0, None, f"Cleaning {file_path.name}…")
+        result = clean_dataset_file(file_path, output_path, options, progress=active_progress)
         if result.get("records_out", 0) <= 0:
             message = "Dataset cleaning removed every record"
             if progress:
@@ -345,6 +369,14 @@ def run_clean(
             "clean_dataset_id": output_path.stem,
             "clean_file_path": str(output_path),
         })
+        if progress_cb:
+            records = int(result.get("records_in") or 0)
+            _combined_progress(
+                "completed",
+                records,
+                records or 1,
+                f"Cleaned {result.get('records_out', 0):,} records ({result.get('retention_pct', 0)}% kept)",
+            )
         if progress:
             records = int(result.get("records_in") or 0)
             progress.update(

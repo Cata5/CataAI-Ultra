@@ -18,6 +18,7 @@ from ..worker.dataset_ops import run_tokenize as run_dataset_tokenize
 from .hf_datasets import download_hf_dataset, search_hf_datasets
 from .kb import AgentKB
 from .store import AgentStore
+from .web_search import search_web
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_workspace",
-            "description": "Read live NeuralFoundry state: overview, runs, run_detail, datasets, dataset_stats, models, networks, hardware, alerts, or academy_state.",
+            "description": "Read live NeuralFoundry state: overview, runs, run_detail, datasets, dataset_stats, dataset_audit, models, networks, components (103 Studio catalog blocks), checkpoints, hardware, alerts, or academy_state.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -42,6 +43,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                             "dataset_audit",
                             "models",
                             "networks",
+                            "components",
+                            "checkpoints",
                             "hardware",
                             "alerts",
                             "academy_state",
@@ -139,7 +142,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "node_id": {"type": "string", "description": "Optional target node ID for update_block/remove_block."},
                     "config": {
                         "type": "object",
-                        "description": "Architecture or block parameters (e.g. name, target_params='25M', d_model, n_layers, n_q, n_kv, d_ff, vocab_size, max_seq_len).",
+                        "description": (
+                            "Architecture or block parameters: name, target_params='50M', "
+                            "architecture_style ('hybrid_ssm' = 3:1 Gated SSM + GQA + SwiGLU + QK-Norm; "
+                            "'moe' = GQA + Sparse MoE + QK-Norm; 'transformer_pp' = RoPE + GQA + QK-Norm + LocalConv + SwiGLU + ResidualScale; "
+                            "'sliding_window' = Sliding Window + GQA + SwiGLU; 'llama' = stock llama.cpp GGUF compatible), "
+                            "d_model, n_layers, n_q, n_kv, d_ff, vocab_size, max_seq_len, qk_norm, use_local_conv, residual_scale."
+                        ),
                     },
                 },
                 "required": ["operation"],
@@ -176,6 +185,21 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "properties": {
                     "query": {"type": "string", "description": "Topic, language, or task to search (e.g. 'tinystories', 'romanian text', 'python instruction')."},
                     "limit": {"type": "integer", "description": "Number of results (1-10, default 6)."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the live public web when you do not know something, need up-to-date ML papers, architectures, benchmarks, libraries, or external facts.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Clear web search query."},
+                    "limit": {"type": "integer", "description": "Max results (1-8, default 5)."},
                 },
                 "required": ["query"],
             },
@@ -325,9 +349,27 @@ class AgentToolExecutor:
                             hardware_total_vram_gb=hw_vram_gb,
                         )
                         solved_cfg = dict(solved.get("config") or {})
-                        if cfg.get("name"):
-                            solved_cfg["name"] = cfg["name"]
-                        else:
+                        # Preserve caller's modern architecture choices over the bare solver defaults
+                        for keep_key in (
+                            "name",
+                            "architecture_style",
+                            "norm_type",
+                            "activation",
+                            "pos_encoding",
+                            "qk_norm",
+                            "use_local_conv",
+                            "conv_kernel_size",
+                            "residual_scale",
+                            "pre_norm",
+                            "tie_word_embeddings",
+                            "tied_embeddings",
+                            "max_seq_len",
+                            "num_experts",
+                            "top_k",
+                        ):
+                            if cfg.get(keep_key) is not None:
+                                solved_cfg[keep_key] = cfg[keep_key]
+                        if not solved_cfg.get("name"):
                             solved_cfg["name"] = f"Custom LLM ({target_params})"
                         cfg = solved_cfg
                     except Exception as exc:
@@ -390,6 +432,11 @@ class AgentToolExecutor:
                 str(args.get("query") or ""),
                 limit=int(args.get("limit") or 6),
             )
+        if name == "web_search":
+            return search_web(
+                str(args.get("query") or ""),
+                limit=int(args.get("limit") or 5),
+            )
         if name == "save_lesson":
             return self._save_lesson(args, workspace_id=workspace_id)
         if name == "propose_action":
@@ -447,7 +494,12 @@ class AgentToolExecutor:
 
     # ------------------- Confirmed Action Execution -------------------
 
-    def confirm_proposal(self, proposal_id: str, workspace_id: str = "default") -> Dict[str, Any]:
+    def confirm_proposal(
+        self,
+        proposal_id: str,
+        workspace_id: str = "default",
+        on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
         proposal = self.store.get_proposal(proposal_id)
         if not proposal:
             raise ValueError(f"Proposal {proposal_id} not found.")
@@ -472,6 +524,7 @@ class AgentToolExecutor:
                     max_rows=int(params.get("max_rows") or 2000),
                     name=params.get("name"),
                     workspace_id=workspace_id,
+                    on_progress=on_progress,
                 )
                 ui_dispatch = {
                     "type": "execute_confirmed_action",
@@ -497,6 +550,7 @@ class AgentToolExecutor:
                     lid_threshold=float(params.get("lid_threshold", 0.80)),
                     max_samples=int(params.get("max_samples", 0) or 0),
                     workspace_id=workspace_id,
+                    progress_cb=on_progress,
                 )
                 if clean_res.get("error"):
                     raise RuntimeError(str(clean_res["error"]))
@@ -541,7 +595,7 @@ class AgentToolExecutor:
                 ds_id = str(params.get("dataset_id") or params.get("id") or "").strip()
                 if not ds_id:
                     raise ValueError("dataset_id is required to tokenize a dataset.")
-                tok_res = run_dataset_tokenize(ds_id, workspace_id=workspace_id)
+                tok_res = run_dataset_tokenize(ds_id, workspace_id=workspace_id, progress_cb=on_progress)
                 if tok_res.get("error"):
                     raise RuntimeError(str(tok_res["error"]))
                 result = {
@@ -732,6 +786,32 @@ class AgentToolExecutor:
                 ]
             }
 
+        if target == "components":
+            from ..networks.component_catalog import list_components
+
+            comps = list_components()
+            by_cat: Dict[str, List[str]] = {}
+            for c in comps:
+                by_cat.setdefault(str(c.get("category") or "other"), []).append(str(c.get("id")))
+            return {
+                "total_components": len(comps),
+                "by_category": by_cat,
+                "supported_architecture_styles": {
+                    "hybrid_ssm": "3:1 Gated SSM (ssm_block) + GQA Transformer (llama_block) + SwiGLU + RoPE + QK-Norm — Qwen3.5/Jamba-inspired hybrid",
+                    "moe": "GQA + Sparse Mixture-of-Experts (moe_block) + RoPE + QK-Norm + RMSNorm",
+                    "transformer_pp": "Transformer++ with RoPE, GQA, QK-Norm, SwiGLU, Causal Depthwise LocalConv (k=4), RMSNorm, and Residual Scaling",
+                    "sliding_window": "Sliding-Window Attention + GQA + SwiGLU + RoPE + QK-Norm (Mistral/Gemma-style)",
+                    "llama": "Strict Llama-compatible GQA + RoPE + SwiGLU + RMSNorm (direct llama.cpp GGUF export)",
+                },
+            }
+
+        if target == "checkpoints":
+            try:
+                ckpts = self.db.list_checkpoints(limit=20, workspace_id=workspace_id)
+            except Exception:
+                ckpts = []
+            return {"checkpoints": ckpts[:20]}
+
         if target == "alerts":
             alerts = self.db.get_alerts(limit=15)
             return {"alerts": alerts}
@@ -889,12 +969,29 @@ def _normalize_arch_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         n_kv -= 1
     d_ff = max(128, min(16384, int(raw.get("d_ff") or raw.get("intermediate_size") or int(d_model * 2.5))))
     vocab_size = max(256, min(131072, int(raw.get("vocab_size") or 12288)))
-    max_seq_len = max(128, min(8192, int(raw.get("max_seq_len") or raw.get("seq_len") or 1024)))
-    name = str(raw.get("name") or f"Custom Causal LM ({n_layers}L-{d_model}d)").strip()[:80]
-    return {
+    max_seq_len = max(128, min(8192, int(raw.get("max_seq_len") or raw.get("seq_len") or 2048)))
+    style = str(raw.get("architecture_style") or raw.get("style") or "transformer_pp").strip().lower()
+    if style not in ("transformer_pp", "hybrid_ssm", "moe", "sliding_window", "llama"):
+        style = "transformer_pp"
+
+    is_llama = style == "llama"
+    norm_type = str(raw.get("norm_type") or "rmsnorm").strip().lower()
+    activation = str(raw.get("activation") or "swiglu").strip().lower()
+    pos_encoding = str(raw.get("pos_encoding") or "rope").strip().lower()
+    qk_norm = bool(raw.get("qk_norm", not is_llama))
+    use_local_conv = bool(raw.get("use_local_conv", style == "transformer_pp"))
+    conv_kernel_size = int(raw.get("conv_kernel_size") or (4 if use_local_conv else 1))
+    residual_scale = bool(raw.get("residual_scale", not is_llama))
+    pre_norm = bool(raw.get("pre_norm", True))
+    tied = bool(raw.get("tie_word_embeddings", raw.get("tied_embeddings", True)))
+
+    name = str(raw.get("name") or f"Custom LLM ({n_layers}L-{d_model}d)").strip()[:80]
+    cfg: Dict[str, Any] = {
         "name": name,
         "task_type": str(raw.get("task_type") or "causal_lm"),
+        "architecture_family": "hybrid" if style == "hybrid_ssm" else "decoder_only",
         "architecture_type": str(raw.get("architecture_type") or "transformer_decoder"),
+        "architecture_style": style,
         "vocab_size": vocab_size,
         "d_model": d_model,
         "n_layers": n_layers,
@@ -903,9 +1000,125 @@ def _normalize_arch_config(raw: Dict[str, Any]) -> Dict[str, Any]:
         "d_h": d_model // n_q,
         "d_ff": d_ff,
         "max_seq_len": max_seq_len,
-        "tie_word_embeddings": bool(raw.get("tie_word_embeddings", raw.get("tied_embeddings", True))),
-        "tied_embeddings": bool(raw.get("tie_word_embeddings", raw.get("tied_embeddings", True))),
+        "norm_type": norm_type,
+        "activation": activation,
+        "pos_encoding": pos_encoding,
+        "qk_norm": qk_norm,
+        "use_local_conv": use_local_conv,
+        "conv_kernel_size": conv_kernel_size,
+        "residual_scale": residual_scale,
+        "pre_norm": pre_norm,
+        "tie_word_embeddings": tied,
+        "tied_embeddings": tied,
     }
+    if is_llama:
+        cfg["architecture"] = "llama"
+
+    # Build real catalog-backed layers_config + Studio canvas_stages for modern hybrid/MoE/SWA styles.
+    if style == "hybrid_ssm":
+        layers_cfg: List[Dict[str, Any]] = []
+        for idx in range(n_layers):
+            if (idx + 1) % 4 == 0 or idx == n_layers - 1:
+                layers_cfg.append(
+                    {
+                        "type": "transformer",
+                        "d_model": d_model,
+                        "n_q": n_q,
+                        "n_kv": n_kv,
+                        "d_ff": d_ff,
+                        "norm_type": norm_type,
+                        "activation": activation,
+                        "qk_norm": qk_norm,
+                        "use_local_conv": False,
+                        "residual_scale": residual_scale,
+                    }
+                )
+            else:
+                layers_cfg.append(
+                    {
+                        "type": "catalog",
+                        "component_id": "ssm_block",
+                        "d_model": d_model,
+                        "component_config": {"d_model": d_model, "d_state": 64, "expand": 2},
+                    }
+                )
+        cfg["layers_config"] = layers_cfg
+        cfg["canvas_stages"] = [
+            "token_embedding",
+            "ssm_block",
+            "llama_block",
+            "rmsnorm",
+            "lm_head",
+        ]
+    elif style == "moe":
+        num_experts = max(2, min(16, int(raw.get("num_experts") or 4)))
+        top_k = max(1, min(num_experts, int(raw.get("top_k") or 2)))
+        layers_cfg = []
+        for idx in range(n_layers):
+            if idx % 2 == 1:
+                layers_cfg.append(
+                    {
+                        "type": "catalog",
+                        "component_id": "moe_block",
+                        "d_model": d_model,
+                        "component_config": {
+                            "d_model": d_model,
+                            "d_ff": d_ff,
+                            "num_experts": num_experts,
+                            "top_k": top_k,
+                        },
+                    }
+                )
+            else:
+                layers_cfg.append(
+                    {
+                        "type": "transformer",
+                        "d_model": d_model,
+                        "n_q": n_q,
+                        "n_kv": n_kv,
+                        "d_ff": d_ff,
+                        "norm_type": norm_type,
+                        "activation": activation,
+                        "qk_norm": qk_norm,
+                        "use_local_conv": False,
+                        "residual_scale": residual_scale,
+                    }
+                )
+        cfg["layers_config"] = layers_cfg
+        cfg["canvas_stages"] = [
+            "token_embedding",
+            "llama_block",
+            "moe_block",
+            "rmsnorm",
+            "lm_head",
+        ]
+    elif style == "sliding_window":
+        cfg["canvas_stages"] = [
+            "token_embedding",
+            "rmsnorm",
+            "sliding_window_attention",
+            "gated_ffn",
+            "lm_head",
+        ]
+    elif style == "transformer_pp":
+        cfg["canvas_stages"] = [
+            "token_embedding",
+            "rmsnorm",
+            "causal_conv1d",
+            "rotary_attention",
+            "gated_ffn",
+            "layer_scale",
+            "lm_head",
+        ]
+    else:
+        cfg["canvas_stages"] = [
+            "token_embedding",
+            "rmsnorm",
+            "grouped_query_attention",
+            "gated_ffn",
+            "lm_head",
+        ]
+    return cfg
 
 
 def _compute_training_capacity(vram_gb: float) -> Dict[str, Any]:

@@ -595,6 +595,12 @@ export const NetworkStudioView: React.FC = () => {
           d_ff: dFf,
           vocab_size: vocabSize,
           tied_embeddings: Boolean(cfg.tied_embeddings ?? cfg.tie_word_embeddings ?? true),
+          ...(cfg.norm_type ? { norm_type: cfg.norm_type } : {}),
+          ...(cfg.activation ? { activation: cfg.activation } : {}),
+          ...(cfg.pos_encoding ? { pos_encoding: cfg.pos_encoding } : {}),
+          ...(cfg.qk_norm !== undefined ? { qk_norm: Boolean(cfg.qk_norm) } : {}),
+          ...(cfg.use_local_conv !== undefined ? { use_local_conv: Boolean(cfg.use_local_conv) } : {}),
+          ...(cfg.residual_scale !== undefined ? { residual_scale: Boolean(cfg.residual_scale) } : {}),
         };
 
         // Cancel any previous staggered animation before starting the new live build
@@ -604,8 +610,11 @@ export const NetworkStudioView: React.FC = () => {
         setGlobalConfig(nextGlobal);
 
         const overrides = blueprintOverrides(nextGlobal);
-        const stages = LLM_BLUEPRINT_STAGES.map((stage, index) => {
-          const item = curPalette.get(stage.componentId);
+        const requestedStageIds: string[] = Array.isArray(cfg.canvas_stages) && cfg.canvas_stages.length > 0
+          ? cfg.canvas_stages.map((s: unknown) => String(s))
+          : LLM_BLUEPRINT_STAGES.map((s) => s.componentId);
+        const stages = requestedStageIds.map((componentId, index) => {
+          const item = curPalette.get(componentId);
           if (!item) return null;
           const nodeCfg: Record<string, any> = { ...item.defaultConfig };
           for (const key of Object.keys(nodeCfg)) {
@@ -617,7 +626,7 @@ export const NetworkStudioView: React.FC = () => {
           const node = buildPaletteNode(
             item,
             { x: 250, y: 30 + index * 155 },
-            `node-blueprint-${stage.componentId}`,
+            `node-blueprint-${componentId}-${index}`,
             nodeCfg
           );
           return { node, item, config: nodeCfg };

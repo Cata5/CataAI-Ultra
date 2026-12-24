@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import functools
+import os
 import platform
+import shutil
+import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -10,6 +14,14 @@ from typing import Any, Dict, List, Optional
 from ..utils.paths import data_dir
 
 LLAMA_CPP_RELEASE_TAG = "b13524"
+LLAMA_CPP_WIN_CUDA_URL = (
+    f"https://github.com/ggml-org/llama.cpp/releases/download/"
+    f"{LLAMA_CPP_RELEASE_TAG}/llama-{LLAMA_CPP_RELEASE_TAG}-bin-win-cuda-12.4-x64.zip"
+)
+LLAMA_CPP_WIN_CUDART_URL = (
+    f"https://github.com/ggml-org/llama.cpp/releases/download/"
+    f"{LLAMA_CPP_RELEASE_TAG}/cudart-llama-bin-win-cuda-12.4-x64.zip"
+)
 LLAMA_CPP_WIN_VULKAN_URL = (
     f"https://github.com/ggml-org/llama.cpp/releases/download/"
     f"{LLAMA_CPP_RELEASE_TAG}/llama-{LLAMA_CPP_RELEASE_TAG}-bin-win-vulkan-x64.zip"
@@ -29,6 +41,14 @@ LLAMA_CPP_LINUX_VULKAN_URL = (
 
 # PrismML fork of llama.cpp required for PQ2_0 / PTQ1_0 ternary kernels and MTP draft heads.
 PRISM_LLAMA_RELEASE_TAG = "prism-b12389-d9963a7"
+PRISM_LLAMA_WIN_CUDA_URL = (
+    f"https://github.com/PrismML-Eng/llama.cpp/releases/download/"
+    f"{PRISM_LLAMA_RELEASE_TAG}/llama-{PRISM_LLAMA_RELEASE_TAG}-bin-win-cuda-12.4-x64.zip"
+)
+PRISM_LLAMA_WIN_CUDART_URL = (
+    f"https://github.com/PrismML-Eng/llama.cpp/releases/download/"
+    f"{PRISM_LLAMA_RELEASE_TAG}/cudart-llama-bin-win-cuda-12.4-x64.zip"
+)
 PRISM_LLAMA_WIN_VULKAN_URL = (
     f"https://github.com/PrismML-Eng/llama.cpp/releases/download/"
     f"{PRISM_LLAMA_RELEASE_TAG}/llama-{PRISM_LLAMA_RELEASE_TAG}-bin-win-vulkan-x64.zip"
@@ -43,7 +63,7 @@ PRISM_LLAMA_LINUX_VULKAN_URL = (
 )
 
 DEFAULT_MODEL_ID = "qwen3.5-4b"
-DEFAULT_CTX_SIZE = 8192
+DEFAULT_CTX_SIZE = 32768
 DEFAULT_PORT = 18091
 
 
@@ -166,8 +186,41 @@ def get_preset(model_id: Optional[str]) -> ModelPreset:
     return PRESET_BY_ID.get(str(model_id or DEFAULT_MODEL_ID), PRESET_BY_ID[DEFAULT_MODEL_ID])
 
 
-def agent_runtime_dir(flavor: str = "upstream") -> Path:
-    folder = "llama-prism" if flavor == "prism" else "llama"
+@functools.lru_cache(maxsize=1)
+def has_nvidia_gpu() -> bool:
+    """Return True if an NVIDIA GPU driver (nvidia-smi) is available on this host."""
+    if platform.system() not in ("Windows", "Linux"):
+        return False
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return False
+    try:
+        kwargs: Dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 4.0,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        res = subprocess.run([smi, "--query-gpu=name", "--format=csv,noheader"], **kwargs)
+        return res.returncode == 0 and bool((res.stdout or "").strip())
+    except Exception:
+        return False
+
+
+def preferred_gpu_backend() -> str:
+    """Prefer native CUDA on Windows NVIDIA GPUs (much faster for PTQ1_0/ternary), else Vulkan."""
+    override = os.environ.get("LLMMAKER_AGENT_BACKEND", "").strip().lower()
+    if override in ("cuda", "vulkan"):
+        return override
+    if platform.system() == "Windows" and has_nvidia_gpu():
+        return "cuda"
+    return "vulkan"
+
+
+def agent_runtime_dir(flavor: str = "upstream", backend: Optional[str] = None) -> Path:
+    base = "llama-prism" if flavor == "prism" else "llama"
+    folder = f"{base}-cuda" if backend == "cuda" else base
     path = data_dir() / "runtime" / folder
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -179,16 +232,32 @@ def agent_models_dir() -> Path:
     return path
 
 
-def llama_server_binary(flavor: str = "upstream") -> Path:
-    name = "llama-server.exe" if platform.system() == "Windows" else "llama-server"
-    rt_dir = agent_runtime_dir(flavor)
+def _find_llama_binary_in(rt_dir: Path, name: str) -> Optional[Path]:
     direct = rt_dir / name
     if direct.is_file():
         return direct
-    for candidate in rt_dir.rglob(name):
-        if candidate.is_file():
-            return candidate
-    return direct
+    if rt_dir.is_dir():
+        for candidate in rt_dir.rglob(name):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def llama_server_binary(flavor: str = "upstream", backend: Optional[str] = None) -> Path:
+    name = "llama-server.exe" if platform.system() == "Windows" else "llama-server"
+    if backend is not None:
+        rt_dir = agent_runtime_dir(flavor, backend=backend)
+        return _find_llama_binary_in(rt_dir, name) or (rt_dir / name)
+
+    pref = preferred_gpu_backend()
+    # Prefer native CUDA runtime when installed; fall back to existing Vulkan runtime if present.
+    order = ["cuda", "vulkan"] if pref == "cuda" else ["vulkan"]
+    for b in order:
+        rt_dir = agent_runtime_dir(flavor, backend=b)
+        found = _find_llama_binary_in(rt_dir, name)
+        if found is not None:
+            return found
+    return agent_runtime_dir(flavor, backend=pref) / name
 
 
 def model_file_path(model_id: str) -> Path:
@@ -196,19 +265,28 @@ def model_file_path(model_id: str) -> Path:
     return agent_models_dir() / preset.filename
 
 
-def platform_llama_archive_url(flavor: str = "upstream") -> str:
+def platform_llama_archive_urls(flavor: str = "upstream", backend: Optional[str] = None) -> List[str]:
     sys_name = platform.system()
+    use_backend = backend or preferred_gpu_backend()
     if flavor == "prism":
         if sys_name == "Windows":
-            return PRISM_LLAMA_WIN_VULKAN_URL
+            if use_backend == "cuda":
+                return [PRISM_LLAMA_WIN_CUDA_URL, PRISM_LLAMA_WIN_CUDART_URL]
+            return [PRISM_LLAMA_WIN_VULKAN_URL]
         if sys_name == "Darwin":
-            return PRISM_LLAMA_MAC_ARM_URL
-        return PRISM_LLAMA_LINUX_VULKAN_URL
+            return [PRISM_LLAMA_MAC_ARM_URL]
+        return [PRISM_LLAMA_LINUX_VULKAN_URL]
     if sys_name == "Windows":
-        return LLAMA_CPP_WIN_VULKAN_URL
+        if use_backend == "cuda":
+            return [LLAMA_CPP_WIN_CUDA_URL, LLAMA_CPP_WIN_CUDART_URL]
+        return [LLAMA_CPP_WIN_VULKAN_URL]
     if sys_name == "Darwin":
-        return LLAMA_CPP_MAC_ARM_URL
-    return LLAMA_CPP_LINUX_VULKAN_URL
+        return [LLAMA_CPP_MAC_ARM_URL]
+    return [LLAMA_CPP_LINUX_VULKAN_URL]
+
+
+def platform_llama_archive_url(flavor: str = "upstream") -> str:
+    return platform_llama_archive_urls(flavor)[0]
 
 
 def default_agent_settings() -> Dict[str, Any]:

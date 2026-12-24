@@ -19,7 +19,8 @@ from .config import (
     get_preset,
     llama_server_binary,
     model_file_path,
-    platform_llama_archive_url,
+    platform_llama_archive_urls,
+    preferred_gpu_backend,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,28 +139,32 @@ class AgentDownloader:
             )
 
     def _download_llama_runtime(self, flavor: str = "upstream") -> None:
-        url = platform_llama_archive_url(flavor)
-        rt_dir = agent_runtime_dir(flavor)
-        archive_name = url.rsplit("/", 1)[-1]
-        archive_path = rt_dir / archive_name
-        label = (
-            "Downloading PrismML llama-server Vulkan runtime (~28 MB)..."
-            if flavor == "prism"
-            else "Downloading llama-server Vulkan runtime (~31 MB)..."
-        )
-        self._download_file(
-            url=url,
-            dest=archive_path,
-            phase="downloading_runtime",
-            label=label,
-        )
-        self._update(phase="extracting_runtime", message="Extracting llama-server runtime...")
-        try:
-            _safe_extract(archive_path, rt_dir)
-        finally:
-            archive_path.unlink(missing_ok=True)
+        backend = preferred_gpu_backend()
+        urls = platform_llama_archive_urls(flavor, backend=backend)
+        rt_dir = agent_runtime_dir(flavor, backend=backend)
+        backend_label = "CUDA 12.4" if backend == "cuda" else "Vulkan"
+        for idx, url in enumerate(urls, start=1):
+            archive_name = url.rsplit("/", 1)[-1]
+            archive_path = rt_dir / archive_name
+            part_suffix = f" ({idx}/{len(urls)})" if len(urls) > 1 else ""
+            label = (
+                f"Downloading PrismML llama-server {backend_label} runtime{part_suffix}..."
+                if flavor == "prism"
+                else f"Downloading llama-server {backend_label} runtime{part_suffix}..."
+            )
+            self._download_file(
+                url=url,
+                dest=archive_path,
+                phase="downloading_runtime",
+                label=label,
+            )
+            self._update(phase="extracting_runtime", message=f"Extracting {archive_name}...")
+            try:
+                _safe_extract(archive_path, rt_dir)
+            finally:
+                archive_path.unlink(missing_ok=True)
 
-        binary = llama_server_binary(flavor)
+        binary = llama_server_binary(flavor, backend=backend)
         if not binary.is_file():
             raise RuntimeError(f"llama-server executable not found in {rt_dir} after extraction.")
         if os.name != "nt":

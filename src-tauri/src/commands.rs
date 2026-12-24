@@ -4080,19 +4080,24 @@ pub async fn agent_chat_stream(
 
 #[tauri::command]
 pub async fn agent_confirm_action(
+    app: AppHandle,
     state: State<'_, AppState>,
     proposal_id: String,
     workspace_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    run_agent_request(
-        state,
-        "action_confirm",
-        serde_json::json!({
-            "proposal_id": proposal_id,
-            "workspace_id": workspace_id.unwrap_or_else(|| "default".to_string())
-        }),
-    )
+    let agent = state.agent.clone();
+    let training_active = state.supervisor.is_running();
+    let payload = serde_json::json!({
+        "proposal_id": proposal_id,
+        "workspace_id": workspace_id.unwrap_or_else(|| "default".to_string())
+    });
+    tokio::task::spawn_blocking(move || {
+        agent.request_with_stream("action_confirm", payload, training_active, |evt| {
+            let _ = app.emit("agent:action_progress", evt);
+        })
+    })
     .await
+    .map_err(|e| format!("AI Agent action task failed: {}", e))?
 }
 
 #[tauri::command]

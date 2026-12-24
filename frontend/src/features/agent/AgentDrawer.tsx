@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import {
   agentApi,
+  type AgentActionProgress,
   type AgentMessage,
   type AgentPendingAction,
   type AgentSettings,
@@ -90,6 +91,7 @@ export const AgentDrawer: React.FC = () => {
   const [customModel, setCustomModel] = useState("");
   const [providerTab, setProviderTab] = useState<"builtin" | "custom">("builtin");
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [actionProgress, setActionProgress] = useState<Record<string, AgentActionProgress>>({});
   const [startingDownloadId, setStartingDownloadId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -358,9 +360,22 @@ export const AgentDrawer: React.FC = () => {
 
   const handleResolveProposal = async (proposalId: string, decision: "confirm" | "reject") => {
     setBusyAction(`prop:${proposalId}`);
+    if (decision === "confirm") {
+      setActionProgress((prev) => ({
+        ...prev,
+        [proposalId]: {
+          proposal_id: proposalId,
+          phase: "starting",
+          pct: 3,
+          message: "Starting action…",
+        },
+      }));
+    }
     try {
       if (decision === "confirm") {
-        const res = await agentApi.confirmAction(proposalId, "default");
+        const res = await agentApi.confirmAction(proposalId, "default", (prog) => {
+          setActionProgress((prev) => ({ ...prev, [proposalId]: prog }));
+        });
         setMessages((prev) =>
           prev.map((m) =>
             m.pending_action?.id === proposalId ? { ...m, pending_action: res.proposal } : m,
@@ -369,21 +384,19 @@ export const AgentDrawer: React.FC = () => {
         if (res.ui_action) {
           dispatchUiAction(res.ui_action);
         }
-        // Automatically resume the assistant on BOTH success and failure so it either continues
-        // the remaining steps OR explains why the action failed and offers a working alternative.
+        // Automatically resume the assistant on BOTH success and failure with a concise summary
+        // (never dumping raw JSON into the chat bubble).
         if (res.proposal.status === "confirmed") {
           setBusyAction(null);
-          const resultSummary = res.result ? JSON.stringify(res.result) : "ok";
-          await handleSend(
-            `Accepted '${res.proposal.action}' (result: ${resultSummary}). Proceed with any remaining steps from my previous request, or briefly confirm completion if done.`,
-          );
+          const resumeMsg = buildCleanActionResumeMessage(res.proposal.action, res.result);
+          await handleSend(resumeMsg);
           return;
         }
         if (res.proposal.status === "failed") {
           setBusyAction(null);
           const errMsg = res.error || String((res.proposal.result as any)?.error || "Unknown error");
           await handleSend(
-            `The '${res.proposal.action}' action failed with error: ${errMsg}. Explain why it failed and suggest or propose a working alternative.`,
+            `Action '${res.proposal.action}' failed: ${errMsg}. Explain why and suggest a working alternative.`,
           );
           return;
         }
@@ -398,6 +411,12 @@ export const AgentDrawer: React.FC = () => {
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Could not resolve action.");
     } finally {
+      setActionProgress((prev) => {
+        if (!(proposalId in prev)) return prev;
+        const next = { ...prev };
+        delete next[proposalId];
+        return next;
+      });
       setBusyAction(null);
     }
   };
@@ -909,53 +928,82 @@ export const AgentDrawer: React.FC = () => {
             )}
 
             {/* Persisted Messages */}
-            {messages.map((m) => (
-              <div
-                key={m.id}
-                className={cn(
-                  "flex flex-col gap-1.5",
-                  m.role === "user" ? "items-end" : "items-start",
-                )}
-              >
-                {m.role === "assistant" && m.tool_calls.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {m.tool_calls.map((tc, idx) => (
-                      <span
-                        key={`${m.id}-tc-${idx}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
-                      >
-                        <Wrench className="w-2.5 h-2.5 text-[var(--accent)]" />
-                        {tc.name}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
+            {messages.map((m) => {
+              const actionNote = m.role === "user" ? parseSystemActionBubble(m.content) : null;
+              return (
                 <div
+                  key={m.id}
                   className={cn(
-                    "max-w-[92%] rounded-2xl px-3.5 py-2.5",
-                    m.role === "user"
-                      ? "bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)]"
-                      : "bg-[var(--bg-secondary)] border border-[var(--border-subtle)] w-full",
+                    "flex flex-col gap-1.5",
+                    m.role === "user" ? "items-end" : "items-start",
                   )}
                 >
-                  {m.role === "user" ? (
-                    <div className="whitespace-pre-wrap">{m.content}</div>
+                  {m.role === "assistant" && m.tool_calls.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {m.tool_calls.map((tc, idx) => (
+                        <span
+                          key={`${m.id}-tc-${idx}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
+                        >
+                          <Wrench className="w-2.5 h-2.5 text-[var(--accent)]" />
+                          {tc.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {actionNote ? (
+                    <div
+                      className={cn(
+                        "w-full rounded-xl px-3 py-1.5 text-[11.5px] flex items-center gap-2 border",
+                        actionNote.failed
+                          ? "bg-red-500/[0.06] border-red-500/25 text-red-300"
+                          : "bg-emerald-500/[0.06] border-emerald-500/25 text-[var(--text-secondary)]",
+                      )}
+                    >
+                      {actionNote.failed ? (
+                        <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      )}
+                      <span className="font-medium text-[var(--text-primary)] shrink-0">
+                        {actionNote.title}
+                      </span>
+                      {actionNote.detail && (
+                        <span className="text-[11px] text-[var(--text-muted)] truncate">
+                          {actionNote.detail}
+                        </span>
+                      )}
+                    </div>
                   ) : (
-                    <MarkdownText text={m.content} />
+                    <div
+                      className={cn(
+                        "max-w-[92%] rounded-2xl px-3.5 py-2.5 overflow-hidden",
+                        m.role === "user"
+                          ? "bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[13px] text-[var(--text-primary)]"
+                          : "bg-[var(--bg-secondary)] border border-[var(--border-subtle)] w-full",
+                      )}
+                    >
+                      {m.role === "user" ? (
+                        <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                      ) : (
+                        <MarkdownText text={m.content} />
+                      )}
+                    </div>
+                  )}
+
+                  {m.pending_action && (
+                    <ProposalCard
+                      proposal={m.pending_action}
+                      busy={busyAction === `prop:${m.pending_action.id}`}
+                      progress={actionProgress[m.pending_action.id]}
+                      onConfirm={() => handleResolveProposal(m.pending_action!.id, "confirm")}
+                      onReject={() => handleResolveProposal(m.pending_action!.id, "reject")}
+                    />
                   )}
                 </div>
-
-                {m.pending_action && (
-                  <ProposalCard
-                    proposal={m.pending_action}
-                    busy={busyAction === `prop:${m.pending_action.id}`}
-                    onConfirm={() => handleResolveProposal(m.pending_action!.id, "confirm")}
-                    onReject={() => handleResolveProposal(m.pending_action!.id, "reject")}
-                  />
-                )}
-              </div>
-            ))}
+              );
+            })}
 
             {/* Live Streaming Bubble */}
             {streaming && (
@@ -997,6 +1045,7 @@ export const AgentDrawer: React.FC = () => {
                   <ProposalCard
                     proposal={streamingProposal}
                     busy={busyAction === `prop:${streamingProposal.id}`}
+                    progress={actionProgress[streamingProposal.id]}
                     onConfirm={() => handleResolveProposal(streamingProposal.id, "confirm")}
                     onReject={() => handleResolveProposal(streamingProposal.id, "reject")}
                   />
@@ -1088,12 +1137,60 @@ function formatParamLabel(key: string): string {
   return labels[key] || key.replace(/_/g, " ");
 }
 
+function buildCleanActionResumeMessage(action: string, result?: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (result && typeof result === "object") {
+    if (result.dataset_id) parts.push(`dataset_id=${result.dataset_id}`);
+    if (result.rows_downloaded) parts.push(`rows=${Number(result.rows_downloaded).toLocaleString()}`);
+    if (result.records_out !== undefined) {
+      parts.push(`records_out=${Number(result.records_out).toLocaleString()}`);
+      if (result.retention_pct !== undefined) parts.push(`retained=${result.retention_pct}%`);
+    }
+    if (result.token_count) parts.push(`tokens=${Number(result.token_count).toLocaleString()}`);
+    if (result.network_id) parts.push(`network_id=${result.network_id}`);
+  }
+  const detail = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return `Confirmed '${action}'${detail}. Proceed with any remaining steps from my previous request, or briefly confirm completion if done.`;
+}
+
+function parseSystemActionBubble(content: string): { title: string; detail: string; failed: boolean } | null {
+  const trimmed = (content || "").trim();
+  const okMatch = trimmed.match(/^(?:Accepted|Confirmed)\s+'([^']+)'\s*\(([^)]*(?:\{[\s\S]*\})?[^)]*)\)/);
+  if (okMatch) {
+    const actionKey = okMatch[1];
+    const rawDetail = okMatch[2].trim();
+    const title = ACTION_META[actionKey]?.title || actionKey.replace(/_/g, " ");
+    if (rawDetail.startsWith("result:")) {
+      try {
+        const parsed = JSON.parse(rawDetail.slice("result:".length).trim()) as Record<string, unknown>;
+        const summary: string[] = [];
+        if (parsed.rows_downloaded) summary.push(`${Number(parsed.rows_downloaded).toLocaleString()} rows`);
+        if (parsed.records_out !== undefined) summary.push(`${Number(parsed.records_out).toLocaleString()} kept`);
+        if (parsed.token_count) summary.push(`${Number(parsed.token_count).toLocaleString()} tokens`);
+        if (parsed.dataset_id) summary.push(String(parsed.dataset_id));
+        return { title, detail: summary.join(" · "), failed: false };
+      } catch {
+        return { title, detail: "Completed", failed: false };
+      }
+    }
+    return { title, detail: rawDetail.replace(/,\s*/g, " · "), failed: false };
+  }
+  const failMatch = trimmed.match(/^(?:The\s+)?(?:Action\s+)?'([^']+)'\s+(?:action\s+)?failed(?:\s+with\s+error)?:\s*([^.\n]+)/i);
+  if (failMatch) {
+    const actionKey = failMatch[1];
+    const title = ACTION_META[actionKey]?.title || actionKey.replace(/_/g, " ");
+    return { title: `${title} failed`, detail: failMatch[2].trim(), failed: true };
+  }
+  return null;
+}
+
 const ProposalCard: React.FC<{
   proposal: AgentPendingAction;
   busy: boolean;
+  progress?: AgentActionProgress;
   onConfirm: () => void;
   onReject: () => void;
-}> = ({ proposal, busy, onConfirm, onReject }) => {
+}> = ({ proposal, busy, progress, onConfirm, onReject }) => {
   const isPending = proposal.status === "pending";
   const isFailed = proposal.status === "failed";
   const isConfirmed = proposal.status === "confirmed";
@@ -1194,6 +1291,26 @@ const ProposalCard: React.FC<{
           <div className="px-2.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-[11.5px] text-red-300 flex items-start gap-2">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-400" />
             <span className="break-words">{errorText}</span>
+          </div>
+        )}
+
+        {busy && progress && (
+          <div className="rounded-xl bg-[var(--bg-base)]/90 border border-[var(--border-subtle)] px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="flex items-center gap-1.5 text-[var(--text-primary)] font-medium truncate">
+                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)] shrink-0" />
+                <span className="truncate">{progress.message || "Working…"}</span>
+              </span>
+              <span className="font-mono text-[10.5px] text-[var(--text-muted)] shrink-0">
+                {Math.round(progress.pct || 0)}%
+              </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-[var(--bg-secondary)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-all duration-200"
+                style={{ width: `${Math.min(100, Math.max(4, progress.pct || 4))}%` }}
+              />
+            </div>
           </div>
         )}
 

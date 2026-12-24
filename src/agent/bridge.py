@@ -86,7 +86,21 @@ def main() -> None:
             elif action == "action_confirm":
                 pid = str(payload.get("proposal_id") or "")
                 ws_id = str(payload.get("workspace_id") or "default")
-                res = orch.executor.confirm_proposal(pid, workspace_id=ws_id)
+
+                def _emit_action_progress(evt: Dict[str, Any]) -> None:
+                    _write_json(
+                        {
+                            "id": req_id,
+                            "stream": True,
+                            "event": {
+                                "type": "action_progress",
+                                "proposal_id": pid,
+                                **evt,
+                            },
+                        }
+                    )
+
+                res = orch.executor.confirm_proposal(pid, workspace_id=ws_id, on_progress=_emit_action_progress)
                 _write_json({"id": req_id, "ok": True, "data": res})
             elif action == "action_reject":
                 pid = str(payload.get("proposal_id") or "")

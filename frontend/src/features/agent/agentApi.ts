@@ -100,6 +100,15 @@ export type AgentUiAction =
   | { type: "configure_training_draft"; fields: Record<string, unknown> }
   | { type: "execute_confirmed_action"; action: string; params: Record<string, unknown> };
 
+export interface AgentActionProgress {
+  proposal_id: string;
+  phase: string;
+  current?: number;
+  total?: number | null;
+  pct: number;
+  message: string;
+}
+
 export type AgentStreamEvent =
   | { type: "thread"; thread: AgentThread }
   | { type: "delta"; text: string }
@@ -221,9 +230,29 @@ export const agentApi = {
   confirmAction: async (
     proposalId: string,
     workspaceId = "default",
+    onProgress?: (progress: AgentActionProgress) => void,
   ): Promise<{ proposal: AgentPendingAction; result?: Record<string, unknown>; error?: string; ui_action?: AgentUiAction | null }> => {
     const inv = await getInvoke();
-    if (inv) return inv("agent_confirm_action", { proposalId, workspaceId });
+    if (inv) {
+      let unlisten: (() => void) | null = null;
+      if (onProgress) {
+        try {
+          const { listen } = await import("@tauri-apps/api/event");
+          unlisten = await listen<AgentActionProgress>("agent:action_progress", (ev) => {
+            if (ev.payload && ev.payload.proposal_id === proposalId) {
+              onProgress(ev.payload);
+            }
+          });
+        } catch {
+          unlisten = null;
+        }
+      }
+      try {
+        return await inv("agent_confirm_action", { proposalId, workspaceId });
+      } finally {
+        if (unlisten) unlisten();
+      }
+    }
     return httpJson(`/api/agent/actions/${encodeURIComponent(proposalId)}/confirm`, {
       method: "POST",
       body: JSON.stringify({ workspace_id: workspaceId }),
